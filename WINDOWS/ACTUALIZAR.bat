@@ -19,7 +19,7 @@ echo No se pudo instalar uv. Comprueba la conexion a internet y vuelve a abrir e
 goto error
 :hay_uv
 echo Instalando lo que necesita el bot (la primera vez tarda unos minutos)...
-uv sync --frozen --no-dev --extra perfil || goto error
+uv sync --frozen --no-dev --group perfil || goto error
 ".venv\Scripts\python.exe" "bot\agente\actualizar.py" cambiar || goto error
 echo.
 pause

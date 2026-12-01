@@ -55,7 +55,7 @@ asegurar_uv() {
 # Python y lo que necesita el agente (Playwright), en la carpeta .venv de esta versión.
 preparar() {
   echo "Instalando lo que necesita el bot (la primera vez tarda unos minutos)…"
-  uv sync --frozen --no-dev --extra perfil \
+  uv sync --frozen --no-dev --group perfil \
     || fallo "No se pudo instalar lo que necesita el bot. Comprueba la conexión a internet y vuelve a abrir este botón."
 }
 

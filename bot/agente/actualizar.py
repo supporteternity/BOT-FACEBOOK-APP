@@ -223,7 +223,7 @@ def sincronizar(app: Path, ejecutar: Ejecutar = subprocess.run) -> None:
     if uv is None:
         raise ErrorActualizacion("No encuentro uv en esta computadora. Abre otra vez INSTALAR.")
     try:
-        r = ejecutar([uv, "sync", "--frozen", "--no-dev", "--extra", instalador.EXTRA_UV], cwd=str(app),
+        r = ejecutar([uv, "sync", "--frozen", "--no-dev", "--group", instalador.EXTRA_UV], cwd=str(app),
                      capture_output=True, text=True, timeout=UV_SYNC_MAXIMO_S)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise ErrorActualizacion("No se pudo instalar lo que necesita la versión nueva.") from e
@@ -358,6 +358,20 @@ def actualizar_desde_vps(url: str, sha256: str, datos: Path | None = None, abrir
     if codigo == 0:
         limpiar_viejas(datos, raiz)
     return codigo
+
+
+def desde_trabajo(datos: dict) -> dict:
+    """Trabajo `actualizar` del panel (lo llama el agente, PROTOCOLO.md): lanza la actualización aparte y responde
+    enseguida. El resultado de verdad se ve en el siguiente latido (versión nueva) y en logs/actualizar.log."""
+    url, sha256 = (datos or {}).get("url"), (datos or {}).get("sha256")
+    if not isinstance(url, str) or not url or not isinstance(sha256, str) or not sha256:
+        return {"error": "no_empezado", "detalle": "falta la dirección o el SHA-256 de la versión nueva"}
+    try:
+        normalizar_sha256(sha256)
+    except ErrorActualizacion as e:
+        return {"error": "no_empezado", "detalle": str(e)}
+    lanzar_en_segundo_plano(url, sha256)
+    return {"ok": True, "lanzada": True}
 
 
 def lanzar_en_segundo_plano(url: str, sha256: str, datos: Path | None = None,

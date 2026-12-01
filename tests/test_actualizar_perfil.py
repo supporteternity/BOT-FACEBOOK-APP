@@ -262,7 +262,7 @@ def test_sincronizar_con_las_dependencias_del_agente(tmp_path, monkeypatch):
     monkeypatch.setattr(act, "ruta_uv", lambda: "/u/uv")
     llamadas = []
     act.sincronizar(tmp_path, uv_falso(llamadas))
-    assert llamadas == [(["/u/uv", "sync", "--frozen", "--no-dev", "--extra", "perfil"], str(tmp_path))]
+    assert llamadas == [(["/u/uv", "sync", "--frozen", "--no-dev", "--group", "perfil"], str(tmp_path))]
 
 
 def test_sincronizar_sin_uv(tmp_path, monkeypatch):

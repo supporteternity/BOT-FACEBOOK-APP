@@ -59,7 +59,7 @@ def test_windows_instalar_y_actualizar_copian_a_la_carpeta_segura():
     for boton in ("INSTALAR", "ACTUALIZAR"):
         texto = (APP / "WINDOWS" / f"{boton}.bat").read_text("ascii")
         assert 'call "%~dp0_lugar_seguro.bat" || goto error' in texto
-        assert "uv sync --frozen --no-dev --extra perfil || goto error" in texto
+        assert "uv sync --frozen --no-dev --group perfil || goto error" in texto
         assert "astral.sh/uv/install.ps1" in texto
     assert r"Programs\Bot Facebook Perfil" in (APP / "WINDOWS" / "_lugar_seguro.bat").read_text("ascii")
     ps1 = (APP / "WINDOWS" / "_lugar_seguro.ps1").read_text("ascii")
@@ -122,6 +122,7 @@ def _falsos(tmp_path: Path, uv: str, anotado: Path) -> Path:
 def _ejecutar(boton: Path, tmp_path: Path, *args: str) -> subprocess.CompletedProcess:
     entorno = {**os.environ, "HOME": str(tmp_path / "casa"), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
     entorno.pop("BOT_FB_DATOS", None)
+    entorno.pop("BOT_FB_AGENTE_DATOS", None)
     return subprocess.run(["bash", str(boton), *args], check=False, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                           env=entorno, timeout=60)
 
@@ -145,7 +146,7 @@ def test_instalar_mac_desde_descargas_copia_a_la_carpeta_segura(tmp_path):
     copias = list((tmp_path / "casa" / "Applications" / "Bot Facebook Perfil").glob("BOT-FACEBOOK-APP-*"))
     assert len(copias) == 1 and (copias[0] / "MAC" / "INSTALAR.command").is_file()
     assert "carpeta segura" in r.stdout and "Algo ha fallado" in r.stdout and r.returncode == 1
-    assert anotado.read_text().splitlines() == [str(copias[0]), "uv sync --frozen --no-dev --extra perfil"]
+    assert anotado.read_text().splitlines() == [str(copias[0]), "uv sync --frozen --no-dev --group perfil"]
     assert not (origen / ".venv").exists()  # la carpeta original no se toca
 
 
@@ -161,7 +162,7 @@ def test_instalar_mac_en_la_carpeta_segura_no_copia_y_llama_al_instalador(tmp_pa
     assert r.returncode == 0, r.stdout + r.stderr
     assert "carpeta segura" not in r.stdout
     lineas = anotado.read_text().splitlines()
-    assert lineas == [str(app), "uv sync --frozen --no-dev --extra perfil",
+    assert lineas == [str(app), "uv sync --frozen --no-dev --group perfil",
                       f"python {app}/bot/agente/instalador.py instalar"]
     assert len(list(app.parent.iterdir())) == 1
 

@@ -41,12 +41,13 @@ APP = Path(__file__).resolve().parents[2]
 NOMBRE = "Bot Facebook Perfil"
 PREFIJO_MAC = "com.botfacebook.perfil"
 PREFIJO_WIN = "BotFacebookPerfil"
-VAR_CARPETA_DATOS = "BOT_FB_DATOS"  # la misma variable que el resto del bot; en la computadora no suele estar
+VAR_CARPETA_DATOS = "BOT_FB_AGENTE_DATOS"  # la misma que usa el agente (bot/agente/__init__.py)
 ARCHIVO_VINCULO = "agente.env"
 ARCHIVO_VERSIONES = "versiones.json"
 PROTOCOLO = 1
 URL_FACEBOOK = "https://www.facebook.com/"
-EXTRA_UV = "perfil"  # `uv sync --extra perfil`: las dependencias del agente (Playwright)
+EXTRA_UV = "perfil"  # `uv sync --group perfil`: las dependencias del agente (Playwright), grupo de pyproject
+CLAVE_URL, CLAVE_TOKEN = "PERFIL_VPS_URL", "PERFIL_AGENTE_TOKEN"  # las que lee el agente (bot/agente/__init__.py)
 ARGS_PERFIL = ["--use-mock-keychain", "--password-store=basic", "--no-first-run", "--no-default-browser-check"]
 SERVICIOS = ("agente", "despierto")
 ACCESO_PANEL = "Panel del bot de Facebook"  # «de Facebook»: el cliente puede tener también el bot de TikTok
@@ -412,7 +413,7 @@ def guardar_vinculo(datos: Path, url: str, token: str) -> Path:
     ruta = datos / ARCHIVO_VINCULO
     temporal = datos / f"{ARCHIVO_VINCULO}.tmp"
     contenido = ("# Vinculación con el panel. No lo compartas: con este token se piden trabajos al bot.\n"
-                 f"PANEL_URL={url}\nAGENTE_TOKEN={token}\n")
+                 f"{CLAVE_URL}={url}\n{CLAVE_TOKEN}={token}\n")
     descriptor = os.open(temporal, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as f:
         f.write(contenido)
@@ -425,7 +426,7 @@ def guardar_vinculo(datos: Path, url: str, token: str) -> Path:
 def leer_vinculo(datos: Path) -> tuple[str, str] | None:
     """(dirección del panel, token) o None si la computadora no está vinculada. Lo usa el agente."""
     valores = leer_env(datos / ARCHIVO_VINCULO)
-    url, token = valores.get("PANEL_URL"), valores.get("AGENTE_TOKEN")
+    url, token = valores.get(CLAVE_URL), valores.get(CLAVE_TOKEN)
     return (url, token) if url and token else None
 
 

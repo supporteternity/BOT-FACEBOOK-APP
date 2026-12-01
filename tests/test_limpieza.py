@@ -14,8 +14,8 @@ def _viejo_y_nuevo(conn, dias_viejo):
     with conn:
         for cuando in (viejo, nuevo):
             conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('error', 'x', ?)", (cuando,))
-            conn.execute("INSERT INTO mensajes (user_id, de, texto, clase, creado_en) "
-                         "VALUES ('psid-ana', 'persona', 'mi cel 8015551234', 'x', ?)", (cuando,))
+            conn.execute("INSERT INTO mensajes (user_id, de, texto, clase, creado_en, procesado) "
+                         "VALUES ('psid-ana', 'persona', 'mi cel 8015551234', 'x', ?, 1)", (cuando,))
             conn.execute("INSERT INTO acciones (tipo, resultado, hecho_en) VALUES ('dm', 'ok', ?)", (cuando,))
             conn.execute("INSERT INTO auditoria (usuario, accion, ruta, creado_en) VALUES ('Dueño', 'x', '/x', ?)",
                          (cuando,))

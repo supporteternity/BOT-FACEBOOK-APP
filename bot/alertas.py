@@ -114,6 +114,9 @@ def enviar_con(datos: dict, asunto: str, cuerpo: str, destinatarios: list[str], 
     host, usuario, clave = datos["SMTP_HOST"], datos["SMTP_USUARIO"], datos["SMTP_CONTRASENA"]
     msg = EmailMessage()
     remitente = datos.get("SMTP_REMITENTE") or usuario
+    # Auditoría 1 dic (C6): el asunto puede llevar el nombre de Facebook de la persona; un salto de línea hacía
+    # fallar EmailMessage con ValueError (que nadie captura) y el aviso del lead no salía.
+    asunto = " ".join(asunto.split())
     msg["Subject"], msg["To"] = asunto, ", ".join(destinatarios)
     msg["From"] = remitente if "<" in remitente else formataddr((redaccion.REMITENTE, remitente))
     msg.set_content(cuerpo)

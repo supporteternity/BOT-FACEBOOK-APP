@@ -103,13 +103,13 @@ META_APP_SECRET=
 META_VERIFY_TOKEN=
 META_PAGE_ID=
 META_PAGE_TOKEN=
-GRAPH_VERSION=v23.0
+GRAPH_VERSION=v27.0
 PANEL_DOMINIO=bot.tudominio.com
 PANEL_HTTPS=1
 PANEL_HOST=127.0.0.1
 PANEL_PUERTO=8766
 PANEL_SESION=          # openssl rand -hex 32
-PANEL_CONTRASENA=
+PANEL_CONTRASENA=      # OBLIGATORIA: al menos 8 caracteres (ver la nota de abajo)
 CONTACTO_EMAIL=
 NOMBRE_LEGAL=
 SMTP_...               # para las alertas y los avisos de leads
@@ -117,6 +117,7 @@ CENTRAL_...            # si se conecta al servidor central
 ```
 
 - `PANEL_DOMINIO` tiene que ser exactamente el dominio de Caddy (sin `https://`). El panel rechaza otro Host.
+- **`PANEL_CONTRASENA` es obligatoria antes de abrir el dominio.** Si se deja vacía, el panel ofrece «Crear la contraseña» al primero que lo abra desde internet, y esa persona sería Dueño. Pon aquí una contraseña en claro (al menos 8 caracteres) y entra con ella; después puedes cambiarla en el panel.
 - `PANEL_HOST` se queda en `127.0.0.1`: solo Caddy entra desde fuera.
 - El panel reescribe este `.env` cuando guardas el token en **Conexión**. Comprueba que sigue en 600:
   `sudo stat -c '%a %U' /var/lib/bot-facebook/.env` → `600 botfb`.

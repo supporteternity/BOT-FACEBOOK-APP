@@ -2,7 +2,8 @@
 
 Se borra:
 - `avisos_meta`: a los 7 días (solo sirven para ver en «Conexión» que llegan los avisos de Meta).
-- `eventos`, `mensajes` y `auditoria`: a los 180 días (los mensajes llevan teléfonos).
+- `eventos`, `mensajes` y `auditoria`: a los 180 días (los mensajes llevan teléfonos; un mensaje aún sin revisar
+  no se borra nunca: puede ser un lead).
 - `acciones`: a los 400 días (el historial de un año sigue completo).
 - `copias/`: las de más de 90 días, pero siempre quedan las 5 más recientes.
 
@@ -38,7 +39,9 @@ def podar_base(conn: sqlite3.Connection, ahora: datetime) -> dict[str, int]:
             "avisos_meta": conn.execute("DELETE FROM avisos_meta WHERE recibido_en < ?",
                                         (iso(ahora - AVISOS_META),)).rowcount,
             "eventos": conn.execute("DELETE FROM eventos WHERE creado_en < ?", (registros,)).rowcount,
-            "mensajes": conn.execute("DELETE FROM mensajes WHERE creado_en < ?", (registros,)).rowcount,
+            # Auditoría 1 dic (C5): nunca uno sin revisar (`procesado = 0`): puede llevar el teléfono de un lead.
+            "mensajes": conn.execute("DELETE FROM mensajes WHERE creado_en < ? AND procesado = 1",
+                                     (registros,)).rowcount,
             "auditoria": conn.execute("DELETE FROM auditoria WHERE creado_en < ?", (registros,)).rowcount,
             "acciones": conn.execute("DELETE FROM acciones WHERE hecho_en < ?", (acciones,)).rowcount,
         }

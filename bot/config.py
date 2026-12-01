@@ -14,6 +14,7 @@ import json
 import os
 import sqlite3
 import tomllib
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -63,7 +64,8 @@ def carpeta_datos(crear: bool = False) -> Path:
     propia = os.environ.get(VAR_CARPETA_DATOS)
     ruta = Path(propia) if propia else CARPETA_POR_DEFECTO
     if crear:
-        ruta.mkdir(parents=True, exist_ok=True)
+        # Auditoría 1 dic (C3): solo para el usuario (bot.db lleva teléfonos; .env, el token). No cambia una ya creada.
+        ruta.mkdir(mode=0o700, parents=True, exist_ok=True)
     return ruta
 
 
@@ -289,9 +291,33 @@ def guardar_secretos(cambios: dict[str, str]) -> None:
     if desconocidas:
         raise ValueError(f"Claves de .env desconocidas: {sorted(desconocidas)}")
     for clave, valor in cambios.items():
-        if "\n" in valor or "\r" in valor:
+        # Auditoría 1 dic (C1): también los separadores que `splitlines()` corta (\x0b, \x85, \u2028…): al releer el
+        # .env, el valor quedaba partido en dos líneas.
+        if valor.splitlines() not in ([], [valor]) or "\n" in valor or "\r" in valor:
             raise ValueError(f"{clave}: el valor no puede tener saltos de línea")
     ruta = carpeta_datos(crear=True) / ".env"
+    with _candado_env(ruta):
+        _escribir_env(ruta, cambios)
+
+
+@contextmanager
+def _candado_env(ruta: Path):
+    """Auditoría 1 dic (C4): leer, cambiar y escribir el .env de uno en uno (hilos del panel y otros procesos); si no,
+    dos guardados a la vez se pisaban y uno de los dos cambios se perdía."""
+    if os.name == "nt":
+        yield
+        return
+    import fcntl
+
+    with open(ruta.with_name(".env.candado"), "a", encoding="utf-8") as candado:
+        fcntl.flock(candado, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(candado, fcntl.LOCK_UN)
+
+
+def _escribir_env(ruta: Path, cambios: dict[str, str]) -> None:
     lineas = ruta.read_text(encoding="utf-8").splitlines() if ruta.is_file() else []
     pendientes = dict(cambios)
     salida = []
@@ -303,7 +329,10 @@ def guardar_secretos(cambios: dict[str, str]) -> None:
             salida.append(linea)
     salida += [f"{k}={_valor_env(v)}" for k, v in pendientes.items()]
     temporal = ruta.with_name(".env.nuevo")
-    temporal.write_text("\n".join(salida) + "\n", encoding="utf-8")
+    # Auditoría 1 dic (C2): nace ya con 0600 (antes, con la umask del proceso y chmod después).
+    temporal.unlink(missing_ok=True)
+    with os.fdopen(os.open(temporal, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+        f.write("\n".join(salida) + "\n")
     if os.name != "nt":
         temporal.chmod(0o600)
     os.replace(temporal, ruta)

@@ -24,6 +24,9 @@ fi
 umask 077
 mkdir -p "$COPIAS"
 DESTINO="$COPIAS/bot-$(date +%Y-%m-%d_%H%M%S).db"
+# Si algo falla a medias (base dañada, disco lleno, integrity_check malo), no queda una copia a medias en copias/
+# que pueda confundirse con una buena al restaurar.
+trap 'rm -f "$DESTINO" "$DESTINO.gz" "$DESTINO-journal" "$DESTINO-wal" "$DESTINO-shm"' ERR
 
 # Python del sistema (Ubuntu lo trae con el módulo sqlite3). Con la CLI sería:
 #   sqlite3 "$BASE" ".backup '$DESTINO'"
@@ -43,6 +46,7 @@ if estado != "ok":
 PY
 
 gzip -f "$DESTINO"
+trap - ERR
 
 # El .env: solo la última versión, con permisos 600. Sin él hay que volver a pegar el token.
 if [[ -f "$DATOS/.env" ]]; then

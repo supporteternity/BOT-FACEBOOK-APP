@@ -1,0 +1,263 @@
+"""Proceso `perfil` (DISENO-PERFIL.md §2.1, §5 y §6.3; CONTRATOS §9.5): modos de la fila 2, latidos, computadora sin
+señal, descanso, sesión, desborde con el perfil frenado y paradas."""
+
+import itertools
+import random
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from agente_falso import CUENTA, comentario, montar
+
+from bot import alertas, config, procesar, textos
+from bot.canal import PERFIL
+from bot.perfil import bucle, computadora, trabajos
+from bot.ritmo import iso
+
+INICIO = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)  # 11:00 en Utah
+POST = "500"
+
+
+@pytest.fixture
+def correos(monkeypatch):
+    """Los correos que salen de verdad (con la regla de alertas: la misma no se repite antes de 1 h)."""
+    enviados = []
+
+    def enviar(asunto, cuerpo, destinatarios, adjunto=None):
+        enviados.append(Correo(asunto, cuerpo, adjunto))
+        return True
+    monkeypatch.setattr(alertas, "_enviar", enviar)
+    return enviados
+
+
+@dataclass
+class Correo:
+    asunto: str
+    cuerpo: str
+    captura: str | None
+
+
+@pytest.fixture
+def vps(conn, monkeypatch, correos):
+    textos.sembrar(conn)
+    config.guardar(conn, "landing", "https://salvaje.example/info")
+    config.guardar(conn, "perfil_modo_prueba", False)
+    cliente, agente, reloj = montar(conn, monkeypatch, INICIO)
+    agente.publicaciones = [{"id": POST, "url": f"https://www.facebook.com/{CUENTA}/posts/{POST}", "tipo": "post"}]
+    agente.posts[POST] = []
+    return cliente, agente, reloj
+
+
+def cerebro(conn, agente, reloj):
+    def dormir(s):
+        reloj.avanzar(s)
+        agente.paso()
+    return bucle.Cerebro(conn, reloj=reloj, dormir=dormir, rng=random.Random(7), sondeo_s=2)
+
+
+def correr(c, agente, reloj, segundos):
+    fin = reloj() + timedelta(seconds=segundos)
+    while reloj() < fin:
+        agente.latir_si_toca()
+        espera = c.vuelta()
+        reloj.avanzar(espera)
+        agente.paso()
+
+
+def modo(conn):
+    return conn.execute("SELECT modo FROM estado_bot WHERE id = 2").fetchone()[0]
+
+
+def activar_post(conn):
+    with conn:
+        conn.execute("INSERT OR IGNORE INTO publicaciones (id, primera_vez, activa, plataforma) VALUES (?, ?, 1, ?)",
+                     (f"perfil:{POST}", iso(INICIO), PERFIL.plataforma))
+        conn.execute("UPDATE publicaciones SET activa = 1 WHERE id = ?", (f"perfil:{POST}",))
+
+
+# ---------------------------------------------------------------- computadora y modos
+
+
+def test_sin_vincular_no_encarga_nada_pero_registra_leads(conn, monkeypatch, correos):
+    _, agente, reloj = montar(conn, monkeypatch, INICIO, vincular=False)
+    with conn:
+        conn.execute("INSERT INTO mensajes (user_id, de, texto, creado_en, procesado, mid, plataforma) VALUES "
+                     "('perfil:777', 'persona', 'Mi número es 801 555 1234', ?, 0, 'perfil:f1', ?)",
+                     (iso(INICIO), PERFIL.plataforma))
+    c = cerebro(conn, agente, reloj)
+    assert c.vuelta() == bucle.ESPERA_LARGA
+    assert modo(conn) == "sin_computadora"
+    assert conn.execute("SELECT COUNT(*) FROM trabajos_perfil").fetchone()[0] == 0
+    assert conn.execute("SELECT confirmacion FROM leads").fetchone()[0] == "pendiente"
+    assert conn.execute("SELECT valor FROM telemetria WHERE clave = 'perfil_latido'").fetchone()[0] == iso(INICIO)
+
+
+def test_con_latido_comprueba_la_sesion_apunta_la_cuenta_y_se_pone_activo(conn, vps):
+    _, agente, reloj = vps
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 30)
+    assert config.leer(conn, "perfil_cuenta_id") == CUENTA
+    assert modo(conn) == "activo"
+    assert conn.execute("SELECT COUNT(*) FROM trabajos_perfil WHERE tipo = 'comprobar_sesion'").fetchone()[0] == 1
+
+
+def test_sin_latido_3_min_sin_computadora_15_min_correo_y_vuelve(conn, vps, correos):
+    _, agente, reloj = vps
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 30)
+    agente.conectado = False
+    correr(c, agente, reloj, 3 * 60 + 30)
+    assert modo(conn) == "computadora_desconectada"
+    assert computadora.etiqueta(conn, reloj()) == "Sin computadora (no da señales)"
+    assert correos == []
+    correr(c, agente, reloj, 12 * 60)
+    assert len(correos) == 1 and correos[0].asunto.endswith(computadora.ASUNTO_CAIDA)
+    correr(c, agente, reloj, 30 * 60)
+    assert len(correos) == 1  # como mucho uno por hora
+    agente.conectado = True
+    correr(c, agente, reloj, 60)
+    assert modo(conn) == "activo"
+    assert "ya volvió" in correos[-1].asunto
+    # Al volver se comprueba la sesión otra vez.
+    assert conn.execute("SELECT COUNT(*) FROM trabajos_perfil WHERE tipo = 'comprobar_sesion'").fetchone()[0] == 2
+
+
+def test_sin_internet_y_version_vieja(conn, vps):
+    _, agente, reloj = vps
+    c = cerebro(conn, agente, reloj)
+    agente.internet = False
+    agente.latido()
+    c.vuelta()
+    assert modo(conn) == "sin_internet_pc"
+    agente.internet = True
+    agente.version = "0.0.9"
+    agente.latido()
+    c.vuelta()
+    assert modo(conn) == "actualizar_computadora"
+
+
+def test_pausa_y_apagado_del_panel(conn, vps):
+    _, agente, reloj = vps
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 30)
+    config.guardar(conn, "perfil_orden_pausa", True)
+    correr(c, agente, reloj, 30)
+    assert modo(conn) == "pausado"
+    config.guardar(conn, "perfil_orden_pausa", False)
+    correr(c, agente, reloj, 30)
+    assert modo(conn) == "activo"
+    config.guardar(conn, "perfil_apagado", True)
+    antes = conn.execute("SELECT COUNT(*) FROM trabajos_perfil").fetchone()[0]
+    correr(c, agente, reloj, 600)
+    assert conn.execute("SELECT COUNT(*) FROM trabajos_perfil").fetchone()[0] == antes
+
+
+def test_descanso_de_2_a_6_nada_sale_y_los_comentarios_esperan(conn, vps):
+    _, agente, reloj = vps
+    activar_post(conn)
+    reloj.t = datetime(2026, 12, 2, 8, 50, tzinfo=UTC)  # 01:50 en Utah
+    agente.latido()
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 5 * 60)
+    agente.posts[POST] = [comentario("1", "777", reloj())]
+    correr(c, agente, reloj, 30 * 60)  # 02:25: descansando
+    assert modo(conn) == "descansando"
+    tipos = [f[0] for f in conn.execute("SELECT tipo FROM trabajos_perfil WHERE creado_en >= ?",
+                                        (iso(datetime(2026, 12, 2, 9, 0, tzinfo=UTC)),))]
+    assert tipos == ["autoprueba"]  # en el descanso, solo la autoprueba diaria
+    reloj.t = datetime(2026, 12, 2, 13, 0, tzinfo=UTC)  # 06:00
+    agente.latido()
+    correr(c, agente, reloj, 20 * 60)
+    assert modo(conn) == "activo"
+    assert conn.execute("SELECT estado FROM comentarios WHERE id = ?", (f"perfil:{POST}_1",)).fetchone()[0] == \
+        "completado"
+
+
+# ---------------------------------------------------------------- sesión y paradas
+
+
+def test_sin_sesion_se_para_como_sesion_cerrada(conn, vps, correos):
+    _, agente, reloj = vps
+    agente.sesion = False
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 30)
+    assert modo(conn) == "sesion_cerrada"
+    assert "volver a entrar en Facebook" in correos[-1].asunto
+
+
+def test_otra_cuenta_en_la_computadora_para_el_perfil(conn, vps):
+    _, agente, reloj = vps
+    config.guardar(conn, "perfil_cuenta_id", "999999")
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 30)
+    assert modo(conn) == "sesion_cerrada"
+    assert config.leer(conn, "perfil_cuenta_id") == "999999"
+
+
+def test_checkpoint_corta_el_lote_y_no_pasa_al_siguiente(conn, vps, correos):
+    _, agente, reloj = vps
+    activar_post(conn)
+    agente.posts[POST] = [comentario(str(i), str(700 + i), INICIO) for i in (1, 2)]
+    agente.parar_en("enviar_dm", 1, "verificacion", sin_enviar=True)
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 20 * 60)
+    assert modo(conn) == "parado_revision"
+    assert conn.execute("SELECT COUNT(*) FROM trabajos_perfil WHERE tipo = 'enviar_dm'").fetchone()[0] == 1
+    estados = dict(conn.execute("SELECT id, estado FROM comentarios").fetchall())
+    assert estados == {f"perfil:{POST}_1": "reintentar", f"perfil:{POST}_2": "pendiente"}
+    assert agente.chats == {}
+
+
+def test_con_el_perfil_frenado_sigue_el_desborde(conn, vps, correos):
+    _, agente, reloj = vps
+    activar_post(conn)
+    agente.posts[POST] = [comentario(str(i), str(700 + i), INICIO) for i in (1, 2, 3)]
+    agente.parar_en("enviar_dm", 1, "demasiado_rapido", sin_enviar=True)
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 30 * 60)
+    assert modo(conn) == "frenado"
+    estados = [f[0] for f in conn.execute("SELECT estado FROM comentarios ORDER BY id")]
+    assert estados.count("completado_desborde") == 3
+    assert agente.chats == {}  # ningún DM con el perfil frenado
+    assert all(len(r) == 1 for r in agente.respuestas.values())
+    # 20–40 s entre respuestas de desborde.
+    horas = [datetime.fromisoformat(f[0]) for f in conn.execute(
+        "SELECT hecho_en FROM acciones WHERE tipo = 'respuesta_desborde' AND resultado = 'ok' ORDER BY id")]
+    assert all((b - a).total_seconds() >= 20 for a, b in itertools.pairwise(horas))
+
+
+def test_si_facebook_frena_el_desborde_se_para_todo(conn, vps, correos):
+    _, agente, reloj = vps
+    activar_post(conn)
+    agente.posts[POST] = [comentario(str(i), str(700 + i), INICIO) for i in (1, 2, 3)]
+    agente.parar_en("enviar_dm", 1, "demasiado_rapido", sin_enviar=True)
+    agente.parar_en("responder", 1, "demasiado_rapido", sin_enviar=True)
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 30 * 60)
+    assert modo(conn) == "frenado"
+    assert agente.respuestas == {} and agente.chats == {}
+    assert procesar.desborde_por_modo(conn, reloj(), PERFIL) is None
+    assert conn.execute("SELECT COUNT(*) FROM trabajos_perfil WHERE tipo = 'responder'").fetchone()[0] == 1
+
+
+def test_trabajos_de_un_proceso_anterior_se_cierran_al_arrancar(conn, vps):
+    _, _, reloj = vps
+    trabajos.crear(conn, "enviar_dm", {}, reloj(), trabajos.PLAZO_DM)
+    assert bucle.arrancar(conn, reloj()) == (1, 0)
+    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'perfil_arranque'").fetchone()[0] == 1
+
+
+def test_candado_un_solo_proceso_perfil(tmp_path):
+    primero = bucle.candado(tmp_path)
+    assert primero is not None
+    assert bucle.candado(tmp_path) is None
+    primero.close()
+    assert bucle.candado(tmp_path) is not None
+
+
+def test_orden_perfil_en_la_linea_de_ordenes():
+    from bot.__main__ import main
+
+    with pytest.raises(SystemExit) as e:
+        main(["perfil", "--help"])
+    assert e.value.code == 0

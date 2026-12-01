@@ -1,0 +1,387 @@
+"""Proceso `perfil` (python -m bot perfil): el cerebro del perfil en el VPS (DISENO-PERFIL.md §2.1 y §5; CONTRATOS.md
+§9.5). No abre Chrome: encarga cada acción al agente con `PerfilRemoto` y usa la máquina de estados de `procesar`.
+
+Orden de cada vuelta:
+1. Latido del proceso (`telemetria.perfil_latido`) y, cada minuto, las confirmaciones colgadas.
+2. Computadora: estado y correo si no da señales (`computadora`).
+3. Modo (`_modo`): freno (`frenado` vuelve solo), paradas de persona, apagado, pausa, computadora y descanso.
+4. Leads: `procesar_mensajes` siempre (sin computadora o sin poder escribir, solo se registran).
+5. Con el perfil `activo` o `frenado` y la computadora conectada: sesión → una lectura de comentarios →
+   bandeja → un paso de la cola (un comentario). Con `frenado`, solo el desborde.
+6. Una `ParadaCanal` en cualquier punto → `freno.aplicar` y la vuelta se corta.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import random
+import sqlite3
+import threading
+import time
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from bot import config, db, procesar
+from bot.canal import PERFIL, ParadaCanal
+from bot.freno import Alerta, Freno
+from bot.graph import ErrorRed
+from bot.perfil import bandeja, computadora, detector, trabajos
+from bot.perfil import freno as freno_perfil
+from bot.perfil import ritmo as ritmo_perfil
+from bot.perfil.remoto import PerfilRemoto
+from bot.ritmo import _fecha, iso
+
+log = logging.getLogger("bot.perfil.bucle")
+
+ARCHIVO_CANDADO = "perfil.lock"
+CADA_SESION = timedelta(minutes=30)
+CADA_PUBLICACIONES = timedelta(hours=3)
+REPASO_COMPLETO = timedelta(hours=12)
+MOVIMIENTO_POST = timedelta(hours=3)
+MOVIMIENTO_COMENTARIO = timedelta(minutes=30)
+TRAS_FALLO_LECTURA = timedelta(minutes=10)
+CADA_COLGADAS = timedelta(minutes=1)
+ESPERA_CORTA = 1.0
+ESPERA_LARGA = 10.0
+# Modos de la fila 2 que el bucle pone y quita solo. Los demás (`frenado`, `parado_revision`, `sesion_cerrada`) los
+# deciden el freno o una persona.
+TRANSITORIOS = ("activo", "pausado", "descansando", "sin_computadora", "computadora_desconectada",
+                "sin_internet_pc", "actualizar_computadora")
+MENSAJES = {"activo": "Activo", "pausado": "En pausa desde el panel", "descansando": "Descansando (descanso diario)",
+            "sin_computadora": "Falta vincular la computadora del perfil",
+            "computadora_desconectada": "La computadora del perfil no da señales",
+            "sin_internet_pc": "La computadora del perfil no tiene internet",
+            "actualizar_computadora": "Hay que actualizar la computadora del perfil"}
+
+
+class Cerebro:
+    """Lo que vive entre vueltas (todo lo importante está en la base: esto solo reparte el trabajo en el tiempo)."""
+
+    def __init__(self, conn: sqlite3.Connection, reloj: Callable[[], datetime] = trabajos.ahora,
+                 dormir: Callable[[float], None] = time.sleep, rng: random.Random | None = None,
+                 sondeo_s: float = 0.5):
+        self.conn = conn
+        self.sondeo_s = sondeo_s
+        self.reloj = reloj
+        self.dormir = dormir
+        self.rng = rng or random.Random()
+        self.contador = ritmo_perfil.Contador(self.rng)
+        self.proximo_paso: datetime | None = None
+        self.proxima_bandeja: datetime | None = None
+        self.proximas_publicaciones: datetime | None = None
+        self.proxima_lectura: dict[str, datetime] = {}
+        self.completo_en: dict[str, datetime] = {}
+        self.sesion_en: datetime | None = None
+        self.pc_antes: str | None = None
+        self.colgadas_en: datetime | None = None
+        self.autoprueba_dia = None
+        self._remoto: PerfilRemoto | None = None
+
+    # ------------------------------------------------------------ piezas
+
+    def remoto(self) -> PerfilRemoto:
+        cuenta = config.leer(self.conn, "perfil_cuenta_id")
+        if self._remoto is None or self._remoto.cuenta_id != cuenta:
+            self._remoto = PerfilRemoto(self.conn, cuenta, reloj=self.reloj, dormir=self.dormir, rng=self.rng,
+                                        sondeo_s=self.sondeo_s)
+        return self._remoto
+
+    def _latido(self, ahora: datetime) -> None:
+        with db.junto(self.conn):
+            self.conn.execute("INSERT INTO telemetria (clave, valor) VALUES ('perfil_latido', ?) "
+                              "ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor", (iso(ahora),))
+        if self.colgadas_en is None or ahora - self.colgadas_en >= CADA_COLGADAS:
+            self.colgadas_en = ahora
+            procesar.confirmaciones_colgadas(self.conn, ahora, PERFIL)
+
+    def _modo(self, ahora: datetime, pc: str) -> str:
+        """El modo de la fila 2 tras aplicar el freno, el panel, la computadora y el descanso."""
+        if config.leer(self.conn, "perfil_apagado"):
+            return "apagado"
+        modo = freno_perfil.revisar(self.conn, ahora)
+        if modo not in TRANSITORIOS:
+            return modo  # frenado, parado_revision, sesion_cerrada…: los decide el freno o una persona
+        if pc != "conectada":
+            nuevo = computadora.MODO_DE[pc]
+        elif config.leer(self.conn, "perfil_orden_pausa"):
+            nuevo = "pausado"
+        elif ritmo_perfil.fin_descanso(self.conn, ahora):
+            nuevo = "descansando"
+        else:
+            nuevo = "activo"
+        if nuevo != modo:
+            Freno(self.conn, PERFIL).poner(nuevo, ahora, MENSAJES[nuevo], "perfil_estado", f"{modo} → {nuevo}")
+            log.info("Perfil: %s → %s", modo, nuevo)
+        return nuevo
+
+    def _mensajes(self, ahora: datetime, puede: bool) -> int:
+        """Leads siempre. Con la computadora y la sesión, también confirmaciones e información (solo en `activo`)."""
+        try:
+            return procesar.procesar_mensajes(self.conn, self.remoto() if puede else None, ahora, canal=PERFIL)
+        except ParadaCanal:
+            raise
+        except Exception:
+            log.exception("Fallo al revisar los mensajes del perfil")
+            if self.conn.in_transaction:
+                self.conn.rollback()
+            return 0
+
+    def _sesion(self, ahora: datetime) -> bool:
+        """`comprobar_sesion` al empezar, al volver la computadora y cada 30 min. `c_user` distinto de
+        `perfil_cuenta_id` → sesión cerrada. Devuelve True si se sabe la cuenta y hay sesión."""
+        cuenta = config.leer(self.conn, "perfil_cuenta_id")
+        lat = computadora.ultimo_latido(self.conn) or {}
+        if cuenta and lat.get("cuenta") and lat["cuenta"] != cuenta:
+            self.sesion_en = None  # la computadora ve otra cuenta: se comprueba ya
+        if cuenta and self.sesion_en and ahora - self.sesion_en < CADA_SESION:
+            return True
+        try:
+            r = self.remoto().encargar("comprobar_sesion", {}, trabajos.PLAZO_LECTURA)
+        except ErrorRed as e:
+            if isinstance(e, ParadaCanal):
+                raise
+            log.warning("No se pudo comprobar la sesión del perfil: %s", e)
+            return False
+        vista = r.get("cuenta_id")
+        if r.get("sesion") is not True or not (isinstance(vista, str) and vista.isdigit() and len(vista) <= 30):
+            raise ParadaCanal("sesion_cerrada", True, "la computadora no tiene la sesión de Facebook abierta")
+        if cuenta and vista != cuenta:
+            raise ParadaCanal("sesion_cerrada", True, "hay otra cuenta de Facebook abierta en la computadora")
+        if not cuenta:
+            config.guardar(self.conn, "perfil_cuenta_id", vista)
+            log.info("Cuenta del perfil apuntada")
+        self.sesion_en = ahora
+        return True
+
+    def _posts(self, ahora: datetime) -> list[sqlite3.Row]:
+        sql = "SELECT * FROM publicaciones WHERE plataforma = ? AND activa = 1"
+        args: tuple = (PERFIL.plataforma,)
+        if config.leer(self.conn, "perfil_publicaciones") == "todas":
+            sql += " AND primera_vez > ?"
+            args += (iso(ahora - timedelta(days=config.leer(self.conn, "perfil_dias_publicaciones"))),)
+        return self.conn.execute(sql + " ORDER BY primera_vez DESC", args).fetchall()
+
+    def _con_movimiento(self, post: sqlite3.Row, ahora: datetime) -> bool:
+        if ahora - _fecha(post["primera_vez"]) < MOVIMIENTO_POST:
+            return True
+        return self.conn.execute("SELECT 1 FROM comentarios WHERE post_id = ? AND recibido_en > ? LIMIT 1",
+                                 (post["id"], iso(ahora - MOVIMIENTO_COMENTARIO))).fetchone() is not None
+
+    def _lectura(self, ahora: datetime) -> bool:
+        """Como mucho una lectura de contenido por vuelta. True si leyó algo."""
+        if not ritmo_perfil.cupo_lecturas(self.conn, ahora):
+            return False
+        r = self.remoto()
+        if self.proximas_publicaciones is None or ahora >= self.proximas_publicaciones:
+            try:
+                datos = r.encargar("leer_publicaciones", {"reels": True}, trabajos.PLAZO_LECTURA)
+                detector.guardar_publicaciones(self.conn, datos.get("publicaciones"), self.reloj())
+                self.proximas_publicaciones = ahora + CADA_PUBLICACIONES
+            except ParadaCanal:
+                raise
+            except ErrorRed as e:
+                log.warning("No se pudieron leer las publicaciones del perfil: %s", e)
+                self.proximas_publicaciones = ahora + TRAS_FALLO_LECTURA
+            return True
+        posts = [p for p in self._posts(ahora) if self.proxima_lectura.get(p["id"], ahora) <= ahora]
+        if not posts:
+            return False
+        post = min(posts, key=lambda p: self.proxima_lectura.get(p["id"], datetime.min.replace(tzinfo=ahora.tzinfo)))
+        pid = post["id"]
+        completo = pid not in self.completo_en or ahora - self.completo_en[pid] >= REPASO_COMPLETO
+        datos = {"post_id": pid.removeprefix("perfil:"), "conocidos": detector.conocidos(self.conn, pid),
+                 "completo": completo, **r._url(post["enlace"])}
+        try:
+            leido = r.encargar("leer_comentarios", datos, trabajos.PLAZO_LECTURA)
+        except ParadaCanal:
+            raise
+        except ErrorRed as e:
+            log.warning("No se pudieron leer los comentarios de %s: %s", pid, e)
+            self.proxima_lectura[pid] = ahora + TRAS_FALLO_LECTURA
+            return True
+        detector.guardar_comentarios(self.conn, pid, leido.get("comentarios"), self.reloj())
+        if completo:
+            self.completo_en[pid] = ahora
+        self.proxima_lectura[pid] = ahora + ritmo_perfil.cada_comentarios(self._con_movimiento(post, ahora), self.rng)
+        return True
+
+    def _bandeja(self, ahora: datetime) -> bool:
+        if self.proxima_bandeja is not None and ahora < self.proxima_bandeja:
+            return False
+        if not ritmo_perfil.cupo_bandeja(self.conn, ahora):
+            return False
+        try:
+            leido = self.remoto().encargar("leer_bandeja", bandeja.datos_trabajo(self.conn), trabajos.PLAZO_LECTURA)
+        except ParadaCanal:
+            raise
+        except ErrorRed as e:
+            log.warning("No se pudo leer la bandeja del perfil: %s", e)
+            self.proxima_bandeja = ahora + TRAS_FALLO_LECTURA
+            return True
+        bandeja.guardar(self.conn, leido, self.reloj())
+        self.proxima_bandeja = ahora + ritmo_perfil.cada_bandeja(self.rng)
+        return True
+
+    def _acciones(self) -> int:
+        return self.conn.execute("SELECT COUNT(*) FROM acciones WHERE plataforma = ?", (PERFIL.plataforma,)
+                                 ).fetchone()[0]
+
+    def _paso(self, ahora: datetime, modo: str) -> bool:
+        """Un comentario de la cola, respetando el ritmo. True si hizo algo."""
+        if self.proximo_paso is not None and ahora < self.proximo_paso:
+            return False
+        solo_desborde = modo != "activo" or procesar.circuito_abierto(self.conn, ahora, PERFIL) is not None
+        if solo_desborde and procesar.desborde_por_modo(self.conn, ahora, PERFIL) is None:
+            return False
+        antes = self._acciones()
+        atendidos = procesar.procesar_lote(self.conn, self.remoto(), ahora, self.rng, maximo=1, reloj=self.reloj,
+                                           solo_desborde=solo_desborde, canal=PERFIL)
+        if self._acciones() == antes:
+            return bool(atendidos)  # reglas (saltado, simulado…): sin pausa
+        momento = self.reloj()
+        if solo_desborde:
+            espera = ritmo_perfil.pausa_desborde(self.rng)
+        else:
+            espera = ritmo_perfil.pausa(self.conn, momento, self.rng)
+            largo = self.contador.accion()
+            if largo:
+                log.info("Perfil: descanso largo de %s min", int(largo.total_seconds() // 60))
+                espera += largo
+        self.proximo_paso = momento + espera
+        return True
+
+    def _autoprueba(self, ahora: datetime) -> None:
+        """Una vez al día, en el descanso: el agente abre cada pantalla sin actuar y mira los selectores."""
+        dia = ahora.astimezone(ZoneInfo(config.leer(self.conn, "perfil_zona"))).date()
+        if self.autoprueba_dia == dia or not config.leer(self.conn, "perfil_cuenta_id"):
+            return
+        self.autoprueba_dia = dia
+        try:
+            r = self.remoto().encargar("autoprueba", {}, trabajos.PLAZO_LECTURA)
+        except ErrorRed as e:
+            if isinstance(e, ParadaCanal):
+                raise
+            log.warning("Autoprueba del perfil sin resultado: %s", e)
+            return
+        if r.get("correcta") is False:
+            fallos = r.get("fallos") if isinstance(r.get("fallos"), list) else []
+            detalle = ", ".join(str(f)[:60] for f in fallos[:10]) or "sin detalle"
+            with db.junto(self.conn):
+                self.conn.execute("INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES "
+                                  "('perfil_autoprueba', ?, ?, ?)", (f"Facebook cambió algo: {detalle}"[:500],
+                                                                     iso(ahora), PERFIL.plataforma))
+            freno_perfil.alertar(self.conn, Alerta("perfil_autoprueba", "🟠 Facebook cambió algo en el perfil",
+                                                    "La prueba diaria del perfil encontró pantallas que no reconoce: "
+                                                    f"{detalle}.\n\nReenvía este correo a soporte."), ahora)
+
+    def _parada(self, p: ParadaCanal, ahora: datetime) -> None:
+        tid, tipo, cid = (self._remoto.ultimo if self._remoto and self._remoto.ultimo else (None, "", None))
+        desborde = False
+        if tipo == "responder" and cid:
+            fila = self.conn.execute("SELECT motivo FROM comentarios WHERE id = ?", (cid,)).fetchone()
+            desborde = bool(fila) and fila["motivo"] in procesar.MARCAS_DESBORDE
+        modo = freno_perfil.aplicar(self.conn, p, ahora, f"trabajo {tipo}" if tipo else "", desborde, tid)
+        log.warning("Parada del perfil (%s) en el trabajo %s: %s", p.clase_parada, tipo or "—", modo)
+        self.proximo_paso = None
+
+    # ------------------------------------------------------------ una vuelta
+
+    def vuelta(self) -> float:
+        """Una vuelta. Devuelve cuántos segundos esperar antes de la siguiente."""
+        ahora = self.reloj()
+        self._latido(ahora)
+        pc = computadora.estado(self.conn, ahora)
+        computadora.vigilar(self.conn, ahora)
+        if pc != self.pc_antes:
+            self.sesion_en = None  # la computadora volvió (o cambió): se comprueba la sesión otra vez
+            self.pc_antes = pc
+        modo = self._modo(ahora, pc)
+        hizo = False
+        try:
+            if pc == "conectada" and modo == "descansando":
+                self._autoprueba(ahora)
+            if pc != "conectada" or modo not in ("activo", PERFIL.modo_freno) or ritmo_perfil.fin_descanso(
+                    self.conn, ahora):
+                self._mensajes(ahora, puede=False)
+                return ESPERA_LARGA
+            if not self._sesion(ahora):
+                self._mensajes(ahora, puede=False)
+                return ESPERA_LARGA
+            hizo |= self._lectura(self.reloj())
+            hizo |= self._bandeja(self.reloj())
+            hizo |= bool(self._mensajes(self.reloj(), puede=True))
+            hizo |= self._paso(self.reloj(), freno_perfil.revisar(self.conn, self.reloj()))
+        except ParadaCanal as p:
+            if self.conn.in_transaction:
+                self.conn.rollback()
+            self._parada(p, self.reloj())
+            return ESPERA_CORTA
+        return ESPERA_CORTA if hizo else ESPERA_LARGA
+
+
+# ---------------------------------------------------------------- proceso
+
+
+def candado(carpeta: Path | None = None):
+    """Un solo proceso `perfil` por carpeta de datos (flock sobre `perfil.lock`). Devuelve el archivo abierto o None
+    si ya hay otro."""
+    import fcntl
+
+    carpeta = carpeta or config.carpeta_datos(crear=True)
+    archivo = open(carpeta / ARCHIVO_CANDADO, "a+", encoding="utf-8")  # noqa: SIM115 — se queda abierto a propósito
+    try:
+        fcntl.flock(archivo, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        archivo.close()
+        return None
+    archivo.seek(0)
+    archivo.truncate()
+    archivo.write(f"{os.getpid()}\n")
+    archivo.flush()
+    return archivo
+
+
+def arrancar(conn: sqlite3.Connection, ahora: datetime) -> tuple[int, int]:
+    """Al arrancar (regla 7): trabajos a medias cerrados y confirmaciones colgadas revisadas."""
+    cancelados, caducados = trabajos.recuperar_al_arrancar(conn, ahora)
+    if cancelados or caducados:
+        with db.junto(conn):
+            detalle = (f"al arrancar: {cancelados} trabajo(s) sin entregar cancelados y {caducados} entregado(s) "
+                       "sin resultado caducados (inciertos: no se repiten)")
+            conn.execute("INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES ('perfil_arranque', ?, ?, ?)",
+                         (detalle, iso(ahora), PERFIL.plataforma))
+    procesar.confirmaciones_colgadas(conn, ahora, PERFIL)
+    return cancelados, caducados
+
+
+def bucle(parar: threading.Event, conn: sqlite3.Connection | None = None) -> None:
+    """Trabaja hasta que `parar` se active. Un fallo inesperado en una vuelta se apunta y se sigue."""
+    propia = conn is None
+    conn = conn or db.conectar()
+    try:
+        arrancar(conn, trabajos.ahora())
+        cerebro = Cerebro(conn)
+        log.info("Proceso «perfil» arrancado")
+        while not parar.is_set():
+            try:
+                espera = cerebro.vuelta()
+            except Exception as e:  # el bucle no muere
+                log.exception("Fallo en una vuelta del perfil")
+                if conn.in_transaction:
+                    conn.rollback()
+                try:
+                    with db.junto(conn):
+                        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES "
+                                     "('error', ?, ?, ?)", (f"perfil: {type(e).__name__}: {e}"[:500],
+                                                           iso(trabajos.ahora()), PERFIL.plataforma))
+                except Exception as e2:  # noqa: BLE001
+                    log.debug("No se pudo apuntar el fallo: %s", e2)
+                espera = ESPERA_LARGA
+            parar.wait(espera)
+    finally:
+        if propia:
+            conn.close()
+        log.info("Proceso «perfil» parado")

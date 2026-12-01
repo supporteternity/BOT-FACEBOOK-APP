@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import tomllib
 from contextlib import contextmanager
@@ -68,6 +69,8 @@ DEFAULTS: dict[str, Any] = {
     "perfil_dias_publicaciones": 7,
     "perfil_descanso": "02:00-06:00",  # 4 h cada noche, hora del cliente
     "perfil_zona": ZONA_HORARIA,
+    # Fase P2 (CONTRATOS §9.2): versión mínima del agente de la computadora. Vacío = la que pide el código del VPS.
+    "perfil_version_minima_agente": "",
 }
 
 
@@ -169,6 +172,8 @@ def validar(clave: str, valor: Any) -> Any:
         raise ErrorConfig(f"{clave!r} tiene que ser «HH:MM-HH:MM», llegó {valor!r}")
     if clave == "perfil_zona" and not _zona_valida(valor):
         raise ErrorConfig(f"{clave!r} no es una zona horaria conocida: {valor!r}")
+    if clave == "perfil_version_minima_agente" and valor and not re.fullmatch(r"\d{1,6}(\.\d{1,6}){0,3}", valor):
+        raise ErrorConfig(f"{clave!r} tiene que ser una versión como «1.2.3», llegó {valor!r}")
     return valor
 
 
@@ -296,7 +301,9 @@ CLAVES_SECRETAS = ("SMTP_HOST", "SMTP_PUERTO", "SMTP_USUARIO", "SMTP_CONTRASENA"
                    "SOPORTE_CLAVE", "PANEL_SESION", "CENTRAL_URL", "CENTRAL_CLAVE", "INSTALACION_ID",
                    # Meta y la web pública (CONTRATOS §1). El token de Página lo pega soporte en «Conexión».
                    "META_APP_SECRET", "META_VERIFY_TOKEN", "META_PAGE_ID", "META_PAGE_TOKEN", "GRAPH_VERSION",
-                   "PANEL_DOMINIO", "PANEL_HTTPS", "PANEL_HOST", "PANEL_PUERTO", "CONTACTO_EMAIL", "NOMBRE_LEGAL")
+                   "PANEL_DOMINIO", "PANEL_HTTPS", "PANEL_HOST", "PANEL_PUERTO", "CONTACTO_EMAIL", "NOMBRE_LEGAL",
+                   # Perfil (CONTRATOS §9.1): solo el resumen del token de la computadora («sha256$…»).
+                   "PERFIL_AGENTE_TOKEN")
 GRAPH_VERSION_POR_DEFECTO = "v27.0"
 PANEL_HOST_POR_DEFECTO, PANEL_PUERTO_POR_DEFECTO = "127.0.0.1", 8766
 # CENTRAL_URL / CENTRAL_CLAVE / INSTALACION_ID (29 nov, PLAN-PANEL-ADMIN A4): servidor central de soporte, la clave que

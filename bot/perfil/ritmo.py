@@ -1,0 +1,115 @@
+"""Ritmo del perfil (DISENO-PERFIL.md §5; CONTRATOS.md §9.5). Cuándo encarga el VPS el siguiente trabajo. El agente
+solo añade el tecleo humano.
+
+- Descanso diario `perfil_descanso` (por defecto 02:00–06:00) en la hora del dueño (`perfil_zona`): no sale nada.
+  Los comentarios de la noche esperan a que acabe.
+- Pausa entre comentarios: media `3600 / DMs por hora`, ±50 %, nunca menos de 30 s. DMs por hora = tope efectivo
+  (con el calentamiento 100 → 250 → elegido, `bot.ritmo.tope_dm`) entre las horas activas (24 h − descanso).
+- Descanso largo de 5–15 min cada 12–20 acciones.
+- Desborde con el perfil frenado: 20–40 s entre respuestas (el mínimo de 20 s lo pone también `procesar`).
+- Lecturas de publicaciones y comentarios: 20 por hora como mucho. Bandeja: cada 3–6 min, 20 por hora como mucho.
+"""
+
+from __future__ import annotations
+
+import random
+import sqlite3
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+from bot import config
+from bot import ritmo as ritmo_base
+from bot.canal import PERFIL
+from bot.perfil import trabajos
+
+PAUSA_MINIMA = timedelta(seconds=30)
+LARGO_CADA = (12, 20)
+LARGO_DURA = (5 * 60, 15 * 60)
+PAUSA_DESBORDE = (20.0, 40.0)
+LECTURAS_HORA = 20
+BANDEJA_HORA = 20
+BANDEJA_CADA = (3 * 60, 6 * 60)
+
+
+def _franja(texto: str) -> tuple[time, time]:
+    a, b = texto.split("-")
+    return time.fromisoformat(a), time.fromisoformat(b)
+
+
+def fin_descanso(conn: sqlite3.Connection, ahora: datetime) -> datetime | None:
+    """Si ahora es hora de descanso del dueño, cuándo acaba (con zona horaria); si no, None."""
+    inicio, fin = _franja(config.leer(conn, "perfil_descanso"))
+    local = ahora.astimezone(ZoneInfo(config.leer(conn, "perfil_zona")))
+    hora = local.time().replace(tzinfo=None)
+    if inicio < fin:
+        dentro = inicio <= hora < fin
+    else:  # cruza la medianoche (p. ej. 23:00-05:00)
+        dentro = hora >= inicio or hora < fin
+    if not dentro:
+        return None
+    dia = local.date() if hora < fin else local.date() + timedelta(days=1)
+    return datetime.combine(dia, fin, tzinfo=local.tzinfo)
+
+
+def horas_activas(conn: sqlite3.Connection) -> float:
+    inicio, fin = _franja(config.leer(conn, "perfil_descanso"))
+    minutos = (fin.hour * 60 + fin.minute) - (inicio.hour * 60 + inicio.minute)
+    if minutos <= 0:
+        minutos += 24 * 60
+    return max(1.0, 24 - minutos / 60)
+
+
+def dm_por_hora(conn: sqlite3.Connection, ahora: datetime) -> float:
+    return ritmo_base.tope_dm(conn, ahora, PERFIL) / horas_activas(conn)
+
+
+def pausa_media(conn: sqlite3.Connection, ahora: datetime) -> timedelta:
+    por_hora = dm_por_hora(conn, ahora)
+    if por_hora <= 0:
+        return timedelta(hours=1)
+    return timedelta(seconds=3600 / por_hora)
+
+
+def pausa(conn: sqlite3.Connection, ahora: datetime, rng: random.Random) -> timedelta:
+    """Pausa al azar tras atender un comentario: media ±50 %, nunca menos de 30 s."""
+    media = pausa_media(conn, ahora).total_seconds()
+    return max(PAUSA_MINIMA, timedelta(seconds=media * rng.uniform(0.5, 1.5)))
+
+
+def pausa_desborde(rng: random.Random) -> timedelta:
+    return timedelta(seconds=rng.uniform(*PAUSA_DESBORDE))
+
+
+class Contador:
+    """Descanso largo de 5–15 min cada 12–20 acciones."""
+
+    def __init__(self, rng: random.Random):
+        self.rng = rng
+        self.hechas = 0
+        self.siguiente = rng.randint(*LARGO_CADA)
+
+    def accion(self) -> timedelta | None:
+        self.hechas += 1
+        if self.hechas < self.siguiente:
+            return None
+        self.hechas = 0
+        self.siguiente = self.rng.randint(*LARGO_CADA)
+        return timedelta(seconds=self.rng.uniform(*LARGO_DURA))
+
+
+def cupo_lecturas(conn: sqlite3.Connection, ahora: datetime) -> bool:
+    """¿Quedan lecturas de publicaciones y comentarios esta hora? (20 como mucho)."""
+    return trabajos.contar_desde(conn, trabajos.LECTURAS_CONTENIDO, ahora - timedelta(hours=1)) < LECTURAS_HORA
+
+
+def cupo_bandeja(conn: sqlite3.Connection, ahora: datetime) -> bool:
+    return trabajos.contar_desde(conn, ("leer_bandeja",), ahora - timedelta(hours=1)) < BANDEJA_HORA
+
+
+def cada_bandeja(rng: random.Random) -> timedelta:
+    return timedelta(seconds=rng.uniform(*BANDEJA_CADA))
+
+
+def cada_comentarios(con_movimiento: bool, rng: random.Random) -> timedelta:
+    """Cada 3–5 min si la publicación tiene movimiento; si no, cada 6–12 min (§3.1)."""
+    return timedelta(seconds=rng.uniform(180, 300) if con_movimiento else rng.uniform(360, 720))

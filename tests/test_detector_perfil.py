@@ -1,0 +1,112 @@
+"""Guardar lo leído del perfil (DISENO-PERFIL.md §3.1–3.2; CONTRATOS §9.5)."""
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from agente_falso import comentario
+
+from bot import config
+from bot.canal import PERFIL
+from bot.perfil import detector, vinculo
+from bot.ritmo import iso
+
+VINCULADO = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+AHORA = VINCULADO + timedelta(hours=6)
+POST = "perfil:500"
+
+
+@pytest.fixture
+def vinculado(conn):
+    with conn:
+        conn.execute("INSERT INTO telemetria (clave, valor) VALUES (?, ?)", (vinculo.CLAVE_VINCULADO, iso(VINCULADO)))
+    return conn
+
+
+def fila(conn, cid):
+    return conn.execute("SELECT * FROM comentarios WHERE id = ?", (cid,)).fetchone()
+
+
+def test_publicaciones_nuevas_llegan_desactivadas(vinculado):
+    conn = vinculado
+    lista = [{"id": "500", "url": "https://www.facebook.com/100/posts/500", "tipo": "publicacion"},
+             {"id": "501", "url": "https://malo.example/501", "tipo": "reel"}, {"id": "no-numero"}, "basura"]
+    assert detector.guardar_publicaciones(conn, lista, AHORA) == 2
+    filas = {f["id"]: f for f in conn.execute("SELECT * FROM publicaciones")}
+    assert set(filas) == {"perfil:500", "perfil:501"}
+    assert all(f["activa"] == 0 and f["plataforma"] == PERFIL.plataforma for f in filas.values())
+    assert filas["perfil:501"]["enlace"] is None and filas["perfil:501"]["tipo"] == "reel"
+    # Repetido: nada nuevo y no se reactiva ni se desactiva lo que el dueño cambió.
+    with conn:
+        conn.execute("UPDATE publicaciones SET activa = 1 WHERE id = 'perfil:500'")
+    assert detector.guardar_publicaciones(conn, lista, AHORA) == 0
+    assert conn.execute("SELECT activa FROM publicaciones WHERE id = 'perfil:500'").fetchone()[0] == 1
+
+
+def test_con_todas_las_publicaciones_nacen_activas(vinculado):
+    config.guardar(vinculado, "perfil_publicaciones", "todas")
+    detector.guardar_publicaciones(vinculado, [{"id": "500"}], AHORA)
+    assert vinculado.execute("SELECT activa FROM publicaciones").fetchone()[0] == 1
+
+
+def test_comentarios_nuevos_con_sus_ids_de_perfil(vinculado):
+    conn = vinculado
+    lista = [comentario("1", "777", AHORA - timedelta(minutes=5), texto="Info por favor"),
+             comentario("2", "888", AHORA - timedelta(minutes=4), respuesta_a="1")]
+    assert detector.guardar_comentarios(conn, POST, lista, AHORA) == 2
+    c = fila(conn, "perfil:500_1")
+    assert c["user_id"] == "perfil:777" and c["post_id"] == POST and c["plataforma"] == PERFIL.plataforma
+    assert c["estado"] == "pendiente" and c["nombre"] == "Persona 777" and c["texto"] == "Info por favor"
+    assert c["comentado_en"] == iso(AHORA - timedelta(minutes=5))
+    assert fila(conn, "perfil:500_2")["es_respuesta"] == 1
+
+
+def test_repetido_o_tardio_no_duplica(vinculado):
+    lista = [comentario("1", "777", AHORA)]
+    assert detector.guardar_comentarios(vinculado, POST, lista, AHORA) == 1
+    assert detector.guardar_comentarios(vinculado, POST, lista, AHORA + timedelta(hours=1)) == 0
+    assert vinculado.execute("SELECT COUNT(*) FROM comentarios").fetchone()[0] == 1
+
+
+def test_sin_id_numerico_no_se_guarda_nunca_se_inventa(vinculado):
+    lista = [{"id": None, "autor_id": "7"}, {"id": "abc", "autor_id": "7"}, {"autor_id": "7"}]
+    assert detector.guardar_comentarios(vinculado, POST, lista, AHORA) == 0
+    assert vinculado.execute("SELECT COUNT(*) FROM comentarios").fetchone()[0] == 0
+    assert vinculado.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'perfil_sin_id'").fetchone()[0] == 1
+
+
+def test_solo_alias_o_sin_autor(vinculado):
+    lista = [{**comentario("1", None, AHORA), "autor_alias": "ana.lopez"}, comentario("2", None, AHORA)]
+    detector.guardar_comentarios(vinculado, POST, lista, AHORA)
+    assert fila(vinculado, "perfil:500_1")["user_id"] == "perfil:u:ana.lopez"
+    c = fila(vinculado, "perfil:500_2")
+    assert c["estado"] == "saltado" and c["motivo"] == "sin_autor"
+
+
+def test_lo_comentado_antes_de_vincular_no_entra(vinculado):
+    lista = [comentario("1", "777", VINCULADO - timedelta(days=1)), comentario("2", "888", VINCULADO + timedelta(1))]
+    assert detector.guardar_comentarios(vinculado, POST, lista, AHORA) == 1
+    c = fila(vinculado, "perfil:500_1")
+    assert c["estado"] == "saltado" and c["motivo"] == "anterior"
+
+
+def test_sin_fecha_en_la_primera_lectura_cuenta_como_anterior(vinculado):
+    sin_fecha = [{**comentario("1", "777", AHORA), "fecha": None}]
+    assert detector.guardar_comentarios(vinculado, POST, sin_fecha, AHORA) == 0
+    assert fila(vinculado, "perfil:500_1")["motivo"] == "anterior"
+    # En la siguiente lectura, uno nuevo sin fecha sí entra.
+    assert detector.guardar_comentarios(vinculado, POST, [{**comentario("2", "888", AHORA), "fecha": None}], AHORA) == 1
+
+
+def test_conocidos_son_los_ultimos_ids_de_esa_publicacion(vinculado):
+    lista = [comentario(str(i), str(700 + i), AHORA) for i in range(1, 6)]
+    detector.guardar_comentarios(vinculado, POST, lista, AHORA)
+    assert sorted(detector.conocidos(vinculado, POST)) == ["1", "2", "3", "4", "5"]
+    assert detector.conocidos(vinculado, "perfil:otra") == []
+
+
+def test_datos_raros_del_agente_no_rompen_nada(vinculado):
+    assert detector.guardar_comentarios(vinculado, POST, "no es una lista", AHORA) == 0
+    assert detector.guardar_comentarios(vinculado, POST, [{"id": "1", "autor_id": "7", "texto": ["x"],
+                                                          "fecha": "ayer", "autor_nombre": 5}], AHORA) == 0
+    assert fila(vinculado, "perfil:500_1")["texto"] == ""  # sin fecha y primera lectura: anterior
+    assert detector.guardar_publicaciones(vinculado, {"id": 1}, AHORA) == 0

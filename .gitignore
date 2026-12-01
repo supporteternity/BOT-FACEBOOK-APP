@@ -5,6 +5,7 @@ config.toml
 # Datos del bot (nunca dentro del código)
 datos/
 perfil/
+!bot/perfil/
 capturas/
 !docs/capturas/
 logs/

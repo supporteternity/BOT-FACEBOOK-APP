@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% import "_comun.html" as c with context %}
+{% block titulo %}Usuarios{% endblock %}
+{% block contenido %}
+<div class="encabezado">
+  <div>
+    <h1>Usuarios del panel</h1>
+    <p>Cada persona entra con su usuario y su contraseña, y queda registrado lo que hace en <a href="/admin">Administración</a>.
+      <strong>Dueño</strong> y <strong>Soporte</strong> pueden hacerlo todo. <strong>Equipo</strong> ve Inicio (y puede pausar y reanudar), Leads, Textos, Registro y Publicaciones, pero no toca Ajustes, el correo, la Conexión con la Página ni los usuarios.</p>
+  </div>
+  <a class="boton boton-secundario" href="/admin?ver=accesos">{{ c.icono('admin') }}<span>Ver accesos</span></a>
+</div>
+
+{% if error %}
+<div class="aviso aviso-rojo" role="alert">{{ c.icono('alerta') }}<div><h2>No se ha guardado</h2><p>{{ error }}</p></div></div>
+{% elif hecho %}
+<div class="aviso aviso-verde" role="status">{{ c.icono('check') }}<div><h2>Guardado</h2>
+  <p>{% if hecho.startswith('creado') %}Usuario creado: ya puede entrar con su nombre y su contraseña.{% elif hecho == 'sesiones' %}Se ha cerrado el panel en todos los navegadores. Cada persona tendrá que volver a entrar con su contraseña (tú sigues dentro en este).{% elif hecho.startswith('baja') %}Usuario dado de baja: ya no puede entrar.{% else %}Cambios guardados. Si cambiaste la contraseña, esa persona tendrá que volver a entrar.{% endif %}</p></div></div>
+{% endif %}
+
+<section class="tarjeta" aria-labelledby="t-nuevo">
+  <h2 id="t-nuevo">Añadir un usuario</h2>
+  <form method="post" action="/usuarios/nuevo" class="formulario-usuario" style="margin-top: 12px">
+    <div class="campo">
+      <label for="nombre">Nombre de usuario</label>
+      <input id="nombre" name="nombre" maxlength="40" required autocomplete="off" value="{{ (escrito or {}).get('nombre', '') if escrito is defined else '' }}">
+    </div>
+    <div class="campo">
+      <label for="rol">Rol</label>
+      <select id="rol" name="rol">
+        {% set elegido = (escrito or {}).get('rol', 'equipo') if escrito is defined else 'equipo' %}
+        {% for clave, nombre in roles.items() %}<option value="{{ clave }}" {% if clave == elegido %}selected{% endif %}>{{ nombre }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="campo">
+      <label for="clave">Contraseña</label>
+      <input id="clave" name="clave" type="password" minlength="{{ min_clave }}" required autocomplete="new-password">
+    </div>
+    <button data-ocupado="Creando…">{{ c.icono('check') }}<span>Crear usuario</span></button>
+  </form>
+  <p class="ayuda tenue pequena" style="margin-top: 8px">Mínimo {{ min_clave }} caracteres. Pásale la contraseña en persona o por un canal seguro.</p>
+</section>
+
+<div class="tarjeta tarjeta-tabla">
+  <table role="table">
+    <thead role="rowgroup"><tr role="row"><th scope="col">Usuario</th><th scope="col">Rol</th><th scope="col">Último acceso</th><th scope="col">Estado</th><th scope="col" class="col-accion">Cambiar</th></tr></thead>
+    <tbody role="rowgroup">
+    {% for u in lista %}
+    <tr role="row">
+      <td role="cell" class="col-usuario" data-titulo="Usuario"><strong>{{ u.nombre }}</strong>{% if u.id == yo.id %} <span class="etiqueta tono-azul sin-punto">tú</span>{% endif %}</td>
+      <td role="cell" data-titulo="Rol">{{ roles.get(u.rol, u.rol) }}</td>
+      <td role="cell" class="col-fecha" data-titulo="Último acceso">{{ u.ultimo_acceso | local }}</td>
+      <td role="cell" data-titulo="Estado">{% if u.activo %}<span class="etiqueta tono-verde">Activo</span>{% else %}<span class="etiqueta tono-gris">De baja</span>{% endif %}</td>
+      <td role="cell" class="col-accion col-ancha" data-titulo="Cambiar">
+        {% if u.activo %}
+        <div class="acciones-usuario">
+          <form method="post" action="/usuarios/{{ u.id }}">
+            <label class="solo-lector" for="rol-{{ u.id }}">Rol de {{ u.nombre }}</label>
+            <select id="rol-{{ u.id }}" name="rol">{% for clave, nombre in roles.items() %}<option value="{{ clave }}" {% if clave == u.rol %}selected{% endif %}>{{ nombre }}</option>{% endfor %}</select>
+            <label class="solo-lector" for="clave-{{ u.id }}">Contraseña nueva de {{ u.nombre }}</label>
+            <input id="clave-{{ u.id }}" name="clave" type="password" minlength="{{ min_clave }}" placeholder="Contraseña nueva (opcional)" autocomplete="new-password">
+            <button class="secundario" data-ocupado="Guardando…">Guardar</button>
+          </form>
+          {% if u.id != yo.id %}
+          <form method="post" action="/usuarios/{{ u.id }}/baja" data-confirmar="¿Dar de baja a {{ u.nombre }}? Ya no podrá entrar al panel.">
+            <button class="secundario" data-ocupado="…">Dar de baja</button>
+          </form>
+          {% endif %}
+        </div>
+        {% else %}<span class="tenue pequena">Para que vuelva, créalo otra vez con el mismo nombre.</span>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if yo.rol == 'dueno' %}
+<section class="tarjeta" aria-labelledby="t-sesiones">
+  <h2 id="t-sesiones">Cerrar todas las sesiones</h2>
+  <p class="ayuda">Cierra el panel en todos los navegadores donde esté abierto, de todos los usuarios (por ejemplo, si se pierde un portátil con el panel abierto). Las contraseñas no cambian: cada persona vuelve a entrar con la suya. Tú sigues dentro en este navegador.</p>
+  <form method="post" action="/usuarios/cerrar-sesiones" data-confirmar="¿Cerrar el panel en todos los navegadores? Cada persona tendrá que volver a entrar con su contraseña." style="margin-top: 12px">
+    <button class="boton boton-secundario" data-ocupado="Cerrando…">{{ c.icono('candado') }}<span>Cerrar todas las sesiones</span></button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

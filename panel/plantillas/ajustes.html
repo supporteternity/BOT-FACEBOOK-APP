@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% import "_comun.html" as c with context %}
+{% block titulo %}Ajustes{% endblock %}
+{% block contenido %}
+<div class="estrecho-ajustes">
+<div class="encabezado">
+  <div>
+    <h1>Ajustes</h1>
+    <p>Cómo responde el bot y a quién. Los cambios se aplican en la siguiente vuelta del bot.</p>
+  </div>
+</div>
+
+{% if error %}
+<div class="aviso aviso-rojo" role="alert">{{ c.icono('alerta') }}<div><h2>No se ha guardado</h2><p>{{ error[:1] | upper }}{{ error[1:] }}</p></div></div>
+{% endif %}
+{% if guardado %}
+<div class="aviso aviso-verde" role="status">{{ c.icono('check') }}<div><h2>Guardado</h2><p>El bot lo usará en su siguiente vuelta.</p></div></div>
+{% endif %}
+
+<form method="post" action="/ajustes" class="ajustes" data-vigilar>
+  <section class="tarjeta" aria-labelledby="t-responder">
+    <h2 id="t-responder">Cómo responde</h2>
+    <div class="campo" id="landing">
+      <label for="landing-url">Enlace de tu página (landing)</label>
+      <input id="landing-url" type="url" name="landing" value="{{ cfg.landing }}" placeholder="https://academia.com/clase-gratis" inputmode="url">
+      <p class="ayuda">La página a la que el bot manda a cada persona. Va dentro del mensaje privado, en el lugar de <code>{landing}</code>. No uses acortadores de enlaces: Meta los marca rápido.</p>
+    </div>
+    <div class="campo">
+      <label for="tope">Máximo de mensajes privados al día</label>
+      <input id="tope" class="corto" type="number" min="0" max="5000" name="tope_diario_dm" value="{{ cfg.tope_diario_dm }}" inputmode="numeric">
+      <p class="ayuda">Quien no entra hoy espera a mañana, en su sitio. Meta no publica su límite: con muchos mensajes iguales puede restringir la mensajería unas horas.</p>
+    </div>
+    <div class="campo">
+      <label class="interruptor"><input type="checkbox" name="me_gusta" value="1" {% if cfg.me_gusta %}checked{% endif %}>
+        <span>Dar «me gusta» a cada comentario atendido</span></label>
+    </div>
+    <div class="campo">
+      <label class="interruptor"><input type="checkbox" name="responder_respuestas" value="1" {% if cfg.responder_respuestas %}checked{% endif %}>
+        <span>Atender también las respuestas a otros comentarios<span class="ayuda">Si está apagado, solo se atienden los comentarios directos a la publicación.</span></span></label>
+    </div>
+  </section>
+
+  <section class="tarjeta" aria-labelledby="t-quien">
+    <h2 id="t-quien">A quién atiende</h2>
+    <div class="campo">
+      <label for="ofensivas">Palabras ofensivas</label>
+      <textarea id="ofensivas" name="palabras_ofensivas" rows="5">{{ cfg.palabras_ofensivas | join('\n') }}</textarea>
+      <p class="ayuda">Una por línea. Los comentarios que las usen se saltan.</p>
+    </div>
+    <div class="campo">
+      <label for="equipo">Cuentas del equipo</label>
+      <textarea id="equipo" name="cuentas_equipo" rows="3" placeholder="Nombre Apellido">{{ cfg.cuentas_equipo | join('\n') }}</textarea>
+      <p class="ayuda">Una por línea: el nombre de Facebook o su número de usuario. Sus comentarios se saltan. Los de la propia Página, siempre.</p>
+    </div>
+  </section>
+
+  <section class="tarjeta" id="leads" aria-labelledby="t-leads">
+    <h2 id="t-leads">Leads (personas que dejan su número)</h2>
+    <div class="campo">
+      <label for="emails-leads">Correos que reciben cada lead</label>
+      <textarea id="emails-leads" name="emails_leads" rows="3" placeholder="ventas@academia.com">{{ cfg.emails_leads | join('\n') }}</textarea>
+      <p class="ayuda">Uno por línea. Vacío = a los correos de alertas (los de <a href="/correo">Correo</a>). Llega un correo por cada número, al momento.</p>
+    </div>
+    <div class="campo">
+      <label for="webhook">Enlace para mandar cada lead a tu sistema de ventas (webhook de GoHighLevel u otro) — opcional</label>
+      <input id="webhook" type="url" name="webhook_leads" value="{{ cfg.webhook_leads }}" placeholder="https://services.leadconnectorhq.com/hooks/…" inputmode="url">
+      <p class="ayuda">En GoHighLevel: Automatización → crea un flujo con el disparador «Inbound Webhook» y copia aquí su enlace. El bot le manda nombre, número, publicación y fecha.</p>
+    </div>
+  </section>
+
+  <section class="tarjeta" id="modo-prueba" aria-labelledby="t-seguridad">
+    <h2 id="t-seguridad">Pruebas y seguridad</h2>
+    <div class="campo">
+      <label class="interruptor interruptor-ambar"><input type="checkbox" name="modo_prueba" value="1" {% if cfg.modo_prueba %}checked{% endif %}>
+        <span>Modo de prueba<span class="ayuda">El bot solo escribe a los usuarios de prueba de abajo. Al resto le apunta en el Registro lo que habría enviado, sin escribirle.</span></span></label>
+    </div>
+    <div class="campo">
+      <label for="usuarios-prueba">Usuarios de prueba</label>
+      <textarea id="usuarios-prueba" name="usuarios_prueba" rows="3" placeholder="Nombre Apellido">{{ cfg.usuarios_prueba | join('\n') }}</textarea>
+      <p class="ayuda">Uno por línea: el nombre de Facebook o su número de usuario.</p>
+    </div>
+  </section>
+
+  <p class="nota-correo tenue">{{ c.icono('correo') }}<span>Los correos de alertas y del resumen diario se configuran en <a href="/correo">Correo</a>.</span></p>
+
+  <div class="barra-guardar">
+    <span class="estado-cambios" aria-live="polite"><span class="sin-cambios">Sin cambios pendientes</span><span class="hay-cambios">Tienes cambios sin guardar</span></span>
+    <button data-ocupado="Guardando…">{{ c.icono('check') }}<span>Guardar ajustes</span></button>
+  </div>
+</form>
+
+<section class="tarjeta salir-tarjeta" aria-labelledby="t-salir">
+  <h2 id="t-salir">Salir del panel</h2>
+  <p class="ayuda">Cierra el panel en este navegador. Para volver a entrar hace falta la contraseña. El bot sigue funcionando igual. Para cerrarlo en todos los navegadores, el dueño tiene «Cerrar todas las sesiones» en Usuarios.</p>
+  <form method="post" action="/salir">
+    <button class="boton boton-secundario">{{ c.icono('candado') }}<span>Salir</span></button>
+  </form>
+</section>
+</div>
+{% endblock %}

@@ -1,0 +1,74 @@
+"""Freno (copiado del bot de TikTok y reducido). Ante la duda, parar; nunca resolver nada solo.
+
+Modos de `estado_bot.modo` (CONTRATOS.md §5): `activo`, `pausado`, `parado_revision`, `token_invalido`,
+`limite_meta` (y `apagado` desde el panel).
+
+| Situación                                   | Modo              | Quién lo quita                                  |
+|---------------------------------------------|-------------------|-------------------------------------------------|
+| Meta: falta permiso (200, 10904, 3, 10…)     | `parado_revision` | una persona: «Reanudar» en Inicio               |
+| Meta: token inválido o caducado              | `token_invalido`  | una persona: «Reanudar» o «Guardar token»       |
+| Meta: límite de envíos (613, 4, 32)          | `limite_meta`     | solo, al pasar `frenado_hasta` (`estado`)       |
+
+Quién pone cada modo lo decide `bot/procesar.py` / `bot/trabajador.py`; aquí está lo común: qué modos paran al bot,
+la vuelta sola a `activo` al acabar la espera y «Reanudar». Cada caso devuelve una `Alerta` para el email.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime
+
+from bot.ritmo import _fecha, iso
+
+# Modos en que el bot no escribe a nadie hasta que pase algo (una espera o una persona). «Apagar» y «Encender» no
+# los borran: si no, apagar y encender saltaría una parada sin resolver.
+MODOS_PARADO = ("parado_revision", "token_invalido", "limite_meta")
+# Los que solo quita una persona.
+MODOS_PERSONA = ("parado_revision", "token_invalido")
+
+
+@dataclass(frozen=True)
+class Alerta:
+    tipo: str  # frenado | necesita_persona
+    asunto: str
+    cuerpo: str
+    captura: str | None = None
+
+
+@dataclass(frozen=True)
+class Resultado:
+    modo: str
+    hasta: datetime | None = None
+    alerta: Alerta | None = None
+
+
+class Freno:
+    def __init__(self, conn: sqlite3.Connection):
+        self.conn = conn
+
+    def _evento(self, tipo: str, detalle: str, ahora: datetime) -> None:
+        self.conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES (?, ?, ?)", (tipo, detalle, iso(ahora)))
+
+    def _poner_modo(self, modo: str, hasta: datetime | None, mensaje: str) -> None:
+        self.conn.execute(
+            "UPDATE estado_bot SET modo = ?, frenado_hasta = ?, mensaje = ? WHERE id = 1",
+            (modo, iso(hasta) if hasta else None, mensaje),
+        )
+
+    def estado(self, ahora: datetime) -> Resultado:
+        """Modo actual. Si la espera de `limite_meta` ya pasó, vuelve a `activo` (y lo apunta)."""
+        e = self.conn.execute("SELECT modo, frenado_hasta FROM estado_bot WHERE id = 1").fetchone()
+        if e["modo"] == "limite_meta" and e["frenado_hasta"] and ahora >= _fecha(e["frenado_hasta"]):
+            with self.conn:
+                self._evento("reanudar", "fin de la espera por el límite de Meta", ahora)
+                self._poner_modo("activo", None, "Activo")
+            return Resultado("activo")
+        hasta = _fecha(e["frenado_hasta"]) if e["frenado_hasta"] else None
+        return Resultado(e["modo"], hasta)
+
+    def reanudar_manual(self, ahora: datetime) -> None:
+        """Una persona pulsa «Reanudar» en el panel (tras resolver lo que paró al bot)."""
+        with self.conn:
+            self._evento("reanudar", "reanudado a mano desde el panel", ahora)
+            self._poner_modo("activo", None, "Activo")

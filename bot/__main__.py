@@ -1,0 +1,91 @@
+"""Arranque: python -m bot <orden> (CONTRATOS.md §1).
+
+- `web`: el panel y el webhook (FastAPI) en PANEL_HOST:PANEL_PUERTO (por defecto 127.0.0.1:8766).
+- `trabajar`: el proceso de la cola (bot.trabajador.bucle).
+- `migrar`: prepara la carpeta de datos y la base, y sale.
+- `clave-soporte`: crea o cambia la clave de soporte.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from bot import __version__, config, db
+
+
+def direccion_web() -> tuple[str, int]:
+    """(host, puerto) del panel: PANEL_HOST / PANEL_PUERTO del entorno o del `.env`, o 127.0.0.1:8766."""
+    import os
+
+    secretos = config.cargar_secretos()
+    host = os.environ.get("PANEL_HOST") or secretos.get("PANEL_HOST") or config.PANEL_HOST_POR_DEFECTO
+    puerto = os.environ.get("PANEL_PUERTO") or secretos.get("PANEL_PUERTO") or str(config.PANEL_PUERTO_POR_DEFECTO)
+    return host, int(puerto)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m bot",
+                                     description="Bot de Facebook: comentario → mensaje privado → respuesta pública")
+    parser.add_argument("--version", action="version", version=f"bot-facebook {__version__}")
+    sub = parser.add_subparsers(dest="orden", required=True)
+    sub.add_parser("web", help="Arranca el panel y el webhook (por defecto en http://127.0.0.1:8766)")
+    sub.add_parser("trabajar", help="Arranca el proceso que atiende la cola de comentarios y mensajes")
+    sub.add_parser("migrar", help="Crea la carpeta de datos y la base (o la pone al día) y sale")
+    sub.add_parser("clave-soporte", help="Crea o cambia la clave de soporte")
+    args = parser.parse_args(argv)
+
+    if args.orden == "clave-soporte":
+        return crear_clave_soporte()
+    if args.orden == "migrar":
+        conn = db.preparar()
+        conn.close()
+        print(f"Base de datos lista: {db.ruta_db()}")
+        return 0
+    if args.orden == "web":
+        from panel.app import arrancar
+
+        host, puerto = direccion_web()
+        arrancar(host, puerto)
+        return 0
+    return trabajar()
+
+
+def crear_clave_soporte() -> int:
+    """Solo soporte: la pide el panel para lo delicado. Se guarda solo su resumen."""
+    import getpass
+
+    while True:
+        clave = getpass.getpass("Nueva clave de soporte (al menos 6 caracteres): ")
+        if len(clave) < 6:
+            print("La clave tiene que tener al menos 6 caracteres.")
+            continue
+        if getpass.getpass("Repítela: ") != clave:
+            print("Las dos claves no coinciden. Escríbela otra vez.")
+            continue
+        config.guardar_secretos({"SOPORTE_CLAVE": config.resumen_clave(clave)})
+        print("Clave de soporte guardada. Guárdala tú: el cliente no la necesita.")
+        return 0
+
+
+def trabajar() -> int:  # pragma: no cover — lo prueba la fase 2
+    """El proceso de la cola. SIGTERM (systemd) = parada limpia."""
+    import logging
+    import signal
+    import threading
+
+    from bot import registro, trabajador
+
+    db.preparar().close()
+    registro.configurar(config.carpeta_datos(crear=True) / "logs")
+    parar = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: parar.set())
+    try:
+        trabajador.bucle(parar)
+    except KeyboardInterrupt:
+        logging.getLogger("bot").info("Bot parado a mano")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

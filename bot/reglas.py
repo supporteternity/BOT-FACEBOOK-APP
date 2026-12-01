@@ -1,0 +1,73 @@
+"""Reglas de un comentario (copiado del bot de TikTok y reducido a lo genérico).
+
+Lo que decide si a un comentario se le contesta, sin llamar a Meta:
+- `es_propio`: lo escribió la propia Página.
+- `es_equipo`: lo escribió alguien de `cuentas_equipo` (por nombre o id, sin mayúsculas ni tildes).
+- `es_ofensivo`: lleva alguna de `palabras_ofensivas` como palabra entera (sin mayúsculas ni tildes).
+- `ya_atendido`: esa persona ya recibió un DM en esa publicación (una vez por persona y publicación; lo garantiza
+  también el índice único `un_dm_por_persona_y_post`).
+- Escalera de pausas cuando Meta dice «límite de envíos» (códigos 613, 4, 32): 1 h → 4 h → 24 h y se queda en 24 h
+  (`duracion_pausa`). Cuándo sube y cuándo vuelve a empezar lo decide el proceso «trabajar».
+
+La máquina de estados de un comentario vive en `bot/procesar.py` (CONTRATOS.md §2 y §5).
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+import unicodedata
+from datetime import timedelta
+
+# Estados en los que la persona ya recibió el DM de esa publicación (los mismos del índice único).
+CON_DM = ("dm_enviado", "completado")
+# Motivos de `saltado` (CONTRATOS §2).
+MOTIVOS_SALTO = ("propio", "equipo", "ofensivo", "ya_atendido", "respuesta_a_comentario", "publicacion_inactiva",
+                 "caducado")
+PAUSAS_LIMITE = (timedelta(hours=1), timedelta(hours=4), timedelta(hours=24))
+
+
+def _normalizar(texto: str) -> str:
+    sin_tildes = unicodedata.normalize("NFKD", texto)
+    return "".join(c for c in sin_tildes if not unicodedata.combining(c)).casefold()
+
+
+def _nombre(texto: str | None) -> str:
+    return " ".join(_normalizar((texto or "").strip().lstrip("@")).split())
+
+
+def es_propio(user_id: str | None, page_id: str | None) -> bool:
+    """¿El comentario es de la propia Página?"""
+    return bool(user_id) and bool(page_id) and str(user_id) == str(page_id)
+
+
+def es_equipo(user_id: str | None, nombre: str | None, equipo: list[str]) -> bool:
+    """¿Lo escribió alguien del equipo? `equipo` admite ids de Facebook o nombres visibles."""
+    lista = {_nombre(e) for e in equipo if e and e.strip()}
+    return bool(lista) and (_nombre(user_id) in lista or _nombre(nombre) in lista) and bool(user_id or nombre)
+
+
+def es_ofensivo(texto: str | None, palabras: list[str]) -> bool:
+    if not texto:
+        return False
+    limpio = _normalizar(texto)
+    return any(re.search(rf"(?<!\w){re.escape(_normalizar(p))}(?!\w)", limpio) for p in palabras if p.strip())
+
+
+def ya_atendido(conn: sqlite3.Connection, user_id: str | None, post_id: str, sin: str | None = None) -> bool:
+    """¿Esa persona ya recibió un DM en esa publicación? `sin`: el comentario que se está mirando (no cuenta)."""
+    if not user_id:
+        return False
+    marcas = ",".join("?" * len(CON_DM))
+    return conn.execute(
+        f"SELECT 1 FROM comentarios WHERE user_id = ? AND post_id = ? AND estado IN ({marcas}) AND id != ? LIMIT 1",
+        (user_id, post_id, *CON_DM, sin or "")).fetchone() is not None
+
+
+def duracion_pausa(nivel: int) -> timedelta:
+    """Pausa n.º `nivel` (1, 2, 3…) de la escalera: 1 h, 4 h y después siempre 24 h."""
+    return PAUSAS_LIMITE[min(max(nivel, 1), len(PAUSAS_LIMITE)) - 1]
+
+
+def texto_duracion(d: timedelta) -> str:
+    return f"{int(d.total_seconds() // 3600)} h"

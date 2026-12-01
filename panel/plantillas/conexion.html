@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% import "_comun.html" as c with context %}
+{% block titulo %}Conexión{% endblock %}
+{% block contenido %}
+{#- Esqueleto de la fase 1: la fase 3 la rehace (comprobar token, suscribir webhook, guardar token). -#}
+<div class="estrecho-ajustes">
+<div class="encabezado">
+  <div>
+    <h1>Conexión con la Página</h1>
+    <p>La Página de Facebook con la que el bot contesta a los comentarios. La conecta soporte.</p>
+  </div>
+</div>
+
+<section class="tarjeta cuenta-tarjeta" aria-labelledby="t-pagina">
+  {% if conectada %}
+  <h2 id="t-pagina"><span class="etiqueta tono-verde">Conectada</span> <span>Página {{ page_id }}</span></h2>
+  {% else %}
+  <h2 id="t-pagina"><span class="etiqueta tono-ambar">Sin conectar</span></h2>
+  <p class="tenue">El bot todavía no tiene ninguna Página. No hace nada hasta que soporte la conecte.</p>
+  {% endif %}
+</section>
+
+<div class="tarjeta tarjeta-tabla">
+  <div class="tabla-cabeza"><h2>Últimos avisos de Meta</h2></div>
+  {% if avisos %}
+  <table role="table">
+    <thead role="rowgroup"><tr role="row"><th scope="col">Cuándo</th><th scope="col">Campo</th><th scope="col">Resumen</th><th scope="col">Firma</th></tr></thead>
+    <tbody role="rowgroup">{% for a in avisos %}
+    <tr role="row"><td role="cell" class="col-fecha" data-titulo="Cuándo">{{ a.recibido_en | local }}</td>
+      <td role="cell" data-titulo="Campo">{{ a.campo or '—' }}</td>
+      <td role="cell" class="col-detalle" data-titulo="Resumen">{{ a.resumen or '' }}</td>
+      <td role="cell" data-titulo="Firma">{% if a.firma_ok %}<span class="etiqueta tono-verde">Bien</span>{% else %}<span class="etiqueta tono-rojo">Mal</span>{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}<p class="vacio">Todavía no ha llegado ningún aviso de Meta.</p>{% endif %}
+</div>
+</div>
+{% endblock %}

@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% import "_comun.html" as c with context %}
+{% block titulo %}Publicaciones{% endblock %}
+{% block contenido %}
+{#- Esqueleto de la fase 1: la fase 3 la rehace (DMs, fallos e interruptor «activa»). -#}
+<div class="encabezado">
+  <div>
+    <h1>Publicaciones</h1>
+    <p>Las publicaciones y reels de la Página donde alguien ha comentado.</p>
+  </div>
+</div>
+
+<div class="tarjeta tarjeta-tabla">
+  {% if filas %}
+  <table role="table" class="tabla-publicaciones">
+    <thead role="rowgroup">
+      <tr role="row"><th role="columnheader" scope="col">Publicación</th><th role="columnheader" scope="col">Activa</th><th role="columnheader" scope="col">Comentarios</th></tr>
+    </thead>
+    <tbody role="rowgroup">
+    {% for p in filas %}
+    <tr role="row">
+      <td role="cell" class="col-usuario" data-titulo="Publicación"><a href="{{ p.enlace or 'https://www.facebook.com/' ~ p.id }}" target="_blank" rel="noopener">{{ c.icono('publicaciones') }}<span>{{ 'Reel' if p.tipo == 'reel' else 'Publicación' }} …{{ p.id[-6:] }}</span></a>
+        <br><span class="tenue pequena">Primer comentario: {{ p.primera_vez | local }}</span></td>
+      <td role="cell" data-titulo="Activa">{% if p.activa %}<span class="etiqueta tono-verde">Activa</span>{% else %}<span class="etiqueta tono-gris">El bot no la atiende</span>{% endif %}</td>
+      <td role="cell" data-titulo="Comentarios" class="col-numero"><strong>{{ p.comentarios }}</strong> <span class="tenue">{{ 'comentario' if p.comentarios == 1 else 'comentarios' }}</span></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="vacio">
+    <p><strong>Todavía no hay publicaciones.</strong></p>
+    <p>Aparecerán aquí solas en cuanto alguien comente en la Página.</p>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,270 @@
+"""Datos de la página «Administración» del panel (copiado del bot de TikTok). Solo para Dueño y Soporte.
+
+Pestañas:
+- linea:   todo junto por fecha: lo que hizo cada usuario en el panel (`auditoria`) y lo que hizo o le pasó al bot
+           (`eventos`), con su nivel (info, aviso, error, crítico).
+- errores: errores y fallos agrupados (los de `eventos` y los de los logs del bot), con cuántas veces, la primera y
+           la última, y el final de los archivos de errores del sistema.
+- meta:    avisos de Meta: permisos, token, límite de envíos y paradas.
+- salud:   estado del bot, latido, cola, versión, sistema, disco y tamaños.
+- accesos: usuarios, entradas al panel, contraseñas incorrectas e intentos sin permiso.
+"""
+
+from __future__ import annotations
+
+import json
+import platform
+import re
+import shutil
+import sqlite3
+import sys
+from collections import Counter
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import bot
+from bot import config, db
+from bot.ritmo import _fecha, iso
+
+PESTANAS = {"linea": "Línea de tiempo", "errores": "Errores y fallos", "meta": "Avisos de Meta",
+            "salud": "Salud", "accesos": "Usuarios y accesos"}
+NIVELES = {"info": "Info", "aviso": "Aviso", "error": "Error", "critico": "Crítico"}
+TONO_NIVEL = {"info": "gris", "aviso": "ambar", "error": "rojo", "critico": "rojo"}
+LIMITE = 500
+LEER_LOG_BYTES = 2 * 1024 * 1024  # de cada log se lee solo el final (los logs rotan a 10 MB)
+LINEAS_ERRORES = 60
+
+# Qué es cada evento del bot y lo grave que es.
+EVENTOS: dict[str, tuple[str, str]] = {
+    "meta_permisos": ("Meta: falta permiso para mandar mensajes", "critico"),
+    "meta_token": ("Meta: el token de la Página no vale", "critico"),
+    "alerta_pendiente": ("Alerta urgente sin enviar (se reintenta)", "critico"),
+    "error": ("Error del bot", "error"),
+    "alerta_fallida": ("No salió un correo de aviso", "error"),
+    "meta_limite": ("Meta: límite de envíos, el bot espera", "aviso"),
+    "falta_texto": ("Falta un texto", "aviso"),
+    "pasado_a_persona": ("Pasado a una persona del equipo", "aviso"),
+    "reanudar": ("Reanudado", "info"),
+    "arranque": ("El bot arrancó", "info"),
+    "apagado": ("Apagado", "info"),
+    "encendido": ("Encendido", "info"),
+    "modo_prueba": ("Modo de prueba", "info"),
+    "correo_guardado": ("Correo de alertas guardado", "info"),
+    "alerta_email": ("Correo de aviso enviado", "info"),
+    "resumen": ("Resumen diario enviado", "info"),
+    "lead": ("Lead nuevo", "info"),
+    "hablado": ("El equipo ya habló con un lead", "info"),
+}
+META = ("meta_permisos", "meta_token", "meta_limite", "reanudar")
+ERRORES = tuple(t for t, (_, n) in EVENTOS.items() if n in ("error", "critico"))
+# Acciones del panel que son un aviso (alguien que no debía, o una contraseña mal).
+_PANEL_AVISO = re.compile(r"^(Sin permiso|Contraseña incorrecta)")
+
+
+def nombre_evento(tipo: str) -> str:
+    return EVENTOS.get(tipo, (tipo.replace("_", " ").capitalize(), "info"))[0]
+
+
+def nivel_evento(tipo: str) -> str:
+    return EVENTOS.get(tipo, ("", "info"))[1]
+
+
+def _datos_legibles(datos: str | None) -> str:
+    """El formulario guardado, como «campo: valor · campo: valor» (sin el código de respuesta si fue bien)."""
+    if not datos:
+        return ""
+    try:
+        d = json.loads(datos)
+    except ValueError:
+        return datos
+    resultado = d.pop("resultado", None)
+    partes = [f"{k}: {', '.join(v) if isinstance(v, list) else v}" for k, v in d.items() if v not in ("", None)]
+    if resultado and not resultado.startswith(("2", "3")):
+        partes.append(f"resultado: error {resultado}")
+    return " · ".join(partes)
+
+
+def _cambios_legibles(cambios: str | None) -> list[tuple[str, str, str]]:
+    if not cambios:
+        return []
+    try:
+        d = json.loads(cambios)
+    except ValueError:
+        return []
+    return [(k.replace("ajuste:", "Ajuste ").replace("texto:", "Texto "), a if a is not None else "—",
+             b if b is not None else "(borrado)") for k, (a, b) in d.items()]
+
+
+def linea(conn: sqlite3.Connection, ahora: datetime, origen: str = "", nivel: str = "", quien: str = "",
+          buscar: str = "", dias: int = 7) -> list[dict]:
+    """Lo último primero (máximo LIMITE). origen: '' | panel | bot."""
+    desde = iso(ahora - timedelta(days=max(1, dias)))
+    filas: list[dict] = []
+    if origen in ("", "panel"):
+        for a in conn.execute("SELECT * FROM auditoria WHERE creado_en >= ? ORDER BY id DESC LIMIT ?", (desde, LIMITE)):
+            filas.append({"cuando": a["creado_en"], "origen": "panel", "quien": a["usuario"],
+                          "rol": a["rol"] or "", "que": a["accion"], "detalle": _datos_legibles(a["datos"]),
+                          "cambios": _cambios_legibles(a["cambios"]), "captura": None, "ip": a["ip"] or "",
+                          "nivel": "aviso" if _PANEL_AVISO.match(a["accion"]) else "info"})
+    if origen in ("", "bot") and not quien:
+        for e in conn.execute("SELECT * FROM eventos WHERE creado_en >= ? ORDER BY id DESC LIMIT ?", (desde, LIMITE)):
+            filas.append({"cuando": e["creado_en"], "origen": "bot", "quien": "bot", "rol": "",
+                          "que": nombre_evento(e["tipo"]), "tipo": e["tipo"], "detalle": e["detalle"] or "",
+                          "cambios": [], "captura": e["captura"], "ip": "", "nivel": nivel_evento(e["tipo"])})
+    if quien:
+        filas = [f for f in filas if f["quien"].lower() == quien.lower()]
+    if nivel:
+        orden = list(NIVELES)
+        filas = [f for f in filas if orden.index(f["nivel"]) >= orden.index(nivel)] if nivel in orden else filas
+    if buscar:
+        b = buscar.lower()
+        filas = [f for f in filas if b in f"{f['quien']} {f['que']} {f['detalle']}".lower()]
+    filas.sort(key=lambda f: f["cuando"], reverse=True)
+    return filas[:LIMITE]
+
+
+def _normalizar(mensaje: str) -> str:
+    """Para agrupar: el mismo fallo con otro número, otra persona u otra hora cuenta como el mismo."""
+    m = re.sub(r"@[\w.]+", "@…", mensaje)
+    m = re.sub(r"\d{4}-\d{2}-\d{2}T[\d:+.-]+", "‹fecha›", m)
+    m = re.sub(r"\d+", "#", m)
+    return m[:200]
+
+
+def _final(ruta: Path, bytes_: int = LEER_LOG_BYTES) -> str:
+    try:
+        with ruta.open("rb") as f:
+            f.seek(0, 2)
+            tam = f.tell()
+            f.seek(max(0, tam - bytes_))
+            return f.read().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def carpeta_logs() -> Path:
+    return config.carpeta_datos() / "logs"
+
+
+def errores_de_logs(carpeta: Path, ahora: datetime, dias: int = 7) -> list[dict]:
+    """Avisos y errores de bot.log (y sus copias rotadas), agrupados."""
+    desde = ahora - timedelta(days=dias)
+    grupos: dict[tuple[str, str], dict] = {}
+    for ruta in sorted(carpeta.glob("bot.log*")):
+        for linea_ in _final(ruta).splitlines():
+            try:
+                d = json.loads(linea_)
+            except ValueError:
+                continue
+            if d.get("nivel") not in ("WARNING", "ERROR", "CRITICAL"):
+                continue
+            try:
+                momento = _fecha(d["momento"])
+            except (KeyError, ValueError):
+                continue
+            if momento < desde:
+                continue
+            clave = (d.get("origen", ""), _normalizar(str(d.get("mensaje", ""))))
+            g = grupos.setdefault(clave, {"origen": clave[0], "mensaje": str(d.get("mensaje", ""))[:300],
+                                          "nivel": d["nivel"], "veces": 0, "primera": d["momento"],
+                                          "ultima": d["momento"], "error": None})
+            g["veces"] += 1
+            g["primera"], g["ultima"] = min(g["primera"], d["momento"]), max(g["ultima"], d["momento"])
+            if d["momento"] >= g["ultima"]:
+                g["mensaje"] = str(d.get("mensaje", ""))[:300]
+                g["error"] = (d.get("error") or "")[-1500:] or g["error"]
+    return sorted(grupos.values(), key=lambda g: g["ultima"], reverse=True)
+
+
+def errores_de_eventos(conn: sqlite3.Connection, ahora: datetime, dias: int = 7) -> list[dict]:
+    marcas = ",".join("?" * len(ERRORES))
+    grupos: dict[tuple[str, str], dict] = {}
+    for e in conn.execute(f"SELECT * FROM eventos WHERE tipo IN ({marcas}) AND creado_en >= ? ORDER BY id",
+                          (*ERRORES, iso(ahora - timedelta(days=dias)))):
+        clave = (e["tipo"], _normalizar(e["detalle"] or ""))
+        g = grupos.setdefault(clave, {"tipo": e["tipo"], "que": nombre_evento(e["tipo"]),
+                                      "nivel": nivel_evento(e["tipo"]), "veces": 0, "primera": e["creado_en"]})
+        g.update(veces=g["veces"] + 1, ultima=e["creado_en"], detalle=e["detalle"] or "",
+                 captura=e["captura"] or g.get("captura"))
+    return sorted(grupos.values(), key=lambda g: g["ultima"], reverse=True)
+
+
+def finales_de_errores(carpeta: Path) -> list[dict]:
+    """El final de cada «<servicio>.errores.log» (lo que Python escribe cuando algo revienta)."""
+    salida = []
+    for ruta in sorted(carpeta.glob("*.errores.log")):
+        texto = _final(ruta, 64 * 1024).strip()
+        if texto:
+            salida.append({"archivo": ruta.name, "texto": "\n".join(texto.splitlines()[-LINEAS_ERRORES:])})
+    return salida
+
+
+def avisos_meta(conn: sqlite3.Connection, ahora: datetime, dias: int = 30) -> list[dict]:
+    marcas = ",".join("?" * len(META))
+    return [{"cuando": e["creado_en"], "tipo": e["tipo"], "que": nombre_evento(e["tipo"]),
+             "nivel": nivel_evento(e["tipo"]), "detalle": e["detalle"] or "", "captura": e["captura"]}
+            for e in conn.execute(f"SELECT * FROM eventos WHERE tipo IN ({marcas}) AND creado_en >= ? "
+                                  f"ORDER BY id DESC LIMIT ?", (*META, iso(ahora - timedelta(days=dias)), LIMITE))]
+
+
+def _tam(ruta: Path) -> int:
+    try:
+        if ruta.is_dir():
+            return sum(f.stat().st_size for f in ruta.rglob("*") if f.is_file())
+        return ruta.stat().st_size
+    except OSError:
+        return 0
+
+
+def tam_legible(n: int) -> str:
+    for unidad in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unidad == "GB":
+            return f"{n:.0f} {unidad}" if unidad == "B" else f"{n:.1f} {unidad}".replace(".", ",")
+        n /= 1024
+    return str(n)
+
+
+def salud(conn: sqlite3.Connection, ahora: datetime) -> dict:
+    estado = dict(conn.execute("SELECT * FROM estado_bot WHERE id = 1").fetchone() or {})
+    datos = config.carpeta_datos()
+    try:
+        disco = shutil.disk_usage(datos)
+        libre = f"{tam_legible(disco.free)} libres de {tam_legible(disco.total)}"
+        poco_disco = disco.free < 2 * 1024 ** 3
+    except OSError:
+        libre, poco_disco = "—", False
+    latido = estado.get("ultimo_latido")
+    segundos = (ahora - _fecha(latido)).total_seconds() if latido else None
+    dia = iso(ahora - timedelta(hours=24))
+    return {
+        "modo": estado.get("modo", "—"), "mensaje": estado.get("mensaje") or "",
+        "frenado_hasta": estado.get("frenado_hasta"), "nivel_ritmo": estado.get("nivel_ritmo"),
+        "latido": latido, "sin_latido": segundos is None or segundos > 10 * 60,
+        "latido_hace": "—" if segundos is None else (f"{int(segundos)} s" if segundos < 120 else f"{int(segundos // 60)} min"),
+        "cola": conn.execute("SELECT COUNT(*) FROM comentarios WHERE estado IN ('pendiente', 'reintentar')").fetchone()[0],
+        "acciones_24h": conn.execute("SELECT COUNT(*) FROM acciones WHERE hecho_en >= ?", (dia,)).fetchone()[0],
+        "dm_24h": conn.execute("SELECT COUNT(*) FROM acciones WHERE tipo = 'dm' AND resultado = 'ok' AND hecho_en >= ?",
+                               (dia,)).fetchone()[0],
+        "errores_24h": conn.execute(f"SELECT COUNT(*) FROM eventos WHERE tipo IN ({','.join('?' * len(ERRORES))}) "
+                                    f"AND creado_en >= ?", (*ERRORES, dia)).fetchone()[0],
+        "version": bot.__version__, "esquema": db.VERSION_ESQUEMA,
+        "sistema": f"{platform.system()} {platform.release()} ({platform.machine()})",
+        "python": sys.version.split()[0], "carpeta_datos": str(datos), "disco": libre, "poco_disco": poco_disco,
+        "tam_db": tam_legible(_tam(db.ruta_db())), "tam_logs": tam_legible(_tam(datos / "logs")),
+        "hora": ahora.astimezone(UTC).isoformat(timespec="seconds"),
+    }
+
+
+def accesos(conn: sqlite3.Connection, ahora: datetime, dias: int = 30) -> dict:
+    filas = conn.execute(
+        "SELECT * FROM auditoria WHERE creado_en >= ? AND (accion IN ('Entrar al panel', 'Contraseña incorrecta al entrar', "
+        "'Salir del panel', 'Crear la contraseña del panel') OR accion LIKE 'Sin permiso%' OR accion LIKE '%usuario%') "
+        "ORDER BY id DESC LIMIT ?", (iso(ahora - timedelta(days=dias)), LIMITE)).fetchall()
+    fallos = Counter(f["usuario"] for f in filas if f["accion"] == "Contraseña incorrecta al entrar")
+    return {"filas": [dict(f, detalle=_datos_legibles(f["datos"]),
+                           nivel="aviso" if _PANEL_AVISO.match(f["accion"]) else "info") for f in filas],
+            "fallos": fallos.most_common()}
+
+
+def quienes(conn: sqlite3.Connection) -> list[str]:
+    return [f[0] for f in conn.execute("SELECT DISTINCT usuario FROM auditoria ORDER BY usuario")]

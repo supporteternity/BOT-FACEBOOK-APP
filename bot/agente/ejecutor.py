@@ -103,6 +103,7 @@ class Ejecutor:
         self.cuenta_id = ""  # la que dice el VPS (latido o datos del trabajo)
         self.ultima_cuenta: str | None = None  # c_user visto la última vez (va en el latido)
         self.sesion_abierta = False
+        self.version_chrome: str | None = None  # la de Chrome abierto la última vez (va en el latido)
 
     # ------------------------------------------------------------ navegador
 
@@ -129,6 +130,11 @@ class Ejecutor:
                 self.ultima_cuenta = self.pantallas.c_user()
             except Exception as e:  # noqa: BLE001 — solo es para el latido
                 log.debug("No se pudo leer la cuenta con sesión: %s", e)
+            if self.version_chrome is None:
+                try:
+                    self.version_chrome = self.pantallas.nav.version_chrome()
+                except Exception as e:  # noqa: BLE001 — solo es para el latido
+                    log.debug("No se pudo leer la versión de Chrome: %s", e)
 
     def en_blanco(self) -> None:
         if self.pantallas is not None:

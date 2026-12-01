@@ -266,6 +266,7 @@ def datos_latido(agente: Agente, carpeta: Path) -> dict:
         "protocolo": PROTOCOLO, "version": VERSION,
         "sistema": f"{platform.system()} {platform.release()}", "python": platform.python_version(),
         "disco_libre_gb": libre,
+        "chrome": getattr(agente.ejecutor, "version_chrome", None),  # versión de Chrome (se sabe al abrirlo)
         "cuenta": getattr(agente.ejecutor, "ultima_cuenta", None),  # c_user visto (número, sin más datos)
         "trabajo_en_curso": agente.en_curso,
         "internet": not agente.sin_internet,

@@ -2,7 +2,7 @@
 {% import "_comun.html" as c with context %}
 {% block titulo %}Administración{% endblock %}
 {%- macro nivel(n) -%}<span class="etiqueta tono-{{ tono_nivel.get(n, 'gris') }}">{{ niveles.get(n, n) }}</span>{%- endmacro -%}
-{#- El bot de Facebook no hace capturas de pantalla (no hay navegador): sin enlaces «Ver captura». -#}
+{#- La Página no hace capturas (no hay navegador): sin enlaces «Ver captura». Las del perfil van en su pestaña. -#}
 {%- macro captura(ruta) -%}{%- endmacro -%}
 {% block contenido %}
 <div class="encabezado">
@@ -10,7 +10,10 @@
     <h1>Administración</h1>
     <p>Todo lo que pasa en esta instalación: lo que hace cada usuario en el panel, lo que hace el bot, los errores y los avisos de Meta. Solo lo ven Dueño y Soporte.</p>
   </div>
-  <a class="boton boton-secundario" href="/usuarios">{{ c.icono('usuarios') }}<span>Usuarios</span></a>
+  <div class="pc-botones">
+    <a class="boton boton-secundario" href="/admin/perfil">{{ c.icono('ajustes') }}<span>Computadora del perfil</span></a>
+    <a class="boton boton-secundario" href="/usuarios">{{ c.icono('usuarios') }}<span>Usuarios</span></a>
+  </div>
 </div>
 
 {% set s = salud %}
@@ -26,6 +29,7 @@
   {% for clave, nombre in pestanas.items() %}
   <a href="/admin?ver={{ clave }}" class="filtro-pildora" {% if ver == clave %}aria-current="true"{% endif %}>{{ nombre }}</a>
   {% endfor %}
+  <a href="/admin/perfil/avisos" class="filtro-pildora" {% if ver == 'perfil' %}aria-current="true"{% endif %}>Avisos de Facebook (perfil)</a>
 </nav>
 
 {% if ver == 'linea' %}
@@ -111,6 +115,21 @@
   {% else %}<p class="vacio"><strong>Sin avisos de Meta</strong><br>Nada en los últimos 30 días.</p>{% endif %}
 </div>
 
+{% elif ver == 'perfil' %}
+<div class="tarjeta tarjeta-tabla">
+  <div class="tabla-cabeza"><h2>Avisos de Facebook (perfil)</h2><p class="tenue pequena">Lo que le pasó al perfil personal: sesión cerrada, frenos, verificaciones, cambios en Facebook y lo hecho con la computadora. La captura sale de la computadora con lo personal borroso. Últimos {{ [f.dias, 30] | max }} días. <a href="/admin/perfil">Computadora del perfil</a></p></div>
+  {% if avisos_perfil %}
+  <table role="table">
+    <thead role="rowgroup"><tr role="row"><th scope="col">Cuándo</th><th scope="col">Qué</th><th scope="col">Nivel</th><th scope="col">Detalle</th></tr></thead>
+    <tbody role="rowgroup">{% for a in avisos_perfil %}
+    <tr role="row"><td role="cell" class="col-fecha" data-titulo="Cuándo">{{ a.cuando | local }}</td><td role="cell" class="col-usuario" data-titulo="Qué"><strong>{{ a.que }}</strong></td>
+      <td role="cell" data-titulo="Nivel">{{ nivel(a.nivel) }}</td><td role="cell" class="col-detalle" data-titulo="Detalle">{{ a.detalle }}
+        {%- if a.captura %}<details class="captura-perfil"><summary class="pequena">Ver captura</summary><a href="/admin/perfil/captura/{{ a.id }}" target="_blank" rel="noopener"><img src="/admin/perfil/captura/{{ a.id }}" alt="Captura borrosa del aviso" loading="lazy"></a></details>{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table>
+  {% else %}<p class="vacio"><strong>Sin avisos del perfil</strong><br>Nada en estos días.</p>{% endif %}
+</div>
+
 {% elif ver == 'salud' %}
 <section class="tarjeta" aria-labelledby="t-salud">
   <h2 id="t-salud">Salud de la instalación</h2>
@@ -129,6 +148,19 @@
     <div><dt>Carpeta de datos</dt><dd class="pequena">{{ s.carpeta_datos }}</dd></div>
   </dl>
 </section>
+
+{% if s.perfil %}{% set p = s.perfil %}
+<section class="tarjeta" aria-labelledby="t-salud-perfil">
+  <h2 id="t-salud-perfil">Perfil personal</h2>
+  <dl class="salud" style="margin-top: 12px">
+    <div><dt>Estado del perfil</dt><dd>{{ p.modo }}{% if p.mensaje %} · <span class="tenue">{{ p.mensaje }}</span>{% endif %}</dd></div>
+    <div><dt>Computadora</dt><dd><a href="/admin/perfil">{{ p.computadora }}</a></dd></div>
+    <div><dt>Último latido</dt><dd>{% if p.latido %}hace {{ p.latido_hace }} ({{ p.latido | local }}){% else %}—{% endif %}</dd></div>
+    <div><dt>En espera hasta</dt><dd>{{ p.frenado_hasta | local }}</dd></div>
+    <div><dt>Cola del perfil</dt><dd>{{ p.cola }} esperando</dd></div>
+  </dl>
+</section>
+{% endif %}
 
 {% set ce = central %}
 <section class="tarjeta" aria-labelledby="t-central">

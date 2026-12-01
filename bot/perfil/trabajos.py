@@ -167,3 +167,53 @@ def validar_resultado(resultado) -> dict | None:
         # Sin un `sin_enviar` claro, se supone que quizá se envió (lo más prudente).
         limpio["sin_enviar"] = resultado.get("sin_enviar") is True
     return limpio
+
+
+# ---------------------------------------------------------------- encargos del panel (fase P5)
+
+# Lo que Dueño o Soporte piden desde «Computadora del perfil». Nadie espera su resultado (no pasan por
+# `PerfilRemoto`): los vencidos se cierran aquí, al encargar otro o al mirar la página.
+PANEL = ("abrir_sesion", "cerrar_sesion", "actualizar")
+
+
+def cerrar_vencidos(conn: sqlite3.Connection, tipos: tuple[str, ...], momento: datetime) -> None:
+    """Encargos del panel que pasaron su plazo: `pendiente → cancelado` (no llegó) y `entregado → caducado`."""
+    marcas = ",".join("?" * len(tipos))
+    with db.junto(conn, inmediata=True):
+        conn.execute(f"UPDATE trabajos_perfil SET estado = 'cancelado', terminado_en = ? WHERE tipo IN ({marcas}) "
+                     "AND estado = 'pendiente' AND vence_en < ?", (iso(momento), *tipos, iso(momento)))
+        conn.execute(f"UPDATE trabajos_perfil SET estado = 'caducado', terminado_en = ? WHERE tipo IN ({marcas}) "
+                     "AND estado = 'entregado' AND vence_en < ?", (iso(momento), *tipos, iso(momento)))
+
+
+def encargar_del_panel(conn: sqlite3.Connection, tipo: str, datos: dict, momento: datetime,
+                       plazo: timedelta = PLAZO_LECTURA) -> int | None:
+    """Encarga un trabajo de control pedido desde el panel. None si ya hay uno de ese tipo en curso: pulsar dos veces
+    el botón no encarga dos. La comprobación y el alta van en la misma transacción."""
+    if tipo not in PANEL:
+        raise ValueError(f"Este trabajo no se encarga desde el panel: {tipo!r}")
+    cerrar_vencidos(conn, (tipo,), momento)
+    with db.junto(conn, inmediata=True):
+        if conn.execute("SELECT 1 FROM trabajos_perfil WHERE tipo = ? AND estado IN ('pendiente', 'entregado') "
+                        "LIMIT 1", (tipo,)).fetchone():
+            return None
+        cur = conn.execute(
+            "INSERT INTO trabajos_perfil (tipo, datos, comentario_id, estado, creado_en, vence_en) "
+            "VALUES (?, ?, NULL, 'pendiente', ?, ?)", (tipo, _json(datos), iso(momento), iso(momento + plazo)))
+    return cur.lastrowid
+
+
+def ultimos_del_panel(conn: sqlite3.Connection) -> dict[str, dict]:
+    """El último encargo de cada tipo del panel: {tipo: {id, estado, creado_en, terminado_en, resultado}}."""
+    salida: dict[str, dict] = {}
+    for tipo in PANEL:
+        t = conn.execute("SELECT * FROM trabajos_perfil WHERE tipo = ? ORDER BY id DESC LIMIT 1", (tipo,)).fetchone()
+        if t is None:
+            continue
+        try:
+            resultado = json.loads(t["resultado"]) if t["resultado"] else None
+        except ValueError:
+            resultado = None
+        salida[tipo] = {"id": t["id"], "estado": t["estado"], "creado_en": t["creado_en"],
+                        "terminado_en": t["terminado_en"], "resultado": resultado if isinstance(resultado, dict) else None}
+    return salida

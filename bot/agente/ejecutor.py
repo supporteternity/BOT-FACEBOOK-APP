@@ -39,6 +39,22 @@ class SesionAbierta(NoEmpezado):
     """La ventana de inicio de sesión está abierta: no se puede usar el perfil de Chrome."""
 
 
+# El VPS rechaza cuerpos de más de 2 MB (bot/perfil/api.py). Una lectura más grande se recorta por el final y lo que
+# queda fuera llega en la siguiente lectura: lo leído no avanza en el VPS hasta que lo recibe (revisión final, D3).
+MAX_RESULTADO = 1_500_000
+
+
+def recortar(datos: dict, clave: str, limite: int = MAX_RESULTADO) -> dict:
+    lista = datos.get(clave)
+    if not isinstance(lista, list) or len(json.dumps(datos, ensure_ascii=False).encode("utf-8")) <= limite:
+        return datos
+    n = len(lista)
+    while n > 0 and len(json.dumps({**datos, clave: lista[:n]}, ensure_ascii=False).encode("utf-8")) > limite:
+        n //= 2
+    log.warning("Lectura demasiado grande: se devuelven %s de %s %s (el resto, en la siguiente)", n, len(lista), clave)
+    return {**datos, clave: lista[:n], "recortado": True}
+
+
 def _numero(datos: dict, clave: str = "numero", obligatorio: bool = True) -> str | None:
     v = datos.get(clave)
     if v is None and not obligatorio:
@@ -198,7 +214,7 @@ class Ejecutor:
             raise DatosNoValidos("«conocidos» no es una lista")
         conocidos = {str(c).rsplit("_", 1)[-1] for c in conocidos[:5000]}
         datos = self._p().leer_comentarios(_url_post(t.datos), conocidos, bool(t.datos.get("completo")))
-        return ok(post_id=post_id, **datos)
+        return ok(post_id=post_id, **recortar(datos, "comentarios"))
 
     def _leer_publicaciones(self, t: Trabajo, _antes) -> dict:
         cuenta = _numero(t.datos, "cuenta_id", obligatorio=False) or self.cuenta_id or self._p().c_user()
@@ -222,7 +238,7 @@ class Ejecutor:
             datos = self._p().leer_bandeja(firmas, recuerdo, max_chats)
         finally:
             self._guardar_recuerdo(recuerdo)
-        return ok(**datos)
+        return ok(**recortar(datos, "chats"))
 
     def _comprobar_sesion(self, t: Trabajo, _antes) -> dict:
         cuenta = self._p().cuenta_en_sesion()

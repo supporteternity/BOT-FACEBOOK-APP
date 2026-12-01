@@ -727,8 +727,16 @@ def _dm_hecho(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, texto_id: 
     # quién es antes del DM. Tras el DM se guarda el PSID que devuelve Meta como user_id del comentario: así cuenta
     # para `ya_atendido` cuando exista. Lo demás se decide con los resultados de la fase 0.
     extra = {"user_id": psid} if not c["user_id"] and psid else {}
+    # Perfil: si el comentario solo traía el alias y el agente devuelve el número, la persona pasa a su número (y sus
+    # otros comentarios en cola también): así «un DM por persona y publicación» la reconoce (revisión final, D1).
+    alias = c["user_id"] if canal is not PAGINA and (c["user_id"] or "").startswith("perfil:u:") else None
+    if alias and psid and re.fullmatch(r"perfil:\d{1,20}", psid):
+        extra = {"user_id": psid}
     try:
         with db.junto(conn, inmediata=True):
+            if alias and extra:
+                conn.execute("UPDATE comentarios SET user_id = ? WHERE user_id = ? AND plataforma = ? AND id != ? "
+                             "AND estado IN ('pendiente', 'reintentar')", (psid, alias, canal.plataforma, cid))
             _cambiar(conn, cid, ahora, estado="dm_enviado", dm_en=iso(ahora), dm_texto_id=texto_id, intentos=0,
                      listo_desde=None, motivo=None, codigo_error=None, ultimo_error=None, **extra)
             _accion(conn, "dm", c, texto_id, "ok", ahora, duracion)

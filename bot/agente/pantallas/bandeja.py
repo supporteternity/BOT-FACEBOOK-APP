@@ -54,10 +54,12 @@ def leer_lista(ctx: Contexto, url: str) -> list[dict]:
 
 
 def _nuevos(firmas_chat: list[str], ultimo_visto: str | None) -> tuple[int, bool]:
-    """(desde qué índice son nuevos, si se encontró la firma). Se busca la ÚLTIMA aparición de la firma."""
+    """(desde qué índice son nuevos, si se encontró la firma). Se busca la PRIMERA aparición: si la firma se repite
+    (mensajes iguales seguidos), devolver de más no duplica nada (el VPS guarda por `mid`), y devolver de menos
+    perdería lo de en medio, por ejemplo un teléfono (revisión final, D2)."""
     if ultimo_visto:
-        for i in range(len(firmas_chat) - 1, -1, -1):
-            if firmas_chat[i] == ultimo_visto:
+        for i, firma in enumerate(firmas_chat):
+            if firma == ultimo_visto:
                 return i + 1, True
     return 0, False
 

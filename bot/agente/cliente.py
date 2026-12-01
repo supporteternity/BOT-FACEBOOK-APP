@@ -133,6 +133,12 @@ class Cliente:
         if r.status_code in (404, 409, 410):
             log.warning("El VPS no quiere el resultado del trabajo %s (%s): se da por entregado", tid, r.status_code)
             return True
+        if r.status_code in (400, 413):
+            # El VPS nunca va a aceptar este resultado (demasiado grande o mal formado): repetirlo bloquearía al agente
+            # para siempre (revisión final, D3). Se da por entregado; el VPS lo verá caducar: si era un envío, queda
+            # incierto (nunca se repite); si era una lectura, la próxima lectura trae lo mismo.
+            log.error("El VPS rechazó el resultado del trabajo %s (%s): no se vuelve a mandar", tid, r.status_code)
+            return True
         raise RespuestaRara(f"Resultado del trabajo {tid}: el VPS contestó {r.status_code}")
 
     def subir_captura(self, tid: int, png: bytes) -> bool:

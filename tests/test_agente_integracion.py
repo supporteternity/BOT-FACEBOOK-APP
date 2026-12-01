@@ -36,3 +36,17 @@ def test_actualizar_desde_trabajo_lanza_aparte(monkeypatch):
 def test_actualizar_sin_datos_validos_no_empieza(monkeypatch, datos_trabajo):
     monkeypatch.setattr(actualizar, "lanzar_en_segundo_plano", lambda *a: pytest.fail("no debía lanzar"))
     assert actualizar.desde_trabajo(datos_trabajo)["error"] == "no_empezado"
+
+
+def test_una_lectura_demasiado_grande_se_recorta_por_debajo_del_limite_del_vps():
+    from bot.agente.ejecutor import MAX_RESULTADO, recortar
+    from bot.perfil.api import MAX_CUERPO
+
+    datos = {"comentarios": [{"id": str(i), "texto": "x" * 5000} for i in range(2000)]}
+    r = recortar(datos, "comentarios")
+    import json
+
+    assert r["recortado"] is True and 0 < len(r["comentarios"]) < 2000
+    assert len(json.dumps({"resultado": {"ok": True, **r}}).encode()) < MAX_CUERPO
+    assert MAX_RESULTADO < MAX_CUERPO
+    assert recortar({"chats": [1, 2]}, "chats") == {"chats": [1, 2]}

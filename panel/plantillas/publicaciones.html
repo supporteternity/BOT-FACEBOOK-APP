@@ -5,7 +5,11 @@
 <div class="encabezado">
   <div>
     <h1>Publicaciones</h1>
+    {% if canal is defined and canal == 'perfil' %}
+    <p>Las publicaciones y reels del perfil, con lo que hizo el bot en cada una. <strong>Las nuevas llegan desactivadas:</strong> el bot solo atiende los comentarios de las que actives aquí.</p>
+    {% else %}
     <p>Las publicaciones y reels de la Página donde alguien ha comentado, con lo que hizo el bot en cada una. Si desactivas una, el bot deja de atender sus comentarios nuevos.</p>
+    {% endif %}
   </div>
 </div>
 
@@ -22,7 +26,7 @@
     <tbody role="rowgroup">
     {% for p in filas %}
     <tr role="row">
-      <td role="cell" class="col-usuario" data-titulo="Publicación"><a href="{{ p.enlace or 'https://www.facebook.com/' ~ p.id }}" target="_blank" rel="noopener noreferrer">{{ c.icono('publicaciones') }}<span>{{ 'Reel' if p.tipo == 'reel' else 'Publicación' }} …{{ p.id[-6:] }}</span></a>
+      <td role="cell" class="col-usuario" data-titulo="Publicación">{% if p.enlace or p.plataforma != 'facebook_perfil' %}<a href="{{ p.enlace or 'https://www.facebook.com/' ~ p.id }}" target="_blank" rel="noopener noreferrer">{{ c.icono('publicaciones') }}<span>{{ 'Reel' if p.tipo == 'reel' else 'Publicación' }} …{{ p.id[-6:] }}</span></a>{% else %}{{ c.icono('publicaciones') }}<span>{{ 'Reel' if p.tipo == 'reel' else 'Publicación' }} …{{ p.id[-6:] }}</span>{% endif %}
         <br><span class="tenue pequena">Primer comentario: {{ p.primera_vez | local }}</span></td>
       <td role="cell" data-titulo="Comentarios" class="col-numero"><strong>{{ p.comentarios }}</strong> <span class="tenue">{{ 'comentario' if p.comentarios == 1 else 'comentarios' }}</span></td>
       <td role="cell" data-titulo="Qué hizo el bot"><span class="cifras-publicacion">
@@ -35,6 +39,7 @@
       <td role="cell" data-titulo="Activa">
         <form method="post" action="/publicaciones/{{ p.id | urlencode }}/activa" class="form-interruptor">
           <input type="hidden" name="activa" value="{{ '0' if p.activa else '1' }}">
+          <input type="hidden" name="vista" value="{{ 'perfil' if p.plataforma == 'facebook_perfil' else 'pagina' }}">
           {% if p.activa %}<span class="etiqueta tono-verde">Activa</span>
           <button class="secundario" data-ocupado="Guardando…" aria-label="Desactivar la publicación …{{ p.id[-6:] }}">{{ c.icono('pausa') }}<span>Desactivar</span></button>
           {% else %}<span class="etiqueta tono-gris">El bot no la atiende</span>
@@ -48,7 +53,7 @@
   {% else %}
   <div class="vacio">
     <p><strong>Todavía no hay publicaciones.</strong></p>
-    <p>Aparecerán aquí solas en cuanto alguien comente en la Página.</p>
+    <p>{% if canal is defined and canal == 'perfil' %}Aparecerán aquí solas cuando el bot lea las publicaciones del perfil. Llegan desactivadas: actívalas para que el bot atienda sus comentarios.{% else %}Aparecerán aquí solas en cuanto alguien comente en la Página.{% endif %}</p>
   </div>
   {% endif %}
 </div>

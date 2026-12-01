@@ -878,6 +878,30 @@ html.con-js #form-correo.plegado { display: none; }
 .form-buscar .buscador { flex: 1 1 220px; }
 .col-accion form { margin: 0; }
 
+/* ---- P5-A: canal ---- */
+/* Selector «Página · Perfil» en la barra del usuario. */
+.selector-vista { display: inline-flex; align-items: center; gap: 4px; margin: 0; padding: 3px; border-radius: var(--r-pildora);
+                  border: 1px solid var(--borde); background: var(--superficie); }
+.selector-vista-titulo { padding-inline: 8px 2px; font-size: var(--t-pequena); color: var(--tenue); }
+.selector-vista button { min-height: 32px; padding: 4px 14px; border-radius: var(--r-pildora); border: 0; background: transparent;
+                         color: inherit; font: inherit; font-size: var(--t-pequena); font-weight: 600; cursor: pointer; box-shadow: none; }
+.selector-vista button[aria-pressed="true"] { background: var(--cobre); color: #fff; }
+.selector-vista button:focus-visible { outline: 2px solid var(--cobre); outline-offset: 2px; }
+/* Topes del perfil: 750 y 1000 en rojo, con «Entiendo el riesgo». */
+.opcion.opcion-riesgo { border-color: color-mix(in srgb, var(--rojo) 35%, var(--borde)); }
+.opcion.opcion-riesgo .opcion-titulo { color: var(--rojo); }
+.opcion.opcion-riesgo input { accent-color: var(--rojo); }
+.opcion.opcion-riesgo:has(input:checked) { border-color: var(--rojo); background: var(--rojo-suave); box-shadow: inset 0 0 0 1px var(--rojo); }
+.casilla-riesgo { display: flex; gap: var(--e2); align-items: flex-start; margin-top: var(--e3); padding: var(--e3); border-radius: 12px;
+                  background: var(--rojo-suave); }
+.casilla-riesgo input { flex: none; width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--rojo); }
+.calentamiento-perfil { display: flex; gap: var(--e2); align-items: flex-start; margin-top: var(--e3); font-size: var(--t-pequena); }
+.calentamiento-perfil .icono { flex: none; margin-top: 2px; }
+.campo-franja { display: flex; flex-wrap: wrap; gap: var(--e2); align-items: center; }
+.campo-franja input { width: auto; }
+.aviso-chats-perfil { margin-bottom: var(--e4); }
+@media (max-width: 640px) { .selector-vista { order: 3; } }
+
 /* Facebook tiene 8 secciones (TikTok, 7): en la barra de escritorio, sin iconos para que quepan junto al estado. */
 @media (min-width: 1120px) {
   .nav-escritorio .icono { display: none; }

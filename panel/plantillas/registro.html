@@ -18,7 +18,7 @@
 
 {% if espera_bot %}<p class="aviso aviso-ambar" role="status">{{ c.icono('info') }}<span>{{ espera_bot }}</span></p>{% endif %}
 {% if hecho == 'reintentar' %}<p class="aviso aviso-verde" role="status">{{ c.icono('check') }}<span>Vuelve a la cola: el bot lo intentará en su próxima vuelta. Si ya tenía el mensaje privado, solo se repite la respuesta pública (nunca se le manda el mensaje dos veces).</span></p>{% endif %}
-{% if fallo %}<p class="aviso aviso-rojo" role="alert">{{ c.icono('alerta') }}<span>{% if fallo == 'no-fallido' %}Solo se pueden reintentar los comentarios fallidos.{% elif fallo == 'no-disponible' %}Reintentar aún no está disponible en esta versión del bot.{% else %}Ese comentario ya no se puede reintentar (por ejemplo, pasaron más de 7 días).{% endif %}</span></p>{% endif %}
+{% if fallo %}<p class="aviso aviso-rojo" role="alert">{{ c.icono('alerta') }}<span>{% if fallo == 'no-fallido' %}Solo se pueden reintentar los comentarios fallidos.{% elif fallo == 'no-disponible' %}Reintentar aún no está disponible en esta versión del bot.{% elif fallo == 'dm-incierto' %}No se sabe si llegó: míralo en el chat. Si no le llegó, escríbele tú desde el perfil (el bot no lo reenvía para no mandarle el mensaje dos veces).{% else %}Ese comentario ya no se puede reintentar (por ejemplo, pasaron más de 7 días).{% endif %}</span></p>{% endif %}
 
 <nav class="filtros" aria-label="Filtrar por estado">
   <a href="/registro" class="filtro-pildora" {% if not filtro %}aria-current="true"{% endif %}>Todos</a>
@@ -61,7 +61,9 @@
       <td role="cell" class="col-detalle" data-titulo="Detalle">{% if f.motivo %}{{ c.MOTIVOS.get(f.motivo, f.motivo) }}{% endif %}{% if f.ultimo_error %} {{ f.ultimo_error }}{% endif %}{% if f.codigo_error %} <span class="tenue pequena">(código {{ f.codigo_error }})</span>{% endif %}
         {%- if f.enlace %} <a class="pequena" href="{{ f.enlace }}" target="_blank" rel="noopener noreferrer">Ver publicación</a>{% endif %}
         {%- if f.user_id %}<br><span class="tenue pequena">id de Facebook: <code class="id-facebook">{{ f.user_id }}</code></span>{% endif %}</td>
-      <td role="cell" class="col-accion" data-titulo="">{% if f.estado == 'fallido' %}
+      <td role="cell" class="col-accion" data-titulo="">{% if f.estado == 'fallido' and f.plataforma == 'facebook_perfil' and not f.dm_en and f.motivo == 'dm_incierto' %}
+        <p class="pequena tenue">No se sabe si llegó: míralo en el chat.</p>
+      {%- elif f.estado == 'fallido' %}
         <form method="post" action="/registro/{{ f.id | urlencode }}/reintentar">
           <button class="secundario" data-ocupado="Reintentando…" aria-label="Reintentar el comentario de {{ f.nombre or 'esta persona' }}">{{ c.icono('play') }}<span>{{ 'Reintentar la respuesta pública' if f.dm_en else 'Reintentar' }}</span></button>
         </form>{% endif %}</td>
@@ -71,7 +73,7 @@
   </table>
   <p class="vacio" data-sin-resultados hidden>Ningún comentario coincide con la búsqueda.</p>
   {% else %}
-  <p class="vacio">{% if buscar %}Ningún comentario coincide con «{{ buscar }}».{% elif filtro == 'pendientes' %}Nadie esperando: todos han recibido su mensaje.{% elif filtro %}No hay comentarios con este estado.{% else %}Todavía no hay comentarios. Aparecerán aquí en cuanto alguien comente en las publicaciones de tu Página.{% endif %}</p>
+  <p class="vacio">{% if buscar %}Ningún comentario coincide con «{{ buscar }}».{% elif filtro == 'pendientes' %}Nadie esperando: todos han recibido su mensaje.{% elif filtro %}No hay comentarios con este estado.{% else %}Todavía no hay comentarios. Aparecerán aquí en cuanto alguien comente en las publicaciones de tu {{ 'perfil' if canal is defined and canal == 'perfil' else 'Página' }}.{% endif %}</p>
   {% endif %}
 </div>
 {% endblock %}

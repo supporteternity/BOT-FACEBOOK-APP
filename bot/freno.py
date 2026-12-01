@@ -11,6 +11,9 @@ Modos de `estado_bot.modo` (CONTRATOS.md §5): `activo`, `pausado`, `parado_revi
 
 Quién pone cada modo lo decide `bot/procesar.py` / `bot/trabajador.py`; aquí está lo común: qué modos paran al bot,
 la vuelta sola a `activo` al acabar la espera y «Reanudar». Cada caso devuelve una `Alerta` para el email.
+
+Cada canal tiene su fila de `estado_bot` (`Freno(conn, canal)`; la Página, la 1; el perfil, la 2) y sus eventos llevan
+su `plataforma`. El freno de un canal nunca toca la fila del otro.
 """
 
 from __future__ import annotations
@@ -19,6 +22,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 
+from bot.canal import PAGINA, Canal
 from bot.ritmo import _fecha, iso
 
 # Modos en que el bot no escribe a nadie hasta que pase algo (una espera o una persona). «Apagar» y «Encender» no
@@ -44,21 +48,25 @@ class Resultado:
 
 
 class Freno:
-    def __init__(self, conn: sqlite3.Connection):
+    def __init__(self, conn: sqlite3.Connection, canal: Canal = PAGINA):
         self.conn = conn
+        self.canal = canal
 
     def _evento(self, tipo: str, detalle: str, ahora: datetime) -> None:
-        self.conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES (?, ?, ?)", (tipo, detalle, iso(ahora)))
+        self.conn.execute("INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES (?, ?, ?, ?)",
+                          (tipo, detalle, iso(ahora), self.canal.plataforma))
 
     def _poner_modo(self, modo: str, hasta: datetime | None, mensaje: str) -> None:
         self.conn.execute(
-            "UPDATE estado_bot SET modo = ?, frenado_hasta = ?, mensaje = ? WHERE id = 1",
-            (modo, iso(hasta) if hasta else None, mensaje),
+            "UPDATE estado_bot SET modo = ?, frenado_hasta = ?, mensaje = ? WHERE id = ?",
+            (modo, iso(hasta) if hasta else None, mensaje, self.canal.fila_estado),
         )
 
     def estado(self, ahora: datetime) -> Resultado:
-        """Modo actual. Si la espera de `limite_meta` ya pasó, vuelve a `activo` (y lo apunta)."""
-        e = self.conn.execute("SELECT modo, frenado_hasta FROM estado_bot WHERE id = 1").fetchone()
+        """Modo actual. Si la espera de `limite_meta` ya pasó, vuelve a `activo` (y lo apunta). (El fin de la espera
+        del perfil, `frenado`, lo decide su propio freno, fase P2.)"""
+        e = self.conn.execute("SELECT modo, frenado_hasta FROM estado_bot WHERE id = ?",
+                              (self.canal.fila_estado,)).fetchone()
         if e["modo"] == "limite_meta" and e["frenado_hasta"] and ahora >= _fecha(e["frenado_hasta"]):
             with self.conn:
                 self._evento("reanudar", "fin de la espera por el límite de Meta", ahora)

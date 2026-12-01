@@ -6,6 +6,7 @@ Se borra:
   no se borra nunca: puede ser un lead).
 - `acciones`: a los 400 días (el historial de un año sigue completo).
 - `copias/`: las de más de 90 días, pero siempre quedan las 5 más recientes.
+- `trabajos_perfil` terminados (`hecho`, `cancelado`, `caducado`): a los 30 días. Nunca uno pendiente o entregado.
 
 Nunca se borra lo que sostiene las reglas: `contactos`, `comentarios` (si se borraran, un aviso repetido de Meta se
 volvería a atender), `publicaciones`, `leads`, `textos`, `config` ni `usuarios`.
@@ -28,6 +29,7 @@ REGISTROS = timedelta(days=180)
 ACCIONES = timedelta(days=400)
 COPIAS = timedelta(days=90)
 COPIAS_MINIMO = 5
+TRABAJOS_PERFIL = timedelta(days=30)
 _COPIA = re.compile(r"^bot-\d{8}.*\.db$")
 
 
@@ -44,6 +46,9 @@ def podar_base(conn: sqlite3.Connection, ahora: datetime) -> dict[str, int]:
                                      (registros,)).rowcount,
             "auditoria": conn.execute("DELETE FROM auditoria WHERE creado_en < ?", (registros,)).rowcount,
             "acciones": conn.execute("DELETE FROM acciones WHERE hecho_en < ?", (acciones,)).rowcount,
+            "trabajos_perfil": conn.execute(
+                "DELETE FROM trabajos_perfil WHERE estado IN ('hecho', 'cancelado', 'caducado') "
+                "AND COALESCE(terminado_en, creado_en) < ?", (iso(ahora - TRABAJOS_PERFIL),)).rowcount,
         }
     if any(borrados.values()):
         log.info("Registros viejos borrados: %s", borrados)

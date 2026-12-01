@@ -14,6 +14,9 @@ Cada vuelta:
 
 Las alertas de latido, cola grande y resumen las revisa el vigilante del panel (`alertas.vigilar_una_vez`): si las
 revisaran los dos procesos, podrían salir correos repetidos.
+
+Este proceso trabaja SOLO con el canal de la Página (`CANAL = PAGINA`): su cola, sus mensajes, su fila de `estado_bot`
+y sus ajustes. Nunca toca filas del perfil (CONTRATOS §8).
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from bot import alertas, config, db, graph, leads, limpieza, procesar
+from bot.canal import PAGINA
 from bot.freno import Freno
 from bot.ritmo import iso
 
@@ -37,6 +41,9 @@ ESPERA_SIN_SECRETOS = 30.0
 CADA_LEADS = timedelta(minutes=1)
 CADA_LIMPIEZA = timedelta(days=1)
 AVISO_SIN_SECRETOS = timedelta(hours=1)
+
+
+CANAL = PAGINA
 
 
 def _ahora() -> datetime:
@@ -103,19 +110,19 @@ class Trabajador:
 
     def _latido(self, ahora: datetime) -> None:
         with db.junto(self.conn):
-            self.conn.execute("UPDATE estado_bot SET ultimo_latido = ? WHERE id = 1", (iso(ahora),))
+            self.conn.execute("UPDATE estado_bot SET ultimo_latido = ? WHERE id = ?", (iso(ahora), CANAL.fila_estado))
 
     def _modo(self, ahora: datetime) -> str:
         """Modo después de aplicar la vuelta sola de `limite_meta` y la pausa del panel."""
         cfg = config.leer_todo(self.conn)
         if cfg["apagado"]:
             return "apagado"
-        modo = Freno(self.conn).estado(ahora).modo
+        modo = Freno(self.conn, CANAL).estado(ahora).modo
         if cfg["orden_pausa"] and modo == "activo":
-            Freno(self.conn).poner("pausado", ahora, "En pausa desde el panel", "pausa", "pausado desde el panel")
+            Freno(self.conn, CANAL).poner("pausado", ahora, "En pausa desde el panel", "pausa", "pausado desde el panel")
             return "pausado"
         if not cfg["orden_pausa"] and modo in ("pausado", "apagado"):
-            Freno(self.conn).poner("activo", ahora, "Activo", "reanudar", "fin de la pausa del panel")
+            Freno(self.conn, CANAL).poner("activo", ahora, "Activo", "reanudar", "fin de la pausa del panel")
             return "activo"
         return modo
 
@@ -131,22 +138,23 @@ class Trabajador:
         # Los leads se registran siempre, esté como esté el bot (decisión del usuario); la confirmación por
         # Messenger solo sale con el bot activo (lo decide `procesar.confirmar_pendientes`).
         revisados = self._mensajes(g, ahora)
-        if modo != "activo" or procesar.circuito_abierto(self.conn, ahora):
+        if modo != "activo" or procesar.circuito_abierto(self.conn, ahora, CANAL):
             # Sin DMs (límite de Meta o Meta caído): si toca, sigue el desborde (CONTRATOS §5, modo desborde).
-            if g is None or procesar.desborde_por_modo(self.conn, ahora) is None:
+            if g is None or procesar.desborde_por_modo(self.conn, ahora, CANAL) is None:
                 return self.espera_larga
-            atendidos = procesar.procesar_lote(self.conn, g, ahora, self.rng, reloj=reloj, solo_desborde=True)
+            atendidos = procesar.procesar_lote(self.conn, g, ahora, self.rng, reloj=reloj, solo_desborde=True,
+                                               canal=CANAL)
             return self.rng.uniform(*self.espera_corta) if atendidos or revisados else self.espera_larga
         if g is None:
             return self.espera_sin_secretos
-        atendidos = procesar.procesar_lote(self.conn, g, ahora, self.rng, reloj=reloj)
+        atendidos = procesar.procesar_lote(self.conn, g, ahora, self.rng, reloj=reloj, canal=CANAL)
         if atendidos or revisados:
             return self.rng.uniform(*self.espera_corta)
         return self.espera_larga
 
     def _mensajes(self, g, ahora: datetime) -> int:
         try:
-            return procesar.procesar_mensajes(self.conn, g, ahora)
+            return procesar.procesar_mensajes(self.conn, g, ahora, canal=CANAL)
         except Exception:
             log.exception("Fallo al revisar los mensajes")
             if self.conn.in_transaction:
@@ -160,7 +168,7 @@ class Trabajador:
             try:
                 with alertas.tiempo_smtp(procesar.TIEMPO_SMTP_TRABAJADOR):  # un correo lento no para la cola
                     leads.reintentar(self.conn, ahora)
-                procesar.confirmaciones_colgadas(self.conn, ahora)
+                procesar.confirmaciones_colgadas(self.conn, ahora, CANAL)
             except Exception:
                 log.exception("Fallo al reintentar los leads")
         if self._ultima_limpieza is None or ahora - self._ultima_limpieza >= CADA_LIMPIEZA:
@@ -204,7 +212,7 @@ def bucle(parar: threading.Event, graph_factory=graph.desde_entorno, conn=None,
     propia = conn is None
     conn = conn or db.conectar()
     try:
-        procesar.confirmaciones_colgadas(conn, _ahora())
+        procesar.confirmaciones_colgadas(conn, _ahora(), CANAL)
     except Exception:
         log.exception("No se pudieron revisar las confirmaciones a medias")
     t = Trabajador(conn, graph_factory, espera_corta=espera_corta, espera_larga=espera_larga,

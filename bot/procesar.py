@@ -27,6 +27,11 @@ Reglas de seguridad:
 - Un texto público nunca lleva un teléfono (`textos.numero_en_publico`, lo comprueba `textos.preparar`).
 - Cada llamada se apunta en `acciones` (tipo `dm`, `respuesta`, `respuesta_alt`, `me_gusta`, `chat`; resultado `ok`,
   `simulado` o la clase del error) con su duración.
+
+Canales (CONTRATOS §8; DISENO-PERFIL.md §2.2–2.3): las funciones públicas reciben `canal` (por defecto `PAGINA`, que
+hace lo mismo que antes). Cada canal solo ve sus filas (`plataforma`), su fila de `estado_bot`, sus ajustes y sus
+eventos. En el perfil (`reintento_dm_seguro = False`) un DM «en el aire» nunca se reenvía: se mira en el chat con
+`dm_ya_enviado`. Una `ParadaCanal` se apunta como un error de red y se vuelve a lanzar: corta el lote al momento.
 """
 
 from __future__ import annotations
@@ -49,6 +54,8 @@ from bot import (
     ritmo,
     textos,
 )
+from bot.canal import PAGINA, Canal, ParadaCanal, ajustes, de_plataforma
+from bot.canal import clave as clave_canal
 from bot.freno import Alerta, Freno
 from bot.graph import ErrorRed, Graph, GraphError
 from bot.ritmo import _fecha, iso
@@ -110,18 +117,29 @@ def _cambiar(conn: sqlite3.Connection, comment_id: str, ahora: datetime, **campo
 
 
 def _accion(conn: sqlite3.Connection, tipo: str, c: sqlite3.Row | None, texto_id: int | None, resultado: str,
-            ahora: datetime, duracion_ms: int | None = None) -> None:
+            ahora: datetime, duracion_ms: int | None = None, canal: Canal | None = None) -> None:
+    """Apunta una llamada. La plataforma sale del comentario; sin comentario (chat), del canal."""
+    plataforma = c["plataforma"] if c is not None else canal.plataforma
     with db.junto(conn):
-        conn.execute("INSERT INTO acciones (tipo, comentario_id, post_id, texto_id, resultado, hecho_en, duracion_ms) "
-                     "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        conn.execute("INSERT INTO acciones (tipo, comentario_id, post_id, texto_id, resultado, hecho_en, duracion_ms, "
+                     "plataforma) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                      (tipo, c["id"] if c else None, c["post_id"] if c else None, texto_id, resultado, iso(ahora),
-                      duracion_ms))
+                      duracion_ms, plataforma))
 
 
-def _evento(conn: sqlite3.Connection, tipo: str, detalle: str, ahora: datetime) -> None:
+def _evento(conn: sqlite3.Connection, tipo: str, detalle: str, ahora: datetime, canal: Canal) -> None:
     with db.junto(conn):
-        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES (?, ?, ?)",
-                     (tipo, alertas.sin_telefonos(detalle)[:500], iso(ahora)))
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES (?, ?, ?, ?)",
+                     (tipo, alertas.sin_telefonos(detalle)[:500], iso(ahora), canal.plataforma))
+
+
+def _cfg(conn: sqlite3.Connection, canal: Canal) -> dict:
+    """Los ajustes como los ve el canal (los suyos con prefijo; los compartidos, tal cual)."""
+    return ajustes(config.leer_todo(conn), canal)
+
+
+def _leer(conn: sqlite3.Connection, nombre: str, canal: Canal):
+    return config.leer(conn, clave_canal(canal, nombre))
 
 
 def _usado(conn: sqlite3.Connection, texto_id: int | None) -> None:
@@ -154,11 +172,11 @@ def _caduca(c: sqlite3.Row) -> datetime:
     return _fecha(c["comentado_en"] or c["recibido_en"]) + CADUCIDAD
 
 
-def puede_trabajar(conn: sqlite3.Connection) -> bool:
-    """¿El bot puede escribir a alguien ahora? Solo en modo `activo`, sin pausa ni apagado desde el panel."""
-    fila = conn.execute("SELECT modo FROM estado_bot WHERE id = 1").fetchone()
-    return (fila is not None and fila["modo"] == "activo" and not config.leer(conn, "apagado")
-            and not config.leer(conn, "orden_pausa"))
+def puede_trabajar(conn: sqlite3.Connection, canal: Canal = PAGINA) -> bool:
+    """¿El canal puede escribir a alguien ahora? Solo en modo `activo`, sin pausa ni apagado desde el panel."""
+    fila = conn.execute("SELECT modo FROM estado_bot WHERE id = ?", (canal.fila_estado,)).fetchone()
+    return (fila is not None and fila["modo"] == "activo" and not _leer(conn, "apagado", canal)
+            and not _leer(conn, "orden_pausa", canal))
 
 
 # ---------------------------------------------------------------- paradas del bot entero
@@ -181,9 +199,17 @@ def _alertar(conn: sqlite3.Connection, alerta: Alerta, ahora: datetime) -> None:
 
 
 
-def _parar_por_meta(conn: sqlite3.Connection, e: GraphError, ahora: datetime, que: str) -> None:
-    """Permisos o token: el bot entero se para hasta que una persona lo resuelva (CONTRATOS §5) y se avisa."""
-    if e.token_invalido:
+def _parar_por_meta(conn: sqlite3.Connection, e: GraphError, ahora: datetime, que: str,
+                    canal: Canal = PAGINA) -> None:
+    """Permisos o token: el bot entero se para hasta que una persona lo resuelva (CONTRATOS §5) y se avisa. En el
+    perfil no debería pasar (solo lanza ErrorPerfil, ErrorRed o ParadaCanal); si pasa, se para solo el perfil."""
+    if canal is not PAGINA:
+        modo, evento = "parado_revision", f"{canal.nombre}_revision"
+        mensaje = "Parado: error inesperado del perfil"
+        asunto = redaccion.asunto(redaccion.TE_NECESITA, "El perfil del bot se paró")
+        cuerpo = ("El perfil dio un error que el bot no esperaba y se paró. La Página sigue funcionando.\n\n"
+                  "Qué hay que hacer: reenvía este correo a soporte. Los comentarios esperan en la cola.")
+    elif e.token_invalido:
         modo, evento = "token_invalido", "meta_token"
         mensaje = "Reconectar la Página: Meta no acepta el token"
         asunto = redaccion.asunto(redaccion.TE_NECESITA, "Hay que reconectar la Página de Facebook")
@@ -203,16 +229,19 @@ def _parar_por_meta(conn: sqlite3.Connection, e: GraphError, ahora: datetime, qu
                   "Qué hay que hacer: reenvía este correo a soporte. Cuando esté resuelto, pulsa «Reanudar» en "
                   "«Panel del bot» → Inicio. Los comentarios esperan en la cola.")
     detalle = f"{que}: {e.detalle}"
-    Freno(conn).poner(modo, ahora, mensaje, evento, detalle[:500])
+    Freno(conn, canal).poner(modo, ahora, mensaje, evento, detalle[:500])
     log.error("Bot parado (%s) por Meta: %s", modo, e.detalle)
     _alertar(conn, Alerta("necesita_persona", asunto, cuerpo + redaccion.tecnico(e.detalle)), ahora)
 
 
-def _parar_por_limite(conn: sqlite3.Connection, e: GraphError, ahora: datetime, que: str) -> datetime:
+def _parar_por_limite(conn: sqlite3.Connection, e: GraphError, ahora: datetime, que: str,
+                      canal: Canal = PAGINA) -> datetime:
     """Límite de envíos de Meta: `limite_meta` hasta el fin del escalón (1 h → 4 h → 24 h). Si el último límite fue
-    hace poco (menos de su pausa + 24 h), se sube un escalón; si no, se vuelve a 1 h. Devuelve hasta cuándo."""
-    e_bot = conn.execute("SELECT nivel_ritmo FROM estado_bot WHERE id = 1").fetchone()
-    ultimo = conn.execute("SELECT MAX(creado_en) FROM eventos WHERE tipo = 'meta_limite'").fetchone()[0]
+    hace poco (menos de su pausa + 24 h), se sube un escalón; si no, se vuelve a 1 h. Devuelve hasta cuándo. (En el
+    perfil, con su modo y su evento de freno, en su fila: nunca para la Página.)"""
+    e_bot = conn.execute("SELECT nivel_ritmo FROM estado_bot WHERE id = ?", (canal.fila_estado,)).fetchone()
+    ultimo = conn.execute("SELECT MAX(creado_en) FROM eventos WHERE tipo = ? AND plataforma = ?",
+                          (canal.ev_limite, canal.plataforma)).fetchone()[0]
     nivel_previo = (e_bot["nivel_ritmo"] if e_bot else 1) or 1
     if ultimo and ahora - _fecha(ultimo) < reglas.duracion_pausa(nivel_previo) + timedelta(hours=24):
         nivel = min(nivel_previo + 1, len(reglas.PAUSAS_LIMITE))
@@ -220,32 +249,40 @@ def _parar_por_limite(conn: sqlite3.Connection, e: GraphError, ahora: datetime, 
         nivel = 1
     pausa = reglas.duracion_pausa(nivel)
     hasta = ahora + pausa
+    quien = "Meta" if canal is PAGINA else "Facebook"
     with db.junto(conn):
-        Freno(conn).poner("limite_meta", ahora, f"Meta pidió esperar: pausa de {reglas.texto_duracion(pausa)}",
-                          "meta_limite", f"{que}: pausa {reglas.texto_duracion(pausa)} · {e.detalle}"[:500], hasta)
-        conn.execute("UPDATE estado_bot SET nivel_ritmo = ? WHERE id = 1", (nivel,))
+        Freno(conn, canal).poner(canal.modo_freno, ahora,
+                                 f"{quien} pidió esperar: pausa de {reglas.texto_duracion(pausa)}", canal.ev_limite,
+                                 f"{que}: pausa {reglas.texto_duracion(pausa)} · {e.detalle}"[:500], hasta)
+        conn.execute("UPDATE estado_bot SET nivel_ritmo = ? WHERE id = ?", (nivel, canal.fila_estado))
     log.warning("Límite de Meta: pausa de %s (%s)", reglas.texto_duracion(pausa), e.detalle)
     return hasta
 
 
-def circuito_abierto(conn: sqlite3.Connection, ahora: datetime) -> datetime | None:
-    """Si el cortacircuitos saltó hace menos de 30 min, hasta cuándo esperar."""
-    ultimo = conn.execute("SELECT MAX(creado_en) FROM eventos WHERE tipo = 'meta_caida'").fetchone()[0]
+def _ultima_caida(conn: sqlite3.Connection, canal: Canal) -> str | None:
+    return conn.execute("SELECT MAX(creado_en) FROM eventos WHERE tipo = ? AND plataforma = ?",
+                        (canal.ev_caida, canal.plataforma)).fetchone()[0]
+
+
+def circuito_abierto(conn: sqlite3.Connection, ahora: datetime, canal: Canal = PAGINA) -> datetime | None:
+    """Si el cortacircuitos del canal saltó hace menos de 30 min, hasta cuándo esperar."""
+    ultimo = _ultima_caida(conn, canal)
     if ultimo and ahora < _fecha(ultimo) + CORTE_PAUSA:
         return _fecha(ultimo) + CORTE_PAUSA
     return None
 
 
-def revisar_cortacircuitos(conn: sqlite3.Connection, ahora: datetime) -> bool:
+def revisar_cortacircuitos(conn: sqlite3.Connection, ahora: datetime, canal: Canal = PAGINA) -> bool:
     """5 errores temporales seguidos (red o 5xx de Meta) en comentarios distintos → 30 min sin procesar, evento
     `meta_caida` y alerta. El modo sigue `activo`. Un éxito (o cualquier otro resultado) corta la racha. Se cuenta
     desde la última vez que saltó."""
-    if circuito_abierto(conn, ahora):
+    if circuito_abierto(conn, ahora, canal):
         return False
-    desde = conn.execute("SELECT MAX(creado_en) FROM eventos WHERE tipo = 'meta_caida'").fetchone()[0] or ""
+    desde = _ultima_caida(conn, canal) or ""
     marcas = ",".join("?" * len(TIPOS_LLAMADA))
-    filas = conn.execute(f"SELECT comentario_id, resultado FROM acciones WHERE tipo IN ({marcas}) AND hecho_en > ? "
-                         "AND resultado != 'simulado' ORDER BY id DESC LIMIT 100", (*TIPOS_LLAMADA, desde)).fetchall()
+    filas = conn.execute(f"SELECT comentario_id, resultado FROM acciones WHERE plataforma = ? AND tipo IN ({marcas}) "
+                         "AND hecho_en > ? AND resultado != 'simulado' ORDER BY id DESC LIMIT 100",
+                         (canal.plataforma, *TIPOS_LLAMADA, desde)).fetchall()
     distintos = set()
     for f in filas:
         if f["resultado"] != "temporal":
@@ -253,8 +290,19 @@ def revisar_cortacircuitos(conn: sqlite3.Connection, ahora: datetime) -> bool:
         distintos.add(f["comentario_id"])
     if len(distintos) < CORTE_ERRORES:
         return False
+    minutos = int(CORTE_PAUSA.total_seconds() // 60)
+    if canal is not PAGINA:
+        _evento(conn, canal.ev_caida, f"{CORTE_ERRORES} errores temporales seguidos del perfil: el perfil espera "
+                                      f"{minutos} min", ahora, canal)
+        log.error("Cortacircuitos del perfil: 30 min sin procesar")
+        _alertar(conn, Alerta(
+            "frenado", redaccion.asunto(redaccion.SOLO_AVISO, "El perfil no responde: el bot espera 30 min"),
+            "Las últimas acciones del perfil fallaron (la computadora del perfil o Facebook no responden). El perfil "
+            "espera 30 minutos y lo vuelve a intentar solo. La Página sigue. Los comentarios esperan en la cola.\n\n"
+            "Si este aviso se repite varias veces, reenvía este correo a soporte."), ahora)
+        return True
     _evento(conn, "meta_caida", f"{CORTE_ERRORES} errores temporales seguidos de Meta: el bot espera "
-                                f"{int(CORTE_PAUSA.total_seconds() // 60)} min", ahora)
+                                f"{minutos} min", ahora, canal)
     log.error("Cortacircuitos: Meta no responde, 30 min sin procesar")
     _alertar(conn, Alerta(
         "frenado", redaccion.asunto(redaccion.SOLO_AVISO, "Meta no responde: el bot espera 30 min"),
@@ -267,27 +315,29 @@ def revisar_cortacircuitos(conn: sqlite3.Connection, ahora: datetime) -> bool:
 # ---------------------------------------------------------------- modo desborde
 
 
-def desborde_por_modo(conn: sqlite3.Connection, ahora: datetime) -> str | None:
+def desborde_por_modo(conn: sqlite3.Connection, ahora: datetime, canal: Canal = PAGINA) -> str | None:
     """Con el bot en `limite_meta` o el cortacircuitos abierto, ¿se sigue con el desborde? Devuelve el motivo
     (`limite` | `caida`) o None. Nunca con el panel en pausa o apagado, ni con una parada que resuelve una persona.
     Si el propio desborde provocó el límite, no se insiste hasta que acabe la pausa; con Meta caído, al primer fallo
     del desborde tampoco."""
-    cfg = config.leer_todo(conn)
+    cfg = _cfg(conn, canal)
     if not cfg["desborde"] or cfg["apagado"] or cfg["orden_pausa"]:
         return None
-    fila = conn.execute("SELECT modo FROM estado_bot WHERE id = 1").fetchone()
+    fila = conn.execute("SELECT modo FROM estado_bot WHERE id = ?", (canal.fila_estado,)).fetchone()
     modo = fila["modo"] if fila else None
     # Con el cortacircuitos abierto, al primer fallo del desborde no se insiste (también en `limite_meta`).
     caida = None
-    inicio = conn.execute("SELECT MAX(creado_en) FROM eventos WHERE tipo = 'meta_caida'").fetchone()[0]
+    inicio = _ultima_caida(conn, canal)
     if inicio and ahora < _fecha(inicio) + CORTE_PAUSA:
-        if conn.execute("SELECT 1 FROM acciones WHERE tipo = 'respuesta_desborde' AND hecho_en >= ? "
-                        "AND resultado NOT IN ('ok', 'simulado') LIMIT 1", (inicio,)).fetchone():
+        if conn.execute("SELECT 1 FROM acciones WHERE plataforma = ? AND tipo = 'respuesta_desborde' AND hecho_en >= ? "
+                        "AND resultado NOT IN ('ok', 'simulado') LIMIT 1", (canal.plataforma, inicio)).fetchone():
             return None
         caida = "caida"
-    if modo == "limite_meta":
-        ultimo = conn.execute("SELECT detalle FROM eventos WHERE tipo = 'meta_limite' ORDER BY id DESC LIMIT 1"
-                              ).fetchone()
+    if modo == canal.modo_freno:  # la plataforma pidió esperar (Página: `limite_meta`; perfil: `frenado`)
+        if not canal.desborde_por_freno:
+            return None
+        ultimo = conn.execute("SELECT detalle FROM eventos WHERE tipo = ? AND plataforma = ? ORDER BY id DESC LIMIT 1",
+                              (canal.ev_limite, canal.plataforma)).fetchone()
         return None if ultimo and (ultimo[0] or "").startswith(QUE_DESBORDE) else "limite"
     return caida if modo == "activo" else None
 
@@ -307,12 +357,13 @@ def _puede_desborde(conn: sqlite3.Connection, c: sqlite3.Row, cfg: dict) -> bool
                         ).fetchone() is not None
 
 
-def _hueco_desborde(conn: sqlite3.Connection, ahora: datetime, cfg: dict) -> bool:
+def _hueco_desborde(conn: sqlite3.Connection, ahora: datetime, cfg: dict, canal: Canal) -> bool:
     """Ritmo propio del desborde: menos de `tope_diario_desborde` publicadas en 24 h y al menos SEPARACION_DESBORDE
     desde el último intento (también los fallidos: tampoco se martillea a Meta)."""
     hechas, ultimo = conn.execute(
-        "SELECT COALESCE(SUM(resultado = 'ok'), 0), MAX(hecho_en) FROM acciones WHERE tipo = 'respuesta_desborde' "
-        "AND resultado != 'simulado' AND hecho_en > ?", (iso(ahora - timedelta(hours=24)),)).fetchone()
+        "SELECT COALESCE(SUM(resultado = 'ok'), 0), MAX(hecho_en) FROM acciones WHERE plataforma = ? "
+        "AND tipo = 'respuesta_desborde' AND resultado != 'simulado' AND hecho_en > ?",
+        (canal.plataforma, iso(ahora - timedelta(hours=24)))).fetchone()
     if hechas >= cfg["tope_diario_desborde"]:
         return False
     return ultimo is None or ahora - _fecha(ultimo) >= SEPARACION_DESBORDE
@@ -328,9 +379,9 @@ _SQL_APTO_DESBORDE = (
 
 
 def _desborde(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: datetime, rng: random.Random,
-              cfg: dict, por: str) -> tuple[str, str | None]:
+              cfg: dict, por: str, canal: Canal) -> tuple[str, str | None]:
     """Empieza el desborde de un comentario: lo marca `pendiente_desborde` (commit, condicional) y publica."""
-    if not _hueco_desborde(conn, ahora, cfg):
+    if not _hueco_desborde(conn, ahora, cfg, canal):
         return c["estado"], "sin_cupo"  # espera en la cola, en su sitio
     with db.junto(conn, inmediata=True):
         n = conn.execute(
@@ -341,7 +392,7 @@ def _desborde(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: dat
         log.warning("Comentario %s: otro proceso lo cambió; no se toca", c["id"])
         return _estado(conn, c["id"]), "espera"
     log.info("Comentario %s: desborde (%s)", c["id"], POR_QUE_DESBORDE.get(por, por))
-    return _responder(conn, graph, c["id"], ahora, rng, cfg, clase="desborde", por=por), None
+    return _responder(conn, graph, c["id"], ahora, rng, cfg, clase="desborde", por=por, canal=canal), None
 
 
 def _contacto_desborde(conn: sqlite3.Connection, c: sqlite3.Row) -> None:
@@ -349,14 +400,14 @@ def _contacto_desborde(conn: sqlite3.Connection, c: sqlite3.Row) -> None:
     if not c["user_id"]:
         return
     conn.execute(
-        "INSERT INTO contactos (user_id, usuario, nombre, resultado, origen, post_origen) "
-        "VALUES (?, ?, ?, 'desborde', 'comentario', ?) "
+        "INSERT INTO contactos (user_id, usuario, nombre, resultado, origen, post_origen, plataforma) "
+        "VALUES (?, ?, ?, 'desborde', 'comentario', ?, ?) "
         "ON CONFLICT(user_id) DO UPDATE SET "
         "resultado = CASE WHEN contactos.resultado IS NULL OR contactos.resultado IN ('info_error', "
         "'info_fuera_de_plazo') THEN 'desborde' ELSE contactos.resultado END, "
         "usuario = CASE WHEN contactos.usuario = '' THEN excluded.usuario ELSE contactos.usuario END, "
         "post_origen = COALESCE(contactos.post_origen, excluded.post_origen)",
-        (c["user_id"], c["nombre"] or "", textos.nombre_de_pila(c["nombre"]) or None, c["post_id"]))
+        (c["user_id"], c["nombre"] or "", textos.nombre_de_pila(c["nombre"]) or None, c["post_id"], c["plataforma"]))
 
 
 # ---------------------------------------------------------------- reglas
@@ -381,12 +432,20 @@ def _motivo_salto(conn: sqlite3.Connection, c: sqlite3.Row, page_id: str, cfg: d
     return None
 
 
+PREFIJO_PERFIL = "perfil:"
+
+
 def es_usuario_prueba(user_id: str | None, nombre: str | None, cfg: dict) -> bool:
     """¿Es un usuario de prueba? Solo por id (from.id o PSID): un desconocido con el mismo nombre NO lo es. El nombre
     solo cuenta si el comentario no trae id."""
     lista = [str(x).strip() for x in cfg["usuarios_prueba"] if str(x).strip()]
     if user_id:
-        return str(user_id).strip() in lista
+        uid = str(user_id).strip()
+        candidatos = {uid}
+        if uid.startswith(PREFIJO_PERFIL):  # perfil: vale el número o el alias sin el prefijo
+            resto = uid.removeprefix(PREFIJO_PERFIL)
+            candidatos |= {resto, resto.removeprefix("u:")}
+        return bool(candidatos & set(lista))
     return bool(nombre) and reglas.es_equipo(None, nombre, lista)
 
 
@@ -453,11 +512,11 @@ def _reintento(conn: sqlite3.Connection, cid: str, e: BaseException, ahora: date
 
 
 def _esperar_limite(conn: sqlite3.Connection, cid: str, e: GraphError, ahora: datetime, fase: str,
-                    motivo: str | None) -> str:
+                    motivo: str | None, canal: Canal) -> str:
     """Límite de Meta: el intento no cuenta; el comentario espera al fin de la pausa (o caduca si no llega). Si lo
     provocó el desborde, el detalle empieza por QUE_DESBORDE: así no se insiste con más desborde en esa pausa."""
     que = f"{QUE_DESBORDE}, comentario {cid}" if fase == "desborde" else f"comentario {cid}"
-    hasta = _parar_por_limite(conn, e, ahora, que)
+    hasta = _parar_por_limite(conn, e, ahora, que, canal)
     c = _fila(conn, cid)
     comun = {"codigo_error": e.codigo, "ultimo_error": e.detalle[:500], "intentos": max(c["intentos"] - 1, 0)}
     if fase == "dm" and hasta >= _caduca(c):
@@ -468,7 +527,7 @@ def _esperar_limite(conn: sqlite3.Connection, cid: str, e: GraphError, ahora: da
 
 
 def _por_permisos(conn: sqlite3.Connection, cid: str, e: GraphError, ahora: datetime, fase: str,
-                  motivo: str | None, que: str) -> str:
+                  motivo: str | None, que: str, canal: Canal) -> str:
     """Token o permisos de verdad: el bot entero se para. En el DM el comentario queda `fallido` (CONTRATOS §2); en
     la respuesta pública se queda donde estaba (el DM ya salió o falta la alternativa) y sigue solo al reanudar."""
     c = _fila(conn, cid)
@@ -477,7 +536,7 @@ def _por_permisos(conn: sqlite3.Connection, cid: str, e: GraphError, ahora: date
         _cambiar(conn, cid, ahora, estado="fallido", motivo=motivo, **comun)
     else:
         _cambiar(conn, cid, ahora, motivo=motivo, intentos=max(c["intentos"] - 1, 0), **comun)
-    _parar_por_meta(conn, e, ahora, f"{que} al comentario {cid}")
+    _parar_por_meta(conn, e, ahora, f"{que} al comentario {cid}", canal)
     return _estado(conn, cid)
 
 
@@ -485,7 +544,7 @@ BORRADOS_ANTES_DE_PARAR = 3  # tantos «comentario borrado» en 1 h huelen a per
 
 
 def _cien_treinta_y_tres(conn: sqlite3.Connection, graph: Graph, cid: str, e: GraphError, ahora: datetime,
-                         fase: str, motivo: str | None, que: str) -> str:
+                         fase: str, motivo: str | None, que: str, canal: Canal) -> str:
     """100/33 = «el objeto no existe o falta permiso». Antes de parar el bot entero se mira qué es: si el token va
     bien y el comentario ya no existe, solo se salta ese comentario (`comentario_borrado`). Si se repite mucho, es
     permisos de verdad y el bot se para."""
@@ -494,21 +553,24 @@ def _cien_treinta_y_tres(conn: sqlite3.Connection, graph: Graph, cid: str, e: Gr
         existe = graph.comentario_existe(cid)
     except GraphError as e2:
         if e2.token_invalido or e2.permisos:
-            return _por_permisos(conn, cid, e2, ahora, fase, motivo, que)
+            return _por_permisos(conn, cid, e2, ahora, fase, motivo, que, canal)
         if e2.limite:  # límite de Meta al comprobar: la misma espera escalonada que en el envío
-            return _esperar_limite(conn, cid, e2, ahora, fase, motivo)
+            return _esperar_limite(conn, cid, e2, ahora, fase, motivo, canal)
         if e2.temporal or e2.status >= 500:  # Meta pasajera: no se para el bot por esto
             return _reintento(conn, cid, e2, ahora, fase, motivo)
-        return _por_permisos(conn, cid, e, ahora, fase, motivo, que)
-    except Exception as e2:  # noqa: BLE001 — sin saberlo, se reintenta más tarde
-        return _reintento(conn, cid, e2, ahora, fase, motivo)
+        return _por_permisos(conn, cid, e, ahora, fase, motivo, que, canal)
+    except Exception as e2:  # sin saberlo, se reintenta más tarde
+        estado = _reintento(conn, cid, e2, ahora, fase, motivo)
+        if isinstance(e2, ParadaCanal):
+            raise
+        return estado
     if existe:
-        return _por_permisos(conn, cid, e, ahora, fase, motivo, que)
-    recientes = conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'comentario_borrado' AND creado_en > ?",
-                             (iso(ahora - timedelta(hours=1)),)).fetchone()[0]
+        return _por_permisos(conn, cid, e, ahora, fase, motivo, que, canal)
+    recientes = conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'comentario_borrado' AND plataforma = ? "
+                             "AND creado_en > ?", (canal.plataforma, iso(ahora - timedelta(hours=1)))).fetchone()[0]
     if recientes + 1 >= BORRADOS_ANTES_DE_PARAR:
-        return _por_permisos(conn, cid, e, ahora, fase, motivo, que)
-    _evento(conn, "comentario_borrado", f"{cid}: Meta dice 100/33 y el comentario ya no existe", ahora)
+        return _por_permisos(conn, cid, e, ahora, fase, motivo, que, canal)
+    _evento(conn, "comentario_borrado", f"{cid}: Meta dice 100/33 y el comentario ya no existe", ahora, canal)
     comun = {"codigo_error": e.codigo, "ultimo_error": e.detalle[:500]}
     if fase == "publica":  # el DM ya llegó: no hay dónde publicar
         _cambiar(conn, cid, ahora, estado="completado", listo_desde=None,
@@ -521,28 +583,32 @@ def _cien_treinta_y_tres(conn: sqlite3.Connection, graph: Graph, cid: str, e: Gr
 
 
 def procesar_comentario(conn: sqlite3.Connection, graph: Graph, comment_id: str, ahora: datetime,
-                        rng: random.Random) -> str:
-    """Atiende un comentario de la cola. Devuelve el estado final o el nuevo."""
-    return _procesar(conn, graph, comment_id, ahora, rng)[0]
+                        rng: random.Random, canal: Canal = PAGINA) -> str:
+    """Atiende un comentario de la cola de ese canal. Devuelve el estado final o el nuevo."""
+    return _procesar(conn, graph, comment_id, ahora, rng, canal)[0]
 
 
 def _procesar(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime,
-              rng: random.Random) -> tuple[str, str | None]:
+              rng: random.Random, canal: Canal = PAGINA) -> tuple[str, str | None]:
     """(estado, por qué parar el lote o None). Motivos para parar: `modo`, `sin_cupo`, `textos`, `espera`."""
     c = _fila(conn, cid)
     if c is None:
         return "desconocido", "espera"
+    if c["plataforma"] != canal.plataforma:
+        # Nunca: la Página no llama a Graph con un comentario del perfil, ni el perfil con uno de la Página.
+        log.error("Comentario %s es de %s, no de %s: no se toca", cid, c["plataforma"], canal.plataforma)
+        return c["estado"], "espera"
     if c["estado"] in FINALES:
         return c["estado"], "espera"
     if c["listo_desde"] and _fecha(c["listo_desde"]) > ahora:
         return c["estado"], "espera"
     # Sin poder mandar DMs (límite de Meta o cortacircuitos), solo sigue el desborde, si toca.
     por_modo = None
-    if not puede_trabajar(conn) or circuito_abierto(conn, ahora):
-        por_modo = desborde_por_modo(conn, ahora)
+    if not puede_trabajar(conn, canal) or circuito_abierto(conn, ahora, canal):
+        por_modo = desborde_por_modo(conn, ahora, canal)
         if por_modo is None:
             return c["estado"], "modo"
-    cfg = config.leer_todo(conn)
+    cfg = _cfg(conn, canal)
     prueba = cfg["modo_prueba"] and not es_usuario_prueba(c["user_id"], c["nombre"], cfg)
     publica = c["estado"] == "dm_enviado"
     alternativa = c["motivo"] in (PENDIENTE_ALT, ALT_INCIERTA)
@@ -556,16 +622,16 @@ def _procesar(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime,
                         + (" (el DM sí se había enviado)" if c["dm_en"] else ""))
         return "simulado", None
     if publica:
-        return _publica(conn, graph, cid, ahora, rng, cfg), None
+        return _publica(conn, graph, cid, ahora, rng, cfg, canal), None
     if alternativa:
-        return _alternativa(conn, graph, cid, ahora, rng, cfg), None
+        return _alternativa(conn, graph, cid, ahora, rng, cfg, canal), None
     if desborde:  # ya va por el desborde: nunca vuelve al DM
         pub = conn.execute("SELECT activa FROM publicaciones WHERE id = ?", (c["post_id"],)).fetchone()
         if c["motivo"] == PENDIENTE_DESBORDE and pub is not None and not pub["activa"]:
             return _caducar(conn, c, ahora, "publicacion_inactiva"), None
-        if not _hueco_desborde(conn, ahora, cfg):
+        if not _hueco_desborde(conn, ahora, cfg, canal):
             return c["estado"], "espera"  # espera su hueco; los de detrás (p. ej. un DM) siguen
-        return _responder(conn, graph, cid, ahora, rng, cfg, clase="desborde"), None
+        return _responder(conn, graph, cid, ahora, rng, cfg, clase="desborde", canal=canal), None
 
     motivo = _motivo_salto(conn, c, graph.page_id, cfg, ahora)
     if motivo:
@@ -582,12 +648,12 @@ def _procesar(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime,
     if por_modo:
         if not _puede_desborde(conn, c, cfg):
             return c["estado"], "espera"  # espera al DM, en su sitio, a que el bot vuelva a estar activo
-        return _desborde(conn, graph, c, ahora, rng, cfg, por_modo)
+        return _desborde(conn, graph, c, ahora, rng, cfg, por_modo, canal)
 
-    cupo = ritmo.cupo_dm(conn, ahora)
+    cupo = ritmo.cupo_dm(conn, ahora, canal)
     if not cupo.ok:
         if _puede_desborde(conn, c, cfg):
-            return _desborde(conn, graph, c, ahora, rng, cfg, "tope")
+            return _desborde(conn, graph, c, ahora, rng, cfg, "tope", canal)
         if cupo.hasta and cupo.hasta >= _caduca(c):
             return _caducar(conn, c, ahora), None
         # Se queda en la cola tal cual: no se pierde. Con el desborde encendido, los de detrás pueden ir por él.
@@ -596,25 +662,63 @@ def _procesar(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime,
     try:
         texto_id, texto = textos.preparar(conn, "dm", c["nombre"], c["post_id"], rng)
     except (textos.SinTextos, textos.SinLanding) as e:
-        _evento(conn, "error", f"No se puede preparar el mensaje privado: {e}", ahora)
+        _evento(conn, "error", f"No se puede preparar el mensaje privado: {e}", ahora, canal)
         _cambiar(conn, cid, ahora, listo_desde=iso(ahora + ESPERA_SIN_TEXTOS))
         return c["estado"], "textos"
-    return _dm(conn, graph, c, texto_id, texto, ahora, rng, cfg), None
+    return _dm(conn, graph, c, texto_id, texto, ahora, rng, cfg, canal), None
 
 
 def _dm(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, texto_id: int, texto: str, ahora: datetime,
-        rng: random.Random, cfg: dict) -> str:
+        rng: random.Random, cfg: dict, canal: Canal = PAGINA) -> str:
     cid = c["id"]
     previo_incierto = c["motivo"] == DM_INCIERTO
     # Antes de llamar: se reclama el paso (UPDATE condicional), el intento queda apuntado y el DM «en el aire».
     if not _reclamar(conn, c, ahora, motivo=DM_INCIERTO):
         return _estado(conn, cid)
+    if previo_incierto and not canal.reintento_dm_seguro:
+        # Perfil: nadie impide un segundo DM al mismo comentario. Nunca se reenvía: se mira en el chat.
+        return _comprobar_dm(conn, graph, c, ahora, rng, cfg, canal)
     inicio = _ahora_mono()
     try:
         respuesta = graph.enviar_dm_comentario(cid, texto)
-    except Exception as e:  # noqa: BLE001 — cualquier fallo se clasifica y se anota
-        return _error_dm(conn, graph, cid, e, texto_id, ahora, rng, cfg, previo_incierto, _ms(inicio))
-    duracion = _ms(inicio)
+    except Exception as e:  # cualquier fallo se clasifica y se anota
+        estado = _error_dm(conn, graph, cid, e, texto_id, ahora, rng, cfg, previo_incierto, _ms(inicio), canal)
+        if isinstance(e, ParadaCanal):
+            raise  # la marca ya quedó como toca; el lote se corta aquí
+        return estado
+    return _dm_hecho(conn, graph, c, texto_id, respuesta, ahora, _ms(inicio), rng, cfg, canal)
+
+
+def _comprobar_dm(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: datetime, rng: random.Random,
+                  cfg: dict, canal: Canal) -> str:
+    """Perfil, DM «en el aire» (DISENO-PERFIL.md §3.3): `dm_ya_enviado` mira en el chat si el mensaje está.
+    - True → `dm_enviado` y la respuesta pública (I2: el DM está confirmado).
+    - False o None (no se sabe) → `fallido` con `dm_incierto`, sin nada público; la persona cuenta como atendida (I1).
+    - Si la comprobación falla, se reintenta la comprobación (la marca se queda); nunca el envío."""
+    cid = c["id"]
+    inicio = _ahora_mono()
+    try:
+        ya = graph.dm_ya_enviado(cid)
+    except Exception as e:  # sin saberlo, se vuelve a mirar más tarde
+        log.warning("No se pudo comprobar si el DM al comentario %s llegó: %s", cid, _detalle(e))
+        estado = _reintento(conn, cid, e, ahora, "dm", DM_INCIERTO)
+        if isinstance(e, ParadaCanal):
+            raise
+        return estado
+    if ya is True:
+        log.info("Comentario %s: el DM en el aire sí está en el chat", cid)
+        return _dm_hecho(conn, graph, c, None, {}, ahora, _ms(inicio), rng, cfg, canal)
+    que = "no está en el chat" if ya is False else "no se pudo saber si está en el chat"
+    _cambiar(conn, cid, ahora, estado="fallido", motivo=DM_INCIERTO, listo_desde=None,
+             ultimo_error=f"DM en el aire: {que}")
+    _evento(conn, "error", f"{cid}: no se sabe si el DM llegó ({que}): no se publica nada", ahora, canal)
+    return "fallido"
+
+
+def _dm_hecho(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, texto_id: int | None, respuesta: dict,
+              ahora: datetime, duracion: int, rng: random.Random, cfg: dict, canal: Canal) -> str:
+    """El DM está confirmado: `dm_enviado` (commit) y después la respuesta pública."""
+    cid = c["id"]
     # Justo después del DM: dm_enviado y commit (si el proceso muere ahora, solo falta la pública). Si esta
     # escritura falla, la marca dm_incierto sigue en la base: nunca se manda otro DM a ciegas.
     psid = respuesta.get("recipient_id")
@@ -640,7 +744,7 @@ def _dm(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, texto_id: int, t
         log.error("Comentario %s: DM enviado pero la persona ya tenía otro en esa publicación", cid)
         return "saltado"
     log.info("DM enviado al comentario %s", cid)
-    return _publica(conn, graph, cid, ahora, rng, cfg)
+    return _publica(conn, graph, cid, ahora, rng, cfg, canal)
 
 
 def _contacto(conn: sqlite3.Connection, user_id: str | None, c: sqlite3.Row, ahora: datetime) -> None:
@@ -650,17 +754,18 @@ def _contacto(conn: sqlite3.Connection, user_id: str | None, c: sqlite3.Row, aho
         return
     conn.execute(
         "INSERT INTO contactos (user_id, usuario, nombre, contactado, resultado, contactado_en, origen, post_origen, "
-        "etapa) VALUES (?, ?, ?, 1, 'dm', ?, 'comentario', ?, 'B') "
+        "etapa, plataforma) VALUES (?, ?, ?, 1, 'dm', ?, 'comentario', ?, 'B', ?) "
         "ON CONFLICT(user_id) DO UPDATE SET contactado = 1, resultado = 'dm', contactado_en = excluded.contactado_en, "
         "usuario = CASE WHEN contactos.usuario = '' THEN excluded.usuario ELSE contactos.usuario END, "
         "nombre = COALESCE(contactos.nombre, excluded.nombre), "
         "post_origen = COALESCE(contactos.post_origen, excluded.post_origen), "
         "etapa = CASE WHEN contactos.etapa = 'A' THEN 'B' ELSE contactos.etapa END",
-        (user_id, c["nombre"] or "", textos.nombre_de_pila(c["nombre"]) or None, iso(ahora), c["post_id"]))
+        (user_id, c["nombre"] or "", textos.nombre_de_pila(c["nombre"]) or None, iso(ahora), c["post_id"],
+         c["plataforma"]))
 
 
 def _error_dm(conn: sqlite3.Connection, graph: Graph, cid: str, e: Exception, texto_id: int, ahora: datetime,
-              rng: random.Random, cfg: dict, previo_incierto: bool, duracion: int) -> str:
+              rng: random.Random, cfg: dict, previo_incierto: bool, duracion: int, canal: Canal) -> str:
     c = _fila(conn, cid)
     _accion(conn, "dm", c, texto_id, _clase(e), ahora, duracion)
     log.warning("DM al comentario %s falló: %s", cid, _detalle(e))
@@ -674,28 +779,28 @@ def _error_dm(conn: sqlite3.Connection, graph: Graph, cid: str, e: Exception, te
             _cambiar(conn, cid, ahora, estado="fallido", motivo=DM_INCIERTO, codigo_error=e.codigo,
                      ultimo_error=e.detalle[:500], listo_desde=None)
             _evento(conn, "error", f"{cid}: no se sabe si el DM llegó (un intento anterior quedó sin respuesta y "
-                                   f"ahora Meta dice {e.codigo}): no se publica nada", ahora)
+                                   f"ahora Meta dice {e.codigo}): no se publica nada", ahora, canal)
             return "fallido"
         _cambiar(conn, cid, ahora, estado="reintentar", motivo=PENDIENTE_ALT, intentos=0, listo_desde=None,
                  codigo_error=e.codigo, ultimo_error=e.detalle[:500])
-        return _alternativa(conn, graph, cid, ahora, rng, cfg)
+        return _alternativa(conn, graph, cid, ahora, rng, cfg, canal)
     if isinstance(e, GraphError) and e.code == 100 and e.subcode == 33:
-        return _cien_treinta_y_tres(conn, graph, cid, e, ahora, "dm", claro, "mensaje privado")
+        return _cien_treinta_y_tres(conn, graph, cid, e, ahora, "dm", claro, "mensaje privado", canal)
     if isinstance(e, GraphError) and (e.token_invalido or e.permisos):
-        return _por_permisos(conn, cid, e, ahora, "dm", claro, "mensaje privado")
+        return _por_permisos(conn, cid, e, ahora, "dm", claro, "mensaje privado", canal)
     if isinstance(e, GraphError) and e.limite:
-        return _esperar_limite(conn, cid, e, ahora, "dm", claro)
+        return _esperar_limite(conn, cid, e, ahora, "dm", claro, canal)
     if isinstance(e, GraphError) and e.clase == "otro" and 400 <= e.status < 500:
         # Meta lo rechazó con claridad (4xx que no encaja en ninguna clase): no salió. Final, sin pública y sin
         # marca de «en el aire» (no bloquea para siempre a esa persona).
         _cambiar(conn, cid, ahora, estado="fallido", motivo=claro or "dm_rechazado", codigo_error=e.codigo,
                  ultimo_error=e.detalle[:500], listo_desde=None)
-        _evento(conn, "error", f"{cid}: Meta rechazó el mensaje privado: {e.detalle}", ahora)
+        _evento(conn, "error", f"{cid}: Meta rechazó el mensaje privado: {e.detalle}", ahora, canal)
         return "fallido"
     if isinstance(e, ErrorRed) and not e.quiza_enviado:
         return _reintento(conn, cid, e, ahora, "dm", claro)
     if not isinstance(e, (GraphError, ErrorRed)):
-        _evento(conn, "error", f"{cid}: {_detalle(e)}", ahora)
+        _evento(conn, "error", f"{cid}: {_detalle(e)}", ahora, canal)
     # Timeout, 5xx, 3xx, 200 sin message_id u otro fallo: no se sabe si salió → sigue «en el aire».
     return _reintento(conn, cid, e, ahora, "dm", DM_INCIERTO)
 
@@ -708,24 +813,26 @@ def _me_gusta(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime,
     try:
         graph.me_gusta(cid)
         _accion(conn, "me_gusta", c, None, "ok", ahora, _ms(inicio))
-    except Exception as e:  # noqa: BLE001 — un «me gusta» nunca tumba nada
+    except Exception as e:  # un «me gusta» nunca tumba nada
         log.warning("«Me gusta» al comentario %s falló: %s", cid, _detalle(e))
         try:
             _accion(conn, "me_gusta", c, None, _clase(e), ahora, _ms(inicio))
         except sqlite3.Error:
             log.exception("No se pudo apuntar el «me gusta» fallido")
+        if isinstance(e, ParadaCanal):
+            raise  # salvo una parada del canal: corta el lote (la respuesta ya quedó guardada)
 
 
 def _publica(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime, rng: random.Random,
-             cfg: dict) -> str:
+             cfg: dict, canal: Canal = PAGINA) -> str:
     """Respuesta pública `respuesta` de un comentario en `dm_enviado`. Nunca vuelve a mandar el DM."""
-    return _responder(conn, graph, cid, ahora, rng, cfg, alt=False)
+    return _responder(conn, graph, cid, ahora, rng, cfg, alt=False, canal=canal)
 
 
 def _alternativa(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime, rng: random.Random,
-                 cfg: dict) -> str:
+                 cfg: dict, canal: Canal = PAGINA) -> str:
     """El DM no se pudo entregar: respuesta pública `respuesta_alt` (nunca «revisa tus mensajes»)."""
-    return _responder(conn, graph, cid, ahora, rng, cfg, alt=True)
+    return _responder(conn, graph, cid, ahora, rng, cfg, alt=True, canal=canal)
 
 
 # clase → (tipo de texto y acción, fase de reintento, marca base, marca «en el aire», estado al publicarse)
@@ -737,7 +844,7 @@ _RESPUESTAS = {
 
 
 def _responder(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime, rng: random.Random, cfg: dict,
-               alt: bool = False, clase: str | None = None, por: str | None = None) -> str:
+               alt: bool = False, clase: str | None = None, por: str | None = None, canal: Canal = PAGINA) -> str:
     """Publica la respuesta en el comentario. Antes de llamar se reclama el paso y se marca «en el aire» (commit);
     si un intento anterior quedó así (timeout, 5xx o el proceso murió), primero se mira en Meta si la Página ya
     respondió: si sí, se da por hecha y no se publica otra vez. Cualquier fallo después de la llamada deja la marca
@@ -763,9 +870,12 @@ def _responder(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime
         inicio = _ahora_mono()
         try:
             ya = graph.pagina_ya_respondio(cid)
-        except Exception as e:  # noqa: BLE001 — sin saberlo no se publica: se reintenta después
+        except Exception as e:  # sin saberlo no se publica: se reintenta después
             log.warning("No se pudo comprobar si ya se respondió al comentario %s: %s", cid, _detalle(e))
-            return _reintento(conn, cid, e, ahora, fase, incierta)
+            estado = _reintento(conn, cid, e, ahora, fase, incierta)
+            if isinstance(e, ParadaCanal):
+                raise
+            return estado
         if ya:
             with db.junto(conn, inmediata=True):
                 cambios = {"estado": hecho, "publica_en": iso(ahora), "listo_desde": None,
@@ -782,37 +892,20 @@ def _responder(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime
     try:
         texto_id, texto = textos.preparar(conn, tipo, c["nombre"], c["post_id"], rng)
     except (textos.SinTextos, textos.SinLanding, textos.NumeroEnPublico) as e:
-        _evento(conn, "error", f"{cid}: no se puede preparar la respuesta pública ({tipo}): {e}", ahora)
+        _evento(conn, "error", f"{cid}: no se puede preparar la respuesta pública ({tipo}): {e}", ahora, canal)
         return _reintento(conn, cid, e, ahora, fase, base_motivo)
     if not _reclamar(conn, c, ahora, sumar=False, motivo=incierta):  # en el aire (commit)
         return _estado(conn, cid)
     inicio = _ahora_mono()
     try:
         graph.responder_comentario(cid, texto)
-    except Exception as e:  # noqa: BLE001 — cualquier fallo se clasifica y se anota
+    except Exception as e:  # cualquier fallo se clasifica y se anota
         _accion(conn, tipo, c, texto_id, _clase(e), ahora, _ms(inicio))
         log.warning("Respuesta pública (%s) al comentario %s falló: %s", tipo, cid, _detalle(e))
-        if isinstance(e, GraphError) and (e.no_respondible or e.destinatario_restringido):
-            if sin_dm:
-                _cambiar(conn, cid, ahora, estado="fallido", listo_desde=None, motivo=base_motivo,
-                         ultimo_error=e.detalle[:500], codigo_error=e.codigo)
-                return "fallido"
-            _cambiar(conn, cid, ahora, estado="completado", listo_desde=None, codigo_error=e.codigo,
-                     ultimo_error=e.detalle[:500], motivo="respuesta pública no publicada (Meta no la admite)")
-            return "completado"
-        if isinstance(e, GraphError) and e.code == 100 and e.subcode == 33:
-            return _cien_treinta_y_tres(conn, graph, cid, e, ahora, fase, base_motivo, f"respuesta pública ({tipo})")
-        if isinstance(e, GraphError) and (e.token_invalido or e.permisos):
-            return _por_permisos(conn, cid, e, ahora, fase, base_motivo, f"respuesta pública ({tipo})")
-        if isinstance(e, GraphError) and e.limite:
-            return _esperar_limite(conn, cid, e, ahora, fase, base_motivo)
-        if isinstance(e, ErrorRed) and not e.quiza_enviado:
-            return _reintento(conn, cid, e, ahora, fase, base_motivo)
-        if isinstance(e, GraphError) and e.clase == "otro" and 400 <= e.status < 500:
-            return _reintento(conn, cid, e, ahora, fase, base_motivo)  # Meta la rechazó: no se publicó
-        if not isinstance(e, (GraphError, ErrorRed)):
-            _evento(conn, "error", f"{cid}: {_detalle(e)}", ahora)
-        return _reintento(conn, cid, e, ahora, fase, incierta)  # timeout / 5xx / 3xx: quizá sí se publicó
+        estado = _error_respuesta(conn, graph, cid, e, ahora, clase, canal)
+        if isinstance(e, ParadaCanal):
+            raise  # la marca ya quedó como toca; el lote se corta aquí
+        return estado
     duracion = _ms(inicio)
     with db.junto(conn, inmediata=True):
         cambios = {"estado": hecho, "publica_en": iso(ahora), "publica_texto_id": texto_id, "listo_desde": None,
@@ -827,6 +920,36 @@ def _responder(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime
     log.info("Comentario %s: %s", cid, hecho)
     _me_gusta(conn, graph, cid, ahora, cfg)
     return hecho
+
+
+def _error_respuesta(conn: sqlite3.Connection, graph: Graph, cid: str, e: Exception, ahora: datetime, clase: str,
+                    canal: Canal) -> str:
+    """Clasifica el fallo de una respuesta pública y deja la fila como toca. Un fallo que pudo publicarla deja la
+    marca «en el aire» puesta (nunca se borra a ciegas)."""
+    tipo, fase, base_motivo, incierta, _hecho = _RESPUESTAS[clase]
+    sin_dm = clase in ("alt", "desborde")
+    if isinstance(e, GraphError) and (e.no_respondible or e.destinatario_restringido):
+        if sin_dm:
+            _cambiar(conn, cid, ahora, estado="fallido", listo_desde=None, motivo=base_motivo,
+                     ultimo_error=e.detalle[:500], codigo_error=e.codigo)
+            return "fallido"
+        _cambiar(conn, cid, ahora, estado="completado", listo_desde=None, codigo_error=e.codigo,
+                 ultimo_error=e.detalle[:500], motivo="respuesta pública no publicada (Meta no la admite)")
+        return "completado"
+    if isinstance(e, GraphError) and e.code == 100 and e.subcode == 33:
+        return _cien_treinta_y_tres(conn, graph, cid, e, ahora, fase, base_motivo, f"respuesta pública ({tipo})",
+                                    canal)
+    if isinstance(e, GraphError) and (e.token_invalido or e.permisos):
+        return _por_permisos(conn, cid, e, ahora, fase, base_motivo, f"respuesta pública ({tipo})", canal)
+    if isinstance(e, GraphError) and e.limite:
+        return _esperar_limite(conn, cid, e, ahora, fase, base_motivo, canal)
+    if isinstance(e, ErrorRed) and not e.quiza_enviado:
+        return _reintento(conn, cid, e, ahora, fase, base_motivo)
+    if isinstance(e, GraphError) and e.clase == "otro" and 400 <= e.status < 500:
+        return _reintento(conn, cid, e, ahora, fase, base_motivo)  # Meta la rechazó: no se publicó
+    if not isinstance(e, (GraphError, ErrorRed)):
+        _evento(conn, "error", f"{cid}: {_detalle(e)}", ahora, canal)
+    return _reintento(conn, cid, e, ahora, fase, incierta)  # timeout / 5xx / 3xx: quizá sí se publicó
 
 
 def _motivo_hecho(clase: str, por: str | None) -> str | None:
@@ -861,15 +984,16 @@ def _simular(conn: sqlite3.Connection, c: sqlite3.Row, ahora: datetime, rng: ran
 
 
 def procesar_lote(conn: sqlite3.Connection, graph: Graph, ahora: datetime, rng: random.Random,
-                  maximo: int = 10, reloj=None, solo_desborde: bool = False) -> int:
+                  maximo: int = 10, reloj=None, solo_desborde: bool = False, canal: Canal = PAGINA) -> int:
     """Toma de la cola por orden de llegada (primero las públicas que faltan), como mucho `maximo`. Devuelve
     cuántos comentarios atendió (con algún cambio). Para en cuanto el bot deja de estar activo, se acaba el cupo
     del día o salta el cortacircuitos. `reloj`: función que da la hora; si se pasa, la hora se recalcula para cada
     comentario (el proceso «trabajar» la pasa; los tests usan una hora fija). `solo_desborde`: el bot no puede mandar
-    DMs (límite de Meta o cortacircuitos) y solo se atienden los comentarios que pueden ir por el desborde."""
+    DMs (límite de Meta o cortacircuitos) y solo se atienden los comentarios que pueden ir por el desborde.
+    `canal`: solo se toman comentarios de su `plataforma`. Una `ParadaCanal` corta el lote y sale."""
     if solo_desborde:
         filtro, args = _SQL_APTO_DESBORDE, MARCAS_DESBORDE * 2
-    elif config.leer(conn, "desborde") and not ritmo.cupo_dm(conn, ahora).ok:
+    elif _leer(conn, "desborde", canal) and not ritmo.cupo_dm(conn, ahora, canal).ok:
         # Tope de DM lleno: solo lo que puede avanzar (públicas pendientes y desborde). Si no, diez comentarios que
         # esperan al DM en cabeza dejarían sin desborde a todos los de detrás.
         marcas = ",".join("?" * len(EN_COLA))
@@ -879,24 +1003,30 @@ def procesar_lote(conn: sqlite3.Connection, graph: Graph, ahora: datetime, rng: 
     else:
         filtro, args = f"estado IN ({','.join('?' * len(EN_COLA))})", EN_COLA
     cola = [f[0] for f in conn.execute(
-        f"SELECT id FROM comentarios WHERE {filtro} AND (listo_desde IS NULL OR listo_desde <= ?) "
+        f"SELECT id FROM comentarios WHERE plataforma = ? AND {filtro} AND (listo_desde IS NULL OR listo_desde <= ?) "
         "ORDER BY CASE estado WHEN 'dm_enviado' THEN 0 ELSE 1 END, recibido_en, id LIMIT ?",
-        (*args, iso(ahora), maximo)).fetchall()]
+        (canal.plataforma, *args, iso(ahora), maximo)).fetchall()]
     atendidos = 0
     for cid in cola:
         momento = reloj() if reloj else ahora
         if solo_desborde:
-            if desborde_por_modo(conn, momento) is None:
+            if desborde_por_modo(conn, momento, canal) is None:
                 break
-        elif not puede_trabajar(conn) or circuito_abierto(conn, momento):
+        elif not puede_trabajar(conn, canal) or circuito_abierto(conn, momento, canal):
             break
         try:
-            _, parar = _procesar(conn, graph, cid, momento, rng)
+            _, parar = _procesar(conn, graph, cid, momento, rng, canal)
+        except ParadaCanal:
+            # El canal tiene que pararse ya (checkpoint, captcha…): la marca ya quedó; ni un comentario más.
+            log.warning("Parada del canal %s con el comentario %s: se corta el lote", canal.nombre, cid)
+            if conn.in_transaction:
+                conn.rollback()
+            raise
         except Exception as e:
             log.exception("Fallo inesperado con el comentario %s", cid)
             if conn.in_transaction:
                 conn.rollback()
-            if not _fallo_inesperado(conn, cid, e, momento):
+            if not _fallo_inesperado(conn, cid, e, momento, canal):
                 break
             atendidos += 1
             continue
@@ -904,17 +1034,17 @@ def procesar_lote(conn: sqlite3.Connection, graph: Graph, ahora: datetime, rng: 
             break
         if parar is None:
             atendidos += 1
-            if revisar_cortacircuitos(conn, momento):
+            if revisar_cortacircuitos(conn, momento, canal):
                 break
     return atendidos
 
 
-def _fallo_inesperado(conn: sqlite3.Connection, cid: str, e: Exception, ahora: datetime) -> bool:
+def _fallo_inesperado(conn: sqlite3.Connection, cid: str, e: Exception, ahora: datetime, canal: Canal) -> bool:
     """Apunta un fallo inesperado (p. ej. «database is locked» justo después de publicar) y deja el comentario para
     más tarde SIN tocar su marca: si había un DM o una pública «en el aire», la marca sigue y nada se repite a
     ciegas. False si ni siquiera se pudo apuntar (la base no responde: mejor parar el lote)."""
     try:
-        _evento(conn, "error", f"{cid}: {_detalle(e)}", ahora)
+        _evento(conn, "error", f"{cid}: {_detalle(e)}", ahora, canal)
         c = _fila(conn, cid)
         if c is None or c["estado"] not in EN_COLA:
             return True
@@ -939,9 +1069,14 @@ def _fallo_inesperado(conn: sqlite3.Connection, cid: str, e: Exception, ahora: d
 def reintentar(conn: sqlite3.Connection, comment_id: str, ahora: datetime) -> bool:
     """«Reintentar» del Registro (panel). Solo para `fallido`. Si ya tenía `dm_en` → `dm_enviado` (solo se rehace la
     respuesta pública: el DM nunca se manda dos veces). Si no → `pendiente`, intentos 0, sin espera. Las marcas
-    internas (`dm_incierto`, `pendiente_alt`) se conservan: siguen siendo verdad. Devuelve False si no se puede."""
+    internas (`dm_incierto`, `pendiente_alt`) se conservan: siguen siendo verdad. Devuelve False si no se puede.
+    El canal sale de la fila: en el perfil, un DM que quedó «en el aire» (`dm_incierto` sin `dm_en`) no se reintenta
+    (reenviar podría ser un DM doble; el panel dice «No se sabe si llegó: míralo en el chat»)."""
     c = _fila(conn, comment_id)
     if c is None or c["estado"] != "fallido":
+        return False
+    canal = de_plataforma(c["plataforma"])
+    if not canal.reintento_dm_seguro and not c["dm_en"] and c["motivo"] == DM_INCIERTO:
         return False
     motivo = c["motivo"] if c["motivo"] in MARCAS else None
     try:
@@ -953,7 +1088,7 @@ def reintentar(conn: sqlite3.Connection, comment_id: str, ahora: datetime) -> bo
                  (motivo if motivo == PUBLICA_INCIERTA else None) if c["dm_en"] else motivo, iso(ahora),
                  comment_id)).rowcount
             if hecho:
-                _evento(conn, "reintentar", f"{comment_id}: reintento pedido desde el panel", ahora)
+                _evento(conn, "reintentar", f"{comment_id}: reintento pedido desde el panel", ahora, canal)
     except sqlite3.IntegrityError:
         return False  # la persona ya tiene otro DM entregado en esa publicación
     return bool(hecho)
@@ -962,47 +1097,52 @@ def reintentar(conn: sqlite3.Connection, comment_id: str, ahora: datetime) -> bo
 # ---------------------------------------------------------------- mensajes (leads básicos)
 
 
-def procesar_mensajes(conn: sqlite3.Connection, graph: Graph | None, ahora: datetime, maximo: int = 50) -> int:
+def procesar_mensajes(conn: sqlite3.Connection, graph: Graph | None, ahora: datetime, maximo: int = 50,
+                      canal: Canal = PAGINA) -> int:
     """Leads básicos. Corre SIEMPRE (también en pausa, parado, en límite o con el cortacircuitos): un mensaje con
     teléfono → lead + correo + webhook enseguida, y la persona pasa al equipo (`humano`). La confirmación
     (`confirmar_numero`) queda pendiente en `leads.confirmacion` y solo sale con el bot activo y dentro de las 24 h
     del mensaje (`confirmar_pendientes`). Sin teléfono no se hace nada. Idempotente: el mensaje queda revisado
     (`procesado=1`) en la misma escritura que el lead. `graph` puede ser None (faltan los secretos de Meta): los
-    leads se registran igual. Devuelve cuántos mensajes revisó más cuántas confirmaciones resolvió."""
-    filas = conn.execute("SELECT * FROM mensajes WHERE de = 'persona' AND procesado = 0 ORDER BY id LIMIT ?",
-                         (maximo,)).fetchall()
+    leads se registran igual. Devuelve cuántos mensajes revisó más cuántas confirmaciones resolvió. Solo los mensajes,
+    leads y contactos del `canal`. Una `ParadaCanal` sale (corta la vuelta)."""
+    filas = conn.execute("SELECT * FROM mensajes WHERE plataforma = ? AND de = 'persona' AND procesado = 0 "
+                         "ORDER BY id LIMIT ?", (canal.plataforma, maximo)).fetchall()
     hechos = 0
     for m in filas:
         try:
-            _mensaje(conn, graph, m, ahora)
+            _mensaje(conn, graph, m, ahora, canal)
         except Exception as e:
-            log.exception("Fallo inesperado con el mensaje %s", m["id"])
             if conn.in_transaction:
                 conn.rollback()
+            if isinstance(e, ParadaCanal):
+                raise  # el mensaje sigue sin revisar: se revisa en otra vuelta
+            log.exception("Fallo inesperado con el mensaje %s", m["id"])
             if isinstance(e, sqlite3.OperationalError):
                 # La base no responde (bloqueada, disco lleno…): no es culpa del mensaje y no cuenta para
                 # descartarlo (un mensaje con teléfono descartado sería un lead perdido). Se sigue en otra vuelta.
                 break
-            _fallo_mensaje(conn, m["id"], e, ahora)
+            _fallo_mensaje(conn, m["id"], e, ahora, canal)
             continue
         hechos += 1
-    return hechos + confirmar_pendientes(conn, graph, ahora) + enviar_info_pendientes(conn, graph, ahora)
+    return hechos + confirmar_pendientes(conn, graph, ahora, canal) + enviar_info_pendientes(conn, graph, ahora, canal)
 
 
 INTENTOS_MENSAJE = 5
 
 
-def _fallo_mensaje(conn: sqlite3.Connection, mensaje_id: int, e: Exception, ahora: datetime) -> None:
+def _fallo_mensaje(conn: sqlite3.Connection, mensaje_id: int, e: Exception, ahora: datetime, canal: Canal) -> None:
     """Cuenta el fallo (evento `mensaje_reintento`). Al 5.º, el mensaje se da por revisado con un evento de error,
     para que un mensaje raro no se quede atascado para siempre. Si ni esto se puede apuntar, se reintenta igual."""
     try:
-        _evento(conn, "mensaje_reintento", f"mensaje {mensaje_id}: {_detalle(e)}", ahora)
+        _evento(conn, "mensaje_reintento", f"mensaje {mensaje_id}: {_detalle(e)}", ahora, canal)
         veces = conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'mensaje_reintento' AND detalle LIKE ?",
                              (f"mensaje {mensaje_id}:%",)).fetchone()[0]
         if veces >= INTENTOS_MENSAJE:
             with db.junto(conn):
                 conn.execute("UPDATE mensajes SET procesado = 1 WHERE id = ?", (mensaje_id,))
-            _evento(conn, "error", f"mensaje {mensaje_id}: descartado tras {veces} intentos: {_detalle(e)}", ahora)
+            _evento(conn, "error", f"mensaje {mensaje_id}: descartado tras {veces} intentos: {_detalle(e)}", ahora,
+                    canal)
     except sqlite3.Error:
         log.exception("No se pudo apuntar el fallo del mensaje %s", mensaje_id)
         if conn.in_transaction:
@@ -1020,10 +1160,10 @@ def _sin_acentos(texto: str) -> str:
     return "".join(ch for ch in unicodedata.normalize("NFKD", texto or "") if not unicodedata.combining(ch)).lower()
 
 
-def _pide_info(conn: sqlite3.Connection, k: sqlite3.Row, texto: str) -> bool:
+def _pide_info(conn: sqlite3.Connection, k: sqlite3.Row, texto: str, canal: Canal) -> bool:
     """¿Se le manda la información a quien escribió? Con el desborde encendido, si no la tiene ya, no la atiende una
     persona y (a) escribió «info» / «información» o (b) recibió un desborde con este mismo id."""
-    if not config.leer(conn, "desborde") or k["humano"] or k["resultado"] in SIN_INFO_OTRA_VEZ:
+    if not _leer(conn, "desborde", canal) or k["humano"] or k["resultado"] in SIN_INFO_OTRA_VEZ:
         return False
     return k["resultado"] == "desborde" or bool(RE_INFO.search(_sin_acentos(texto)))
 
@@ -1039,107 +1179,117 @@ def _info(conn: sqlite3.Connection, psid: str, estado: str, ahora: datetime, ant
         return conn.execute(sql, args).rowcount == 1
 
 
-def enviar_info_pendientes(conn: sqlite3.Connection, graph: Graph | None, ahora: datetime) -> int:
+def enviar_info_pendientes(conn: sqlite3.Connection, graph: Graph | None, ahora: datetime,
+                           canal: Canal = PAGINA) -> int:
     """Manda la información (texto `dm`) a quien la pidió por Messenger. Como `confirmar_pendientes`: nunca dos veces
     (`info_enviando` con commit antes de llamar), solo dentro de las 24 h del último mensaje de la persona y solo con
     el bot activo y el cortacircuitos cerrado. Devuelve cuántas resolvió."""
     resueltas = 0
-    for k in conn.execute("SELECT * FROM contactos WHERE resultado = 'info_pendiente' ORDER BY rowid").fetchall():
+    for k in conn.execute("SELECT * FROM contactos WHERE plataforma = ? AND resultado = 'info_pendiente' "
+                          "ORDER BY rowid", (canal.plataforma,)).fetchall():
         psid = k["user_id"]
         ultimo = conn.execute("SELECT MAX(creado_en) FROM mensajes WHERE user_id = ? AND de = 'persona'",
                               (psid,)).fetchone()[0]
         if not ultimo or ahora - _fecha(ultimo) > VENTANA_MENSAJES:
             if _info(conn, psid, "info_fuera_de_plazo", ahora, antes="info_pendiente"):
                 _evento(conn, "info_fuera_de_plazo", f"{k['usuario'] or 'una persona'}: pasaron más de 24 h desde su "
-                                                     "mensaje; no se le manda la información", ahora)
+                                                     "mensaje; no se le manda la información", ahora, canal)
                 resueltas += 1
             continue
-        if k["humano"] or not config.leer(conn, "desborde"):
+        if k["humano"] or not _leer(conn, "desborde", canal):
             # Ya la atiende el equipo (p. ej. dejó su número) o se apagó el desborde: no se le manda.
             if _info(conn, psid, "info_omitida", ahora, antes="info_pendiente"):
                 resueltas += 1
             continue
-        if graph is None or not puede_trabajar(conn) or circuito_abierto(conn, ahora):
+        if graph is None or not puede_trabajar(conn, canal) or circuito_abierto(conn, ahora, canal):
             continue
-        if _mandar_info(conn, graph, k, ahora):
+        if _mandar_info(conn, graph, k, ahora, canal):
             resueltas += 1
-        if not puede_trabajar(conn):
+        if not puede_trabajar(conn, canal):
             break
     return resueltas
 
 
-def _mandar_info(conn: sqlite3.Connection, graph: Graph, k: sqlite3.Row, ahora: datetime) -> bool:
+def _mandar_info(conn: sqlite3.Connection, graph: Graph, k: sqlite3.Row, ahora: datetime, canal: Canal) -> bool:
     """Una información por Messenger. True si quedó resuelta; False si sigue pendiente."""
     psid = k["user_id"]
-    cfg = config.leer_todo(conn)
+    cfg = _cfg(conn, canal)
     try:
         texto_id, texto = textos.preparar(conn, "dm", k["usuario"], k["post_origen"], random.Random())
     except (textos.SinTextos, textos.SinLanding) as e:
         aviso = "No se puede preparar la información por Messenger"
         if not conn.execute("SELECT 1 FROM eventos WHERE tipo = 'error' AND detalle LIKE ? AND creado_en > ? LIMIT 1",
                             (aviso + ":%", iso(ahora - ESPERA_SIN_TEXTOS))).fetchone():
-            _evento(conn, "error", f"{aviso}: {e}", ahora)
+            _evento(conn, "error", f"{aviso}: {e}", ahora, canal)
         return False
     if cfg["modo_prueba"] and not es_usuario_prueba(psid, k["usuario"], cfg):
         if _info(conn, psid, "info_simulada", ahora, antes="info_pendiente"):
-            _accion(conn, "chat", None, texto_id, "simulado", ahora, 0)
+            _accion(conn, "chat", None, texto_id, "simulado", ahora, 0, canal=canal)
             _evento(conn, "simulado", f"modo de prueba: habría mandado la información a {k['usuario'] or 'una persona'}",
-                    ahora)
+                    ahora, canal)
         return True
     if not _info(conn, psid, "info_enviando", ahora, antes="info_pendiente"):
         return False  # otro ya la tomó
     inicio = _ahora_mono()
     try:
         graph.enviar_mensaje(psid, texto)
-    except Exception as e:  # noqa: BLE001 — cualquier fallo se clasifica y se anota
-        _accion(conn, "chat", None, texto_id, _clase(e), ahora, _ms(inicio))
+    except Exception as e:  # cualquier fallo se clasifica y se anota
+        _accion(conn, "chat", None, texto_id, _clase(e), ahora, _ms(inicio), canal=canal)
         log.warning("Información por Messenger no enviada: %s", _detalle(e))
-        if isinstance(e, GraphError) and (e.token_invalido or e.permisos or e.limite):
-            _info(conn, psid, "info_pendiente", ahora)  # Meta la rechazó: sale cuando el bot vuelva
-            if e.limite:
-                _parar_por_limite(conn, e, ahora, "información por Messenger")
-            else:
-                _parar_por_meta(conn, e, ahora, "información por Messenger")
-            return False
-        if isinstance(e, ErrorRed) and not e.quiza_enviado:
-            _info(conn, psid, "info_pendiente", ahora)  # no llegó a salir: se reintenta en otra vuelta
-            return False
-        rechazada = isinstance(e, GraphError) and e.clase in ("otro", "no_respondible", "destinatario_restringido")
-        _info(conn, psid, "info_error" if rechazada else "info_incierta", ahora)
-        _evento(conn, "error", f"información por Messenger {'no enviada' if rechazada else 'quizá no enviada'}: "
-                               f"{_detalle(e)}", ahora)
-        return True
+        resuelta = _error_info(conn, psid, e, ahora, canal)
+        if isinstance(e, ParadaCanal):
+            raise  # `info_pendiente` (seguro que no salió) o `info_incierta` (nunca se repite); se corta aquí
+        return resuelta
     duracion = _ms(inicio)
     with db.junto(conn):
         conn.execute("UPDATE contactos SET resultado = 'info', contactado = 1, contactado_en = ?, "
                      "etapa = CASE WHEN etapa = 'A' THEN 'B' ELSE etapa END WHERE user_id = ?", (iso(ahora), psid))
-        _accion(conn, "chat", None, texto_id, "ok", ahora, duracion)
-        conn.execute("INSERT INTO mensajes (user_id, de, texto, clase, creado_en, procesado) "
-                     "VALUES (?, 'bot', ?, NULL, ?, 1)", (psid, texto, iso(ahora)))
+        _accion(conn, "chat", None, texto_id, "ok", ahora, duracion, canal=canal)
+        conn.execute("INSERT INTO mensajes (user_id, de, texto, clase, creado_en, procesado, plataforma) "
+                     "VALUES (?, 'bot', ?, NULL, ?, 1, ?)", (psid, texto, iso(ahora), canal.plataforma))
         _usado(conn, texto_id)
     log.info("Información mandada por Messenger")
+    return True
+
+
+def _error_info(conn: sqlite3.Connection, psid: str, e: Exception, ahora: datetime, canal: Canal) -> bool:
+    """Fallo al mandar la información. True si quedó resuelta (con error o incierta); False si sigue pendiente."""
+    if isinstance(e, GraphError) and (e.token_invalido or e.permisos or e.limite):
+        _info(conn, psid, "info_pendiente", ahora)  # Meta la rechazó: sale cuando el bot vuelva
+        if e.limite:
+            _parar_por_limite(conn, e, ahora, "información por Messenger", canal)
+        else:
+            _parar_por_meta(conn, e, ahora, "información por Messenger", canal)
+        return False
+    if isinstance(e, ErrorRed) and not e.quiza_enviado:
+        _info(conn, psid, "info_pendiente", ahora)  # no llegó a salir: se reintenta en otra vuelta
+        return False
+    rechazada = isinstance(e, GraphError) and e.clase in ("otro", "no_respondible", "destinatario_restringido")
+    _info(conn, psid, "info_error" if rechazada else "info_incierta", ahora)
+    _evento(conn, "error", f"información por Messenger {'no enviada' if rechazada else 'quizá no enviada'}: "
+                           f"{_detalle(e)}", ahora, canal)
     return True
 
 
 CONFIRMACION_COLGADA = timedelta(minutes=10)
 
 
-def confirmaciones_colgadas(conn: sqlite3.Connection, ahora: datetime) -> int:
+def confirmaciones_colgadas(conn: sqlite3.Connection, ahora: datetime, canal: Canal = PAGINA) -> int:
     """Al arrancar (y cada minuto en «trabajar»): una confirmación que lleva más de 10 min en `enviando` es de un
     proceso que murió en mitad de la llamada. No se sabe si salió → `incierta` (nunca se repite)."""
     with db.junto(conn):
-        n = conn.execute("UPDATE leads SET confirmacion = 'incierta' WHERE confirmacion = 'enviando' "
+        n = conn.execute("UPDATE leads SET confirmacion = 'incierta' WHERE plataforma = ? AND confirmacion = 'enviando' "
                          "AND (confirmacion_en IS NULL OR confirmacion_en < ?)",
-                         (iso(ahora - CONFIRMACION_COLGADA),)).rowcount
-        info = conn.execute("UPDATE contactos SET resultado = 'info_incierta' WHERE resultado = 'info_enviando' "
-                            "AND (contactado_en IS NULL OR contactado_en < ?)",
-                            (iso(ahora - CONFIRMACION_COLGADA),)).rowcount
+                         (canal.plataforma, iso(ahora - CONFIRMACION_COLGADA))).rowcount
+        info = conn.execute("UPDATE contactos SET resultado = 'info_incierta' WHERE plataforma = ? "
+                            "AND resultado = 'info_enviando' AND (contactado_en IS NULL OR contactado_en < ?)",
+                            (canal.plataforma, iso(ahora - CONFIRMACION_COLGADA))).rowcount
     if n:
         _evento(conn, "error", f"{n} confirmación(es) del número quedaron a medias (el proceso se cortó): no se "
-                               "repiten", ahora)
+                               "repiten", ahora, canal)
     if info:
         _evento(conn, "error", f"{info} información(es) por Messenger quedaron a medias (el proceso se cortó): no se "
-                               "repiten", ahora)
+                               "repiten", ahora, canal)
     return n + info
 
 
@@ -1152,7 +1302,7 @@ def _nombre_conocido(conn: sqlite3.Connection, psid: str) -> str:
     return fila["nombre"] if fila else ""
 
 
-def _mensaje(conn: sqlite3.Connection, graph: Graph | None, m: sqlite3.Row, ahora: datetime) -> None:
+def _mensaje(conn: sqlite3.Connection, graph: Graph | None, m: sqlite3.Row, ahora: datetime, canal: Canal) -> None:
     psid = m["user_id"]
     telefono = conversacion.extraer_telefono(m["texto"])
     k = conn.execute("SELECT humano, telefono FROM contactos WHERE user_id = ?", (psid,)).fetchone()
@@ -1161,11 +1311,13 @@ def _mensaje(conn: sqlite3.Connection, graph: Graph | None, m: sqlite3.Row, ahor
     if sera_lead and not nombre and graph is not None:
         try:  # una sola vez, al crear el lead; si falla, sin nombre y sin bloquear nada
             nombre = graph.nombre_de(psid) or ""
+        except ParadaCanal:
+            raise  # nada escrito aún: el mensaje sigue sin revisar
         except Exception as e:  # noqa: BLE001
             log.info("No se pudo saber el nombre de quien escribió por Messenger: %s", _detalle(e))
     with db.junto(conn, inmediata=True):
-        conn.execute("INSERT OR IGNORE INTO contactos (user_id, usuario, origen) VALUES (?, ?, 'mensaje')",
-                     (psid, nombre))
+        conn.execute("INSERT OR IGNORE INTO contactos (user_id, usuario, origen, plataforma) VALUES (?, ?, 'mensaje', ?)",
+                     (psid, nombre, canal.plataforma))
         if nombre:
             conn.execute("UPDATE contactos SET usuario = ? WHERE user_id = ? AND usuario = ''", (nombre, psid))
         k = conn.execute("SELECT * FROM contactos WHERE user_id = ?", (psid,)).fetchone()
@@ -1173,7 +1325,7 @@ def _mensaje(conn: sqlite3.Connection, graph: Graph | None, m: sqlite3.Row, ahor
                             ("telefono" if telefono else None, m["id"])).rowcount:
             return  # ya lo revisó otro
         if not telefono:
-            if _pide_info(conn, k, m["texto"]):
+            if _pide_info(conn, k, m["texto"], canal):
                 conn.execute("UPDATE contactos SET resultado = 'info_pendiente' WHERE user_id = ?", (psid,))
             return
         if k["humano"] or telefono == k["telefono"]:
@@ -1200,36 +1352,38 @@ def _confirmacion(conn: sqlite3.Connection, lead_id: int, estado: str, ahora: da
         return conn.execute(sql, args).rowcount == 1
 
 
-def confirmar_pendientes(conn: sqlite3.Connection, graph: Graph | None, ahora: datetime) -> int:
+def confirmar_pendientes(conn: sqlite3.Connection, graph: Graph | None, ahora: datetime,
+                         canal: Canal = PAGINA) -> int:
     """Manda `confirmar_numero` a los leads que lo tienen pendiente. Nunca dos veces: justo antes de llamar a Meta
     queda `enviando` (commit); si después no se sabe si salió (timeout, 5xx, el proceso murió), no se repite.
     Fuera de las 24 h del mensaje de la persona ya no se puede: `fuera_de_plazo` y evento. Con el bot parado, en
     pausa o con el cortacircuitos, la confirmación espera. Devuelve cuántas resolvió."""
     resueltas = 0
-    for lead in conn.execute("SELECT * FROM leads WHERE confirmacion = 'pendiente' ORDER BY id").fetchall():
+    for lead in conn.execute("SELECT * FROM leads WHERE plataforma = ? AND confirmacion = 'pendiente' ORDER BY id",
+                             (canal.plataforma,)).fetchall():
         mensaje_en = _fecha(lead["mensaje_en"] or lead["creado_en"])
         quien = lead["usuario"] or "una persona"
         if ahora - mensaje_en > VENTANA_MENSAJES:
             if _confirmacion(conn, lead["id"], "fuera_de_plazo", ahora, antes="pendiente"):
                 _evento(conn, "confirmar_fuera_de_plazo",
-                        f"{quien}: pasaron más de 24 h desde su mensaje; no se le confirma el número", ahora)
+                        f"{quien}: pasaron más de 24 h desde su mensaje; no se le confirma el número", ahora, canal)
                 resueltas += 1
             continue
-        if graph is None or not puede_trabajar(conn) or circuito_abierto(conn, ahora):
+        if graph is None or not puede_trabajar(conn, canal) or circuito_abierto(conn, ahora, canal):
             continue
-        if _confirmar(conn, graph, lead, ahora):
+        if _confirmar(conn, graph, lead, ahora, canal):
             resueltas += 1
-        if not puede_trabajar(conn):
+        if not puede_trabajar(conn, canal):
             break
     return resueltas
 
 
-def _confirmar(conn: sqlite3.Connection, graph: Graph, lead: sqlite3.Row, ahora: datetime) -> bool:
+def _confirmar(conn: sqlite3.Connection, graph: Graph, lead: sqlite3.Row, ahora: datetime, canal: Canal) -> bool:
     """Una confirmación. True si quedó resuelta (enviada, simulada, incierta o con error); False si sigue pendiente."""
     psid, lid = lead["user_id"], lead["id"]
     k = conn.execute("SELECT usuario, post_origen FROM contactos WHERE user_id = ?", (psid,)).fetchone()
     usuario = (k["usuario"] if k else None) or lead["usuario"]
-    cfg = config.leer_todo(conn)
+    cfg = _cfg(conn, canal)
     try:
         texto_id, texto = textos.preparar(conn, "confirmar_numero", usuario, lead["post_id"], random.Random())
     except (textos.SinTextos, textos.SinLanding) as e:
@@ -1237,42 +1391,50 @@ def _confirmar(conn: sqlite3.Connection, graph: Graph, lead: sqlite3.Row, ahora:
         aviso = "No se puede preparar la confirmación del número"
         if not conn.execute("SELECT 1 FROM eventos WHERE tipo = 'error' AND detalle LIKE ? AND creado_en > ? LIMIT 1",
                             (aviso + ":%", iso(ahora - ESPERA_SIN_TEXTOS))).fetchone():
-            _evento(conn, "error", f"{aviso}: {e}", ahora)
+            _evento(conn, "error", f"{aviso}: {e}", ahora, canal)
         return False
     if cfg["modo_prueba"] and not es_usuario_prueba(psid, usuario, cfg):
         if _confirmacion(conn, lid, "simulada", ahora, antes="pendiente"):
-            _accion(conn, "chat", None, texto_id, "simulado", ahora, 0)
+            _accion(conn, "chat", None, texto_id, "simulado", ahora, 0, canal=canal)
             _evento(conn, "simulado", f"modo de prueba: habría confirmado el número a {usuario or 'una persona'}",
-                    ahora)
+                    ahora, canal)
         return True
     if not _confirmacion(conn, lid, "enviando", ahora, antes="pendiente"):
         return False  # otro ya la tomó
     inicio = _ahora_mono()
     try:
         graph.enviar_mensaje(psid, texto)
-    except Exception as e:  # noqa: BLE001 — cualquier fallo se clasifica y se anota
-        _accion(conn, "chat", None, texto_id, _clase(e), ahora, _ms(inicio))
+    except Exception as e:  # cualquier fallo se clasifica y se anota
+        _accion(conn, "chat", None, texto_id, _clase(e), ahora, _ms(inicio), canal=canal)
         log.warning("Confirmación del número no enviada: %s", _detalle(e))
-        if isinstance(e, GraphError) and (e.token_invalido or e.permisos or e.limite):
-            _confirmacion(conn, lid, "pendiente", ahora)  # Meta la rechazó: sale cuando el bot vuelva
-            if e.limite:
-                _parar_por_limite(conn, e, ahora, "confirmación del número por Messenger")
-            else:
-                _parar_por_meta(conn, e, ahora, "confirmación del número por Messenger")
-            return False
-        if isinstance(e, ErrorRed) and not e.quiza_enviado:
-            _confirmacion(conn, lid, "pendiente", ahora)  # no llegó a salir: se reintenta en otra vuelta
-            return False
-        rechazada = isinstance(e, GraphError) and e.clase in ("otro", "no_respondible", "destinatario_restringido")
-        _confirmacion(conn, lid, "error" if rechazada else "incierta", ahora)
-        _evento(conn, "error", f"confirmar_numero {'no enviado' if rechazada else 'quizá no enviado'}: "
-                               f"{_detalle(e)}", ahora)
-        return True
+        resuelta = _error_confirmar(conn, lid, e, ahora, canal)
+        if isinstance(e, ParadaCanal):
+            raise  # `pendiente` (seguro que no salió) o `incierta` (nunca se repite); se corta aquí
+        return resuelta
     duracion = _ms(inicio)
     with db.junto(conn):
         _confirmacion(conn, lid, "enviada", ahora)
-        _accion(conn, "chat", None, texto_id, "ok", ahora, duracion)
-        conn.execute("INSERT INTO mensajes (user_id, de, texto, clase, creado_en, procesado) "
-                     "VALUES (?, 'bot', ?, NULL, ?, 1)", (psid, texto, iso(ahora)))
+        _accion(conn, "chat", None, texto_id, "ok", ahora, duracion, canal=canal)
+        conn.execute("INSERT INTO mensajes (user_id, de, texto, clase, creado_en, procesado, plataforma) "
+                     "VALUES (?, 'bot', ?, NULL, ?, 1, ?)", (psid, texto, iso(ahora), canal.plataforma))
         _usado(conn, texto_id)
+    return True
+
+
+def _error_confirmar(conn: sqlite3.Connection, lid: int, e: Exception, ahora: datetime, canal: Canal) -> bool:
+    """Fallo al confirmar el número. True si quedó resuelta (con error o incierta); False si sigue pendiente."""
+    if isinstance(e, GraphError) and (e.token_invalido or e.permisos or e.limite):
+        _confirmacion(conn, lid, "pendiente", ahora)  # Meta la rechazó: sale cuando el bot vuelva
+        if e.limite:
+            _parar_por_limite(conn, e, ahora, "confirmación del número por Messenger", canal)
+        else:
+            _parar_por_meta(conn, e, ahora, "confirmación del número por Messenger", canal)
+        return False
+    if isinstance(e, ErrorRed) and not e.quiza_enviado:
+        _confirmacion(conn, lid, "pendiente", ahora)  # no llegó a salir: se reintenta en otra vuelta
+        return False
+    rechazada = isinstance(e, GraphError) and e.clase in ("otro", "no_respondible", "destinatario_restringido")
+    _confirmacion(conn, lid, "error" if rechazada else "incierta", ahora)
+    _evento(conn, "error", f"confirmar_numero {'no enviado' if rechazada else 'quizá no enviado'}: "
+                           f"{_detalle(e)}", ahora, canal)
     return True

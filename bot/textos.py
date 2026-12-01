@@ -123,15 +123,20 @@ def numero_en_publico(tipo: str, texto: str) -> bool:
 # ---------------------------------------------------------------- landing
 
 
+PREFIJO_PERFIL = "perfil:"
+
+
 def landing_con_utm(url: str, utm: dict[str, str], post_id: str, medio: str) -> str:
     """Añade los UTM a la URL: `utm_source=facebook` (salvo que Ajustes diga otro), `utm_medium` = medio
-    (dm | comentario) y `utm_content` = ID de la publicación."""
+    (dm | comentario) y `utm_content` = ID de la publicación. En el perfil (`perfil:<id>`), `perfil-<id>`: así el
+    agente reconoce en el chat el DM de esa publicación (DISENO-PERFIL.md §3.3)."""
     partes = urlsplit(url)
     query = dict(parse_qsl(partes.query, keep_blank_values=True))
     query.update(utm)
     query["utm_source"] = utm.get("utm_source") or UTM_SOURCE
     query["utm_medium"] = medio
-    query["utm_content"] = post_id
+    query["utm_content"] = ("perfil-" + post_id.removeprefix(PREFIJO_PERFIL) if post_id.startswith(PREFIJO_PERFIL)
+                            else post_id)
     return urlunsplit(partes._replace(query=urlencode(query)))
 
 

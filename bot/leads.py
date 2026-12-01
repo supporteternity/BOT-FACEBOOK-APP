@@ -75,8 +75,9 @@ def apuntar(conn: sqlite3.Connection, user_id: str, telefono: str, ahora: dateti
     post = _origen(conn, user_id)
     with db.junto(conn):
         cursor = conn.execute(
-            "INSERT INTO leads (user_id, usuario, nombre, telefono, post_id, creado_en) VALUES (?, ?, ?, ?, ?, ?)",
-            (user_id, k["usuario"], k["nombre"], telefono, post, iso(ahora)))
+            "INSERT INTO leads (user_id, usuario, nombre, telefono, post_id, creado_en, plataforma) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (user_id, k["usuario"], k["nombre"], telefono, post, iso(ahora), k["plataforma"]))
         conn.execute("UPDATE contactos SET telefono = ?, etapa = CASE WHEN etapa = 'D' THEN 'D' ELSE 'C' END "
                      "WHERE user_id = ?", (telefono, user_id))
     return cursor.lastrowid

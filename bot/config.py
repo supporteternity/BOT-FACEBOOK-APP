@@ -53,6 +53,21 @@ DEFAULTS: dict[str, Any] = {
     # Leads básicos por Messenger
     "emails_leads": [],  # vacío = a los correos de alertas
     "webhook_leads": "",  # enlace para mandar cada lead a GoHighLevel u otro sistema
+    # Canal «perfil» (DISENO-PERFIL.md §2.5 y respuestas del dueño, 1 dic; CONTRATOS §8.5). Los ajustes de
+    # `canal.CLAVES_DE_CANAL` llevan el prefijo `perfil_`; los demás (landing, utm, textos…) son compartidos.
+    "perfil_cuenta_id": "",  # número de la cuenta del perfil (lo pone el VPS al ver la sesión)
+    "perfil_tope_diario_dm": 500,  # botones 500 (recomendado) · 750 · 1000; calentamiento en `ritmo.tope_dm`
+    "perfil_desborde": True,
+    "perfil_tope_diario_desborde": 300,
+    "perfil_modo_prueba": True,
+    "perfil_usuarios_prueba": [],  # números o alias de Facebook (con o sin «perfil:»)
+    "perfil_orden_pausa": False,
+    "perfil_apagado": False,
+    "perfil_publicaciones": "activadas",  # solo las que se activan en el panel (respuesta del dueño)
+    "perfil_bandeja": "todos",  # el bot lee todos los chats del perfil (respuesta del dueño)
+    "perfil_dias_publicaciones": 7,
+    "perfil_descanso": "02:00-06:00",  # 4 h cada noche, hora del cliente
+    "perfil_zona": ZONA_HORARIA,
 }
 
 
@@ -148,7 +163,33 @@ def validar(clave: str, valor: Any) -> Any:
     if clave in RANGOS and not RANGOS[clave][0] <= valor <= RANGOS[clave][1]:
         minimo, maximo = RANGOS[clave]
         raise ErrorConfig(f"{clave!r} tiene que estar entre {minimo} y {maximo}, llegó {valor!r}")
+    if clave in OPCIONES and valor not in OPCIONES[clave]:
+        raise ErrorConfig(f"{clave!r} solo admite {', '.join(map(str, OPCIONES[clave]))}, llegó {valor!r}")
+    if clave == "perfil_descanso" and not _franja_valida(valor):
+        raise ErrorConfig(f"{clave!r} tiene que ser «HH:MM-HH:MM», llegó {valor!r}")
+    if clave == "perfil_zona" and not _zona_valida(valor):
+        raise ErrorConfig(f"{clave!r} no es una zona horaria conocida: {valor!r}")
     return valor
+
+
+def _franja_valida(valor: str) -> bool:
+    import re
+
+    m = re.fullmatch(r"(\d{2}):(\d{2})-(\d{2}):(\d{2})", valor)
+    if not m:
+        return False
+    h1, m1, h2, m2 = map(int, m.groups())
+    return h1 < 24 and h2 < 24 and m1 < 60 and m2 < 60 and (h1, m1) != (h2, m2)
+
+
+def _zona_valida(valor: str) -> bool:
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    try:
+        ZoneInfo(valor)
+    except (ZoneInfoNotFoundError, ValueError):
+        return False
+    return True
 
 
 # Auditoría 26 nov (hallazgo 14): números que el cliente escribe en Ajustes. Sin máximo, un número absurdo se
@@ -157,6 +198,14 @@ RANGOS: dict[str, tuple[int, int]] = {
     "tope_diario_dm": (0, 5000),          # 0 = no se manda ningún mensaje privado
     "tope_diario_desborde": (0, 5000),    # 0 = ninguna respuesta de desborde
     "cola_alerta": (1, 1_000_000),
+    "perfil_tope_diario_desborde": (0, 1000),
+    "perfil_dias_publicaciones": (1, 30),
+}
+# Ajustes que solo admiten unos valores (los botones del panel).
+OPCIONES: dict[str, tuple] = {
+    "perfil_tope_diario_dm": (500, 750, 1000),
+    "perfil_publicaciones": ("todas", "activadas"),
+    "perfil_bandeja": ("conocidos", "todos"),
 }
 
 

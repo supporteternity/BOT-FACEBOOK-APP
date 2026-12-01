@@ -189,11 +189,54 @@ MIGRACIONES: list[str] = [
       valor           TEXT NOT NULL
     );
     """,
+    # v2 — canal «perfil» (perfil personal de Facebook por navegador, ejecutado por el agente; DISENO-PERFIL.md §2.5)
+    """
+    ALTER TABLE publicaciones ADD COLUMN plataforma TEXT NOT NULL DEFAULT 'facebook';
+    ALTER TABLE acciones      ADD COLUMN plataforma TEXT NOT NULL DEFAULT 'facebook';
+    ALTER TABLE eventos       ADD COLUMN plataforma TEXT NOT NULL DEFAULT 'facebook';
+    ALTER TABLE contactos     ADD COLUMN ultimo_visto TEXT;  -- perfil: firma del último mensaje de la persona ya leído
+
+    -- estado_bot admite dos filas: 1 = Página, 2 = perfil. SQLite no cambia un CHECK: se rehace la tabla.
+    CREATE TABLE estado_bot_v2 (
+      id              INTEGER PRIMARY KEY CHECK (id IN (1, 2)),
+      modo            TEXT NOT NULL,
+      nivel_ritmo     INTEGER NOT NULL DEFAULT 1,
+      frenado_hasta   TEXT,
+      frenos_7d       INTEGER NOT NULL DEFAULT 0,
+      ultimo_latido   TEXT NOT NULL,
+      mensaje         TEXT
+    );
+    INSERT INTO estado_bot_v2 (id, modo, nivel_ritmo, frenado_hasta, frenos_7d, ultimo_latido, mensaje)
+      SELECT id, modo, nivel_ritmo, frenado_hasta, frenos_7d, ultimo_latido, mensaje FROM estado_bot;
+    DROP TABLE estado_bot;
+    ALTER TABLE estado_bot_v2 RENAME TO estado_bot;
+
+    -- Trabajos que el VPS encarga a la computadora del perfil (DISENO-PERFIL.md §2.7).
+    CREATE TABLE trabajos_perfil (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      tipo            TEXT NOT NULL,          -- enviar_dm | dm_ya_enviado | responder | ya_respondido | enviar_mensaje |
+                                              -- leer_publicaciones | leer_comentarios | leer_notificaciones |
+                                              -- leer_bandeja | comprobar_sesion | abrir_sesion | cerrar_sesion |
+                                              -- autoprueba | actualizar
+      datos           TEXT NOT NULL,          -- JSON con lo necesario (ids, texto, ids ya conocidos…)
+      comentario_id   TEXT,                   -- si va de un comentario (para el Registro y soporte)
+      estado          TEXT NOT NULL DEFAULT 'pendiente',
+                                              -- pendiente | entregado | hecho | cancelado | caducado
+      creado_en       TEXT NOT NULL,
+      entregado_en    TEXT,
+      vence_en        TEXT,                   -- hasta cuándo espera el VPS el resultado
+      terminado_en    TEXT,
+      resultado       TEXT,                   -- JSON del agente
+      tarde           INTEGER NOT NULL DEFAULT 0  -- 1 = el resultado llegó cuando el VPS ya no esperaba
+    );
+    CREATE INDEX trabajos_perfil_cola ON trabajos_perfil(estado, id);
+    """,
 ]
 VERSION_ESQUEMA = len(MIGRACIONES)
 
-# Índices solo para ir más rápido. No cambian datos ni la versión del esquema.
-INDICES = """
+# Índices solo para ir más rápido. No cambian datos ni la versión del esquema. Se crean después de las migraciones
+# (los de la v2 usan columnas de la v2).
+INDICES_V1 = """
 CREATE INDEX IF NOT EXISTS idx_comentarios_fecha ON comentarios(recibido_en);
 CREATE INDEX IF NOT EXISTS idx_comentarios_post ON comentarios(post_id);
 CREATE INDEX IF NOT EXISTS idx_comentarios_persona ON comentarios(user_id, post_id);
@@ -201,6 +244,11 @@ CREATE INDEX IF NOT EXISTS idx_eventos_tipo ON eventos(tipo, creado_en);
 CREATE INDEX IF NOT EXISTS idx_mensajes_procesado ON mensajes(procesado, id);
 CREATE INDEX IF NOT EXISTS idx_avisos_meta_fecha ON avisos_meta(recibido_en);
 CREATE INDEX IF NOT EXISTS idx_leads_confirmacion ON leads(confirmacion);
+"""
+INDICES = INDICES_V1 + """
+CREATE INDEX IF NOT EXISTS idx_comentarios_canal_cola ON comentarios(plataforma, estado, listo_desde, recibido_en);
+CREATE INDEX IF NOT EXISTS idx_acciones_canal ON acciones(plataforma, tipo, hecho_en);
+CREATE INDEX IF NOT EXISTS idx_mensajes_canal ON mensajes(plataforma, procesado, id);
 """
 
 
@@ -301,10 +349,16 @@ def preparar(sembrar: bool = True) -> sqlite3.Connection:
             from bot import textos
 
             textos.sembrar(conn)  # textos de fábrica en los tipos vacíos
+        ahora = datetime.now(UTC).isoformat(timespec="seconds")
         with conn:
             conn.execute(
                 "INSERT OR IGNORE INTO estado_bot (id, modo, ultimo_latido, mensaje) VALUES (1, 'activo', ?, ?)",
-                (datetime.now(UTC).isoformat(timespec="seconds"), "Arrancando"),
+                (ahora, "Arrancando"),
+            )
+            # Fila 2 = canal «perfil» (DISENO-PERFIL.md §2.5): sin computadora vinculada hasta que el agente dé señal.
+            conn.execute(
+                "INSERT OR IGNORE INTO estado_bot (id, modo, ultimo_latido, mensaje) VALUES (2, 'sin_computadora', ?, ?)",
+                (ahora, "Falta vincular la computadora del perfil"),
             )
     except BaseException:
         if conn.in_transaction:  # auditoría 29 nov #2: nunca dejar la base bloqueada ni la conexión abierta

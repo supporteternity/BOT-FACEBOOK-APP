@@ -25,6 +25,7 @@ from email.utils import formataddr
 from pathlib import Path
 
 from bot import config, redaccion
+from bot.canal import PAGINA
 from bot.freno import MODOS_PERSONA, Alerta
 from bot.ritmo import ZONA, _fecha, iso
 
@@ -252,13 +253,13 @@ def enviar_alerta(conn: sqlite3.Connection, alerta: Alerta, ahora: datetime) -> 
 def reintentar_pendientes(conn: sqlite3.Connection, ahora: datetime) -> bool:
     """Las alertas de "necesita a una persona" que no salieron, mientras el bot siga parado esperando a alguien.
     Solo las de esta parada (después del último «Reanudar») y de la última semana."""
-    modo = conn.execute("SELECT modo FROM estado_bot WHERE id = 1").fetchone()
+    modo = conn.execute("SELECT modo FROM estado_bot WHERE id = ?", (PAGINA.fila_estado,)).fetchone()
     if modo is None or modo[0] not in MODOS_PERSONA:
         return False
     filas = conn.execute(
         "SELECT detalle, captura, creado_en FROM eventos WHERE tipo = 'alerta_pendiente' AND creado_en > ? "
-        "AND creado_en > (SELECT COALESCE(MAX(creado_en), '') FROM eventos WHERE tipo = 'reanudar') ORDER BY id DESC",
-        (iso(ahora - timedelta(days=7)),)).fetchall()
+        "AND creado_en > (SELECT COALESCE(MAX(creado_en), '') FROM eventos WHERE tipo = 'reanudar' AND plataforma = ?) "
+        "ORDER BY id DESC", (iso(ahora - timedelta(days=7)), PAGINA.plataforma)).fetchall()
     vistas, enviado = set(), False
     for f in filas:
         datos = json.loads(f["detalle"])
@@ -306,7 +307,7 @@ def revisar_cola(conn: sqlite3.Connection, ahora: datetime) -> bool:
 
 
 def revisar_latido(conn: sqlite3.Connection, ahora: datetime) -> bool:
-    e = conn.execute("SELECT modo, ultimo_latido FROM estado_bot WHERE id = 1").fetchone()
+    e = conn.execute("SELECT modo, ultimo_latido FROM estado_bot WHERE id = ?", (PAGINA.fila_estado,)).fetchone()
     # Parado o en espera, el bot sigue dando señales cada minuto: si dejan de llegar, también hay que avisar.
     # Apagado desde el panel no.
     if e is None or e["modo"] == "apagado" or config.leer(conn, "apagado"):

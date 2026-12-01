@@ -29,9 +29,10 @@ def test_la_migracion_crea_las_tablas_del_contrato(conn):
     assert {"publicaciones", "comentarios", "avisos_meta", "contactos", "acciones", "eventos", "textos", "config",
             "estado_bot", "mensajes", "leads", "usuarios", "auditoria", "telemetria"} <= tablas
     assert not {"reels", "seguidores", "conversaciones", "envios"} & tablas
-    assert db.VERSION_ESQUEMA == 1 and conn.execute("PRAGMA user_version").fetchone()[0] == 1
+    # v2 (canal «perfil», fase P1): ver tests/test_db_v2.py.
+    assert db.VERSION_ESQUEMA == 2 and conn.execute("PRAGMA user_version").fetchone()[0] == 2
 
-    assert _columnas(conn, "publicaciones") == {"id", "tipo", "enlace", "primera_vez", "activa"}
+    assert _columnas(conn, "publicaciones") == {"id", "tipo", "enlace", "primera_vez", "activa", "plataforma"}
     assert _columnas(conn, "comentarios") == {
         "id", "post_id", "user_id", "nombre", "texto", "plataforma", "comentado_en", "recibido_en", "estado", "motivo",
         "intentos", "listo_desde", "codigo_error", "ultimo_error", "dm_texto_id", "publica_texto_id", "dm_en",

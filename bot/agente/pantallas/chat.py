@@ -170,8 +170,14 @@ def _con_prefijo(mensajes: list[Mensaje], prefijo: str) -> list[int]:
     return [i for i, m in enumerate(mensajes) if m.propio and normalizar(m.texto).startswith(prefijo)]
 
 
+def _tiene_marca(texto: str, marca: str) -> bool:
+    """La marca exacta: después no puede venir nada que alargue el id (`perfil-500` no es `perfil-5001` ni
+    `perfil-500_2`). Si casara con otra publicación, se daría por enviado un DM que no salió (I2)."""
+    return bool(marca) and re.search(re.escape(marca) + r"(?![\w-])", texto) is not None
+
+
 def _con_marca(mensajes: list[Mensaje], marca: str) -> list[int]:
-    return [i for i, m in enumerate(mensajes) if m.propio and marca in m.texto]
+    return [i for i, m in enumerate(mensajes) if m.propio and _tiene_marca(m.texto, marca)]
 
 
 def clasificar_aviso(texto: str) -> str:

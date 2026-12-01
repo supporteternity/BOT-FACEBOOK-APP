@@ -303,9 +303,14 @@ CLAVES_SECRETAS = ("SMTP_HOST", "SMTP_PUERTO", "SMTP_USUARIO", "SMTP_CONTRASENA"
                    "META_APP_SECRET", "META_VERIFY_TOKEN", "META_PAGE_ID", "META_PAGE_TOKEN", "GRAPH_VERSION",
                    "PANEL_DOMINIO", "PANEL_HTTPS", "PANEL_HOST", "PANEL_PUERTO", "CONTACTO_EMAIL", "NOMBRE_LEGAL",
                    # Perfil (CONTRATOS §9.1): solo el resumen del token de la computadora («sha256$…»).
-                   "PERFIL_AGENTE_TOKEN")
+                   "PERFIL_AGENTE_TOKEN",
+                   # Sin VPS (decisión del usuario, 1 dic): la puerta pública y el túnel de Cloudflare (bot.tunel).
+                   # META_APP_ID: para avisar a Meta de la dirección nueva del túnel. CLOUDFLARE_TUNEL_TOKEN: solo con
+                   # un túnel fijo (dominio en Cloudflare); PUBLICO_DOMINIO es su nombre. PUBLICO_PUERTO: 8767.
+                   "META_APP_ID", "CLOUDFLARE_TUNEL_TOKEN", "PUBLICO_DOMINIO", "PUBLICO_PUERTO")
 GRAPH_VERSION_POR_DEFECTO = "v27.0"
 PANEL_HOST_POR_DEFECTO, PANEL_PUERTO_POR_DEFECTO = "127.0.0.1", 8766
+PUBLICO_PUERTO_POR_DEFECTO = 8767  # la puerta pública (webhook y páginas legales), solo para el túnel
 # CENTRAL_URL / CENTRAL_CLAVE / INSTALACION_ID (29 nov, PLAN-PANEL-ADMIN A4): servidor central de soporte, la clave que
 # dio al conectar esta instalación y el identificador de la instalación. Los pone el panel (Administración › Salud).
 # PANEL_CONTRASENA y SOPORTE_CLAVE: solo el resumen (pbkdf2), nunca la clave (auditoría 26 nov, hallazgo 19; una

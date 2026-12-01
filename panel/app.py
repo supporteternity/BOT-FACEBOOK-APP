@@ -1053,15 +1053,35 @@ def crear_app() -> FastAPI:
         avisos = conn.execute("SELECT * FROM avisos_meta ORDER BY id DESC LIMIT 20").fetchall()
         dominio_ = dominio()
         modo = (conn.execute("SELECT modo FROM estado_bot WHERE id = 1").fetchone() or [""])[0]
+        tunel_ = None if dominio_ else estado_tunel(conn)  # sin dominio (sin VPS): Meta llega por el túnel
+        base = f"https://{dominio_}" if dominio_ else (tunel_["url"] if tunel_ else "")
         datos = {"conectada": pagina_conectada(), "page_id": secretos.get("META_PAGE_ID") or "",
                  "token_fin": _ultimos4(secretos.get("META_PAGE_TOKEN")),
                  "secreto_fin": _ultimos4(secretos.get("META_APP_SECRET")),
+                 "app_id": secretos.get("META_APP_ID") or "",
                  "verify_token": secretos.get("META_VERIFY_TOKEN") or "",
                  "graph_version": secretos.get("GRAPH_VERSION") or config.GRAPH_VERSION_POR_DEFECTO,
-                 "callback": f"https://{dominio_}/webhook" if dominio_ else "", "dominio": dominio_,
+                 "callback": f"{base}/webhook" if base else "", "dominio": dominio_, "tunel": tunel_,
+                 "legales": [(n, f"{base}{r}") for n, r in (("Privacidad", "/privacidad"), ("Términos", "/terminos"),
+                                                           ("Borrado de datos", "/borrado-datos"))] if base else [],
                  "avisos": avisos, "token": ultimo_token(conn, ahora()), "modo": modo,
                  "resultado": None, "error": None, **extra}
         return pagina(request, "conexion.html", conn, codigo=codigo, **datos)
+
+    def estado_tunel(conn: sqlite3.Connection) -> dict:
+        """Lo que apunta `python -m bot tunel` (bot.tunel): dirección actual, última señal y si Meta ya la tiene."""
+        from bot import tunel
+
+        e = tunel.leer_estado(conn)
+        url = e.get(tunel.URL) or ""
+        latido = e.get(tunel.LATIDO)
+        momento = ahora()
+        sin_senal = not latido or (momento - _fecha(latido)).total_seconds() > MIN_SIN_SENAL * 60
+        return {"url": url, "latido": latido, "hace": _hace(latido, momento) if latido else "",
+                "sin_senal": sin_senal, "usado": bool(latido), "modo": e.get(tunel.MODO) or "",
+                "rapido": not url or url.endswith(".trycloudflare.com"), "aviso": e.get(tunel.AVISO) or "",
+                "meta_al_dia": bool(url) and e.get(tunel.META_URL) == url, "meta_en": e.get(tunel.META_EN),
+                "meta_error": e.get(tunel.META_ERROR) or ""}
 
     @app.get("/conexion", response_class=HTMLResponse)
     def ver_conexion(request: Request, conn=Depends(conexion)):
@@ -1096,15 +1116,19 @@ def crear_app() -> FastAPI:
 
     @app.post("/conexion", response_class=HTMLResponse)
     def guardar_conexion(request: Request, page_id: str = Form(""), page_token: str = Form(""),
-                         app_secret: str = Form(""), verify_token: str = Form(""), conn=Depends(conexion)):
+                         app_secret: str = Form(""), verify_token: str = Form(""), app_id: str = Form(""),
+                         conn=Depends(conexion)):
         """Guarda los datos de Meta en el .env. Un campo secreto vacío = se deja el que había (nunca se enseñan).
         Si se pega un token nuevo, se comprueba; si es bueno y el bot estaba parado por el token, sigue (CONTRATOS §5)."""
         page_id, page_token = page_id.strip(), "".join(page_token.split())
-        app_secret, verify_token = app_secret.strip(), verify_token.strip()
+        app_secret, verify_token, app_id = app_secret.strip(), verify_token.strip(), app_id.strip()
         actuales = config.cargar_secretos()
         if page_id and not page_id.isdigit():
             return ver_conexion_(request, conn, codigo=400, error="El Page ID son solo números (lo ves en la "
                                  "Página › Información, o en la app de Meta).")
+        if app_id and not (app_id.isascii() and app_id.isdigit() and len(app_id) <= 30):
+            return ver_conexion_(request, conn, codigo=400, error="El App ID son solo números (lo ves en la app de "
+                                 "Meta › Configuración › Básica).")
         if verify_token and not RE_VERIFY.fullmatch(verify_token):
             return ver_conexion_(request, conn, codigo=400, error="El verify token solo puede llevar letras, números, "
                                  "guion y guion bajo (de 8 a 100).")
@@ -1115,6 +1139,8 @@ def crear_app() -> FastAPI:
             cambios["META_PAGE_TOKEN"] = page_token
         if app_secret:
             cambios["META_APP_SECRET"] = app_secret
+        if app_id and app_id != actuales.get("META_APP_ID"):
+            cambios["META_APP_ID"] = app_id
         if verify_token:
             cambios["META_VERIFY_TOKEN"] = verify_token
         elif not actuales.get("META_VERIFY_TOKEN"):

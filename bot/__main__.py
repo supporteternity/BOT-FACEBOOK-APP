@@ -6,6 +6,8 @@
 - `migrar`: prepara la carpeta de datos y la base, y sale.
 - `clave-soporte`: crea o cambia la clave de soporte.
 - `agente`: el agente del perfil, en la computadora del cliente (bot.agente.bucle; DISENO-PERFIL.md §2.7).
+- `tunel`: sin VPS, la puerta pública (webhook y páginas legales) en 127.0.0.1:8767 y el túnel de Cloudflare hacia
+  ella; avisa solo a Meta de la dirección nueva (bot.tunel). Log `tunel.log`.
 """
 
 from __future__ import annotations
@@ -37,12 +39,18 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("migrar", help="Crea la carpeta de datos y la base (o la pone al día) y sale")
     sub.add_parser("clave-soporte", help="Crea o cambia la clave de soporte")
     sub.add_parser("agente", help="Arranca el agente del perfil (en la computadora del cliente, con Chrome)")
+    sub.add_parser("tunel", help="Abre la puerta pública (http://127.0.0.1:8767) y el túnel de Cloudflare hacia ella")
     args = parser.parse_args(argv)
 
     if args.orden == "agente":
         from bot.agente.bucle import main as agente
 
         return agente()
+
+    if args.orden == "tunel":
+        from bot import tunel
+
+        return tunel.main()
 
     if args.orden == "clave-soporte":
         return crear_clave_soporte()

@@ -25,6 +25,9 @@ BASE = "https://graph.facebook.com"
 # Ids de Meta: cifras y «_» («PAGEID_POSTID»). Cualquier otra cosa no se pone en una ruta de la API.
 _ID = re.compile(r"^[0-9A-Za-z_\-]{1,100}$")
 _VERSION = re.compile(r"^v\d{1,3}\.\d{1,2}$")
+# Los campos de la Página que el bot necesita: comentarios (feed) y Messenger (messages). Los mismos en la suscripción
+# de la Página (subscribed_apps) y en la de la app (subscriptions).
+CAMPOS_WEBHOOK = ("feed", "messages")
 
 
 class ErrorRed(Exception):
@@ -305,9 +308,36 @@ class Graph:
         """GET /me?fields=id,name."""
         return self._llamar("GET", "/me", params={"fields": "id,name"})
 
-    def suscribir_pagina(self, campos: tuple[str, ...] = ("feed", "messages")) -> dict:
+    def suscribir_pagina(self, campos: tuple[str, ...] = CAMPOS_WEBHOOK) -> dict:
         """POST /{page_id}/subscribed_apps."""
         return self._llamar("POST", f"/{self.page_id}/subscribed_apps", {"subscribed_fields": ",".join(campos)})
+
+
+def suscribir_app(app_id: str, app_secret: str, callback_url: str, verify_token: str,
+                  version: str = VERSION_POR_DEFECTO, campos: tuple[str, ...] = CAMPOS_WEBHOOK,
+                  transport: httpx.BaseTransport | None = None, timeout: float = 30.0) -> dict:
+    """POST /{app_id}/subscriptions (object=page): le dice a Meta adónde mandar los avisos de la Página (la dirección
+    del túnel). Va con el token de la app («app_id|app_secret»), en la cabecera, nunca en la URL ni en los errores.
+    Meta comprueba la dirección con un GET al webhook antes de contestar: la puerta tiene que estar ya abierta.
+    Lanza GraphError / ErrorRed; un 200 sin `success: true` también es un error (no se sabe si la cambió)."""
+    if not app_id or not str(app_id).isdigit() or len(str(app_id)) > 30:
+        raise SinSecretos("META_APP_ID no es un id de app válido (solo números)")
+    if not app_secret or not app_secret.isascii() or not app_secret.isprintable() or any(c.isspace() for c in app_secret):
+        raise SinSecretos("META_APP_SECRET vacío o no válido")
+    if not callback_url.startswith("https://"):
+        raise ValueError("la dirección del webhook tiene que empezar por https://")
+    with Graph(str(app_id), f"{app_id}|{app_secret}", version, transport=transport, timeout=timeout) as g:
+        try:
+            datos = g._llamar("POST", f"/{g.page_id}/subscriptions",
+                              {"object": "page", "callback_url": callback_url, "verify_token": verify_token,
+                               "fields": ",".join(campos)})
+        except (GraphError, ErrorRed) as e:  # ni el secreto suelto en el mensaje (por si Meta lo repitiera)
+            e.mensaje = e.mensaje.replace(app_secret, "***")
+            e.args = (e.mensaje,)
+            raise
+    if datos.get("success") is not True:
+        raise ErrorRed("Meta no confirmó el cambio de la dirección del webhook", quiza_enviado=True)
+    return datos
 
 
 def desde_entorno(transport: httpx.BaseTransport | None = None) -> Graph:

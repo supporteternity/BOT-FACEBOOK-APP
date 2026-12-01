@@ -51,10 +51,30 @@
     <p class="etiqueta-campo"><strong>URL de devolución de llamada (callback)</strong></p>
     {% if callback %}
     <div class="copiar-campo"><code>{{ callback }}</code></div>
+    {% elif not dominio %}
+    <p class="texto-error pequena">{{ c.icono('alerta') }}<span>El túnel aún no está listo: todavía no hay dirección de internet para Meta.{% if tunel and tunel.aviso %} {{ tunel.aviso }}{% endif %}</span></p>
     {% else %}
     <p class="texto-error pequena">{{ c.icono('alerta') }}<span>Falta el dominio del panel (PANEL_DOMINIO en el archivo .env del servidor). Sin él, Meta no sabe adónde mandar los avisos.</span></p>
     {% endif %}
+    {% if not dominio and (not tunel or tunel.rapido) %}
+    <p class="ayuda">La dirección del túnel gratuito cambia al reiniciar la computadora; el bot avisa solo a Meta. Para una dirección fija hace falta un dominio (túnel con nombre).</p>
+    {% endif %}
   </div>
+  {% if tunel %}
+  <dl class="salud" style="margin-top: 12px" aria-label="Estado del túnel">
+    <div class="{{ 'mal' if tunel.sin_senal }}"><dt>Túnel: última señal</dt><dd>{% if not tunel.usado %}Nunca (el servicio del túnel no ha arrancado){% elif tunel.sin_senal %}Hace {{ tunel.hace }}: no responde{% else %}Hace {{ tunel.hace }}{% endif %}</dd></div>
+    <div class="{{ 'mal' if not tunel.url }}"><dt>Dirección actual</dt><dd>{% if tunel.url %}{{ tunel.url }}{% else %}Sin dirección todavía{% endif %}</dd></div>
+    <div class="{{ 'mal' if tunel.url and not tunel.meta_al_dia }}"><dt>¿Meta tiene la dirección nueva?</dt><dd>{% if not tunel.url %}—{% elif tunel.meta_al_dia %}Sí · desde {{ tunel.meta_en | local }}{% elif not app_id %}No: falta el App ID (abajo) para avisarla sola{% else %}Todavía no{% endif %}</dd></div>
+  </dl>
+  {% if tunel.url and not tunel.meta_al_dia and tunel.meta_error %}<p class="texto-error pequena" style="margin-top: 8px">{{ c.icono('alerta') }}<span>Último intento: {{ tunel.meta_error }}</span></p>{% endif %}
+  {% endif %}
+  {% if legales %}
+  <div class="campo">
+    <p class="etiqueta-campo"><strong>Páginas públicas (privacidad, términos y borrado de datos)</strong></p>
+    {% for nombre, url in legales %}<div class="copiar-campo"><code>{{ url }}</code></div>{% endfor %}
+    <p class="ayuda">En la app de Meta › Configuración › Básica.{% if not dominio %} Cambian con la dirección del túnel.{% endif %}</p>
+  </div>
+  {% endif %}
   <div class="campo">
     <p class="etiqueta-campo"><strong>Token de verificación (verify token)</strong></p>
     {% if verify_token %}
@@ -83,6 +103,11 @@
     <label for="app-secret">Clave secreta de la app (App Secret)</label>
     <input id="app-secret" name="app_secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="{{ 'Guardada (…' ~ secreto_fin ~ ')' if secreto_fin else 'App › Configuración › Básica' }}">
     <p class="ayuda">Con ella el bot comprueba que cada aviso viene de verdad de Meta (la firma).</p>
+  </div>
+  <div class="campo">
+    <label for="app-id">Identificador de la app (App ID)</label>
+    <input id="app-id" name="app_id" value="{{ app_id }}" inputmode="numeric" pattern="[0-9]{1,30}" placeholder="App › Configuración › Básica" autocomplete="off">
+    <p class="ayuda">Con él el bot le dice solo a Meta la dirección nueva del túnel cuando cambia.</p>
   </div>
   <div class="campo">
     <label for="verify-token">Token de verificación (opcional)</label>

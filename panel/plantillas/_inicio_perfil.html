@@ -1,0 +1,149 @@
+{#- Inicio con el selector en «Perfil» (P5-A). Lo incluye inicio.html. Los botones llevan canal=perfil: así una
+    pestaña abierta en la Página no pausa el perfil por error (y al revés). -#}
+{% import "_comun.html" as c with context %}
+<dialog id="confirmar-apagar" aria-labelledby="t-confirmar-apagar">
+  <div class="dialogo">
+    <h2 id="t-confirmar-apagar">¿Apagar el perfil?</h2>
+    <p>El perfil deja de escribir a la gente. Los comentarios nuevos se quedan esperando y se atienden cuando lo enciendas. La Página sigue igual.</p>
+    <p class="tenue pequena">Si solo quieres pararlo un rato, usa «Pausar».</p>
+    <div class="acciones">
+      <button type="button" class="secundario" data-cancelar><span>Cancelar</span></button>
+      <button type="button" data-aceptar>{{ c.icono('apagar') }}<span>Sí, apagar</span></button>
+    </div>
+  </div>
+</dialog>
+{%- set modo_ef = c.modo_efectivo(estado.modo, pausado, sin_senal_bot) | trim -%}
+{%- set est = c.ESTADOS.get(modo_ef, c.ESTADOS['activo']) -%}
+{%- set puede_reanudar = pausado or estado.modo in ('parado_revision', 'sesion_cerrada') -%}
+
+{% if pasos_pendientes %}
+{%- set necesarios = pasos | rejectattr('opcional') | list -%}
+{%- set necesarios_hechos = necesarios | selectattr('hecho') | list -%}
+<section class="tarjeta pasos-inicio" aria-labelledby="t-pasos">
+  <div class="pasos-cabeza">
+    <div>
+      <h2 id="t-pasos" class="aviso-titulo">Antes de que el perfil pueda trabajar</h2>
+      <p class="tenue">Te {{ 'falta' if pasos_pendientes | length == 1 else 'faltan' }} {{ pasos_pendientes | length }} {{ 'paso' if pasos_pendientes | length == 1 else 'pasos' }}.</p>
+    </div>
+    <p class="pasos-progreso" aria-label="{{ necesarios_hechos | length }} de {{ necesarios | length }} pasos necesarios hechos"><strong>{{ necesarios_hechos | length }}</strong>/{{ necesarios | length }}</p>
+  </div>
+  <ol class="lista-pasos">
+    {% for p in pasos if not p.hecho %}
+    <li class="{{ 'opcional' if p.opcional else 'pendiente' }}">
+      <span class="marca-paso" aria-hidden="true"></span>
+      <span class="texto-paso">{{ p.texto }}{% if p.opcional %} <span class="tenue">({{ p.nota or 'opcional' }})</span>{% endif %}<span class="solo-lector">: pendiente</span></span>
+      {% if p.enlace %}<a class="boton{{ ' boton-secundario' if p.opcional else '' }} boton-paso" href="{{ p.enlace }}">{{ p.boton }}</a>{% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}
+
+<p class="aviso aviso-ambar aviso-chats-perfil" role="note">{{ c.icono('info') }}<span>El bot lee todos los chats individuales del perfil (no los de grupo): si un amigo o familiar escribe un teléfono o "info", también se trata como lead.</span></p>
+
+<p id="anuncio-estado" class="solo-lector" aria-live="polite"></p>
+
+{% if correo_fallo %}
+<p class="aviso aviso-rojo" role="alert">{{ c.icono('alerta') }}<span><strong>No te están llegando los correos de aviso del bot.</strong>
+  El último no se pudo enviar: {{ correo_fallo }} <a href="/correo">Revisar el correo de alertas</a></span></p>
+{% endif %}
+{% if atender %}
+<p class="aviso aviso-rojo">{{ c.icono('alerta') }}<span><strong>{{ atender }} {{ 'persona necesita' if atender == 1 else 'personas necesitan' }} atención</strong> (últimos 7 días): el perfil no les pudo escribir por privado o no pudo terminar con ellas.
+  <a href="/registro?estado=atender">Verlas y actuar</a></span></p>
+{% endif %}
+
+<div class="tablero">
+  <section id="vivo-estado" data-vivo data-vivo-clave="{{ modo_ef }}" class="estado tono-{{ est.clase }} estado-{{ modo_ef }}" aria-labelledby="t-estado">
+    <div class="estado-cabeza">
+      <span class="estado-halo" aria-hidden="true">{{ c.icono(est.icono) }}</span>
+      <div>
+        <p class="estado-antetitulo">El perfil está</p>
+        <h1 id="t-estado" data-titulo-estado>{{ est.titulo }}</h1>
+      </div>
+    </div>
+    <p class="estado-resumen">{{ est.resumen }}
+      {%- if estado.frenado_hasta and modo_ef == 'frenado' %} Vuelve a las {{ estado.frenado_hasta | local }} (Utah).{% endif %}</p>
+    {% if estado.mensaje and est.clase in ('rojo', 'ambar') and modo_ef not in ('sin_senal', 'falta_configurar') %}
+    <p class="estado-motivo">Motivo: {{ estado.mensaje }}</p>
+    {% endif %}
+    {% if est.pasos %}
+    <div class="que-hacer">
+      {{ c.icono('info') }}
+      <p><strong>Qué hacer:</strong> {{ est.pasos }}</p>
+    </div>
+    {% if est.enlace and usuario and usuario.es_admin %}<a class="boton boton-claro boton-grande boton-enlace-estado" href="{{ est.enlace[0] }}">{{ c.icono('externo') }}<span>{{ est.enlace[1] }}</span></a>{% endif %}
+    {% endif %}
+    <div class="estado-cola" aria-labelledby="t-cola">
+      {% if cola %}
+      <a class="estado-cola-numero estado-cola-enlace" href="/registro?estado=pendientes"><strong data-cifra="cola">{{ cola }}</strong><span id="t-cola">{{ 'persona esperando su mensaje' if cola == 1 else 'personas esperando su mensaje' }}</span></a>
+      <ul class="estado-cola-datos" role="list">
+        <li>{{ c.icono('reloj') }}<span>La más antigua, hace <strong>{{ mas_viejo }}</strong></span></li>
+        <li>{{ c.icono('cola') }}<span><strong data-cifra="pendiente">{{ cola_estados.pendiente }}</strong> en cola · <strong data-cifra="reintentar">{{ cola_estados.reintentar }}</strong> por reintentar</span></li>
+      </ul>
+      <a class="boton boton-claro boton-ver-cola" href="/registro?estado=pendientes">{{ c.icono('ojo') }}<span>Ver quiénes son</span></a>
+      {% else %}
+      <p class="estado-cola-numero"><strong data-cifra="cola">{{ cola }}</strong><span id="t-cola">personas esperando su mensaje</span></p>
+      <p class="estado-cola-vacia">Nadie esperando ahora mismo.</p>
+      {% endif %}
+    </div>
+    <div class="estado-pie">
+      <div class="estado-botones">
+      {% if modo_ef == 'apagado' and not (usuario and usuario.es_admin) %}
+        <p class="estado-motivo">Para encenderlo, avisa al dueño de la cuenta.</p>
+      {% elif modo_ef == 'apagado' %}
+        <form method="post" action="/encender"><input type="hidden" name="vista" value="perfil"><button class="boton-claro boton-grande" data-ocupado="Encendiendo…">{{ c.icono('apagar') }}<span>Encender</span></button></form>
+      {% else %}
+        {% if puede_reanudar %}
+        <form method="post" action="/reanudar"><input type="hidden" name="vista" value="perfil"><button class="boton-claro boton-grande" data-ocupado="Reanudando…">{{ c.icono('play') }}<span>Reanudar</span></button></form>
+        {% else %}
+        <form method="post" action="/pausar"><input type="hidden" name="vista" value="perfil"><button class="boton-vidrio boton-grande" data-ocupado="Pausando…">{{ c.icono('pausa') }}<span>Pausar</span></button></form>
+        {% endif %}
+        {% if usuario and usuario.es_admin %}
+        <form method="post" action="/apagar" data-confirmar="confirmar-apagar"><input type="hidden" name="vista" value="perfil"><button class="boton-texto-claro" data-ocupado="Apagando…">{{ c.icono('apagar') }}<span>Apagar el perfil</span></button></form>
+        {% endif %}
+      {% endif %}
+      </div>
+      <p class="latido" title="El proceso del perfil da señal de vida en cada vuelta">{{ c.icono('reloj') }}<span>{% if latido == '—' %}Sin señal del perfil todavía{% elif latido == '0 min' %}Última señal: hace menos de 1 min{% else %}Última señal: hace {{ latido }}{% endif %} · {{ estado_pc }} · <span data-actualizado>actualizado ahora</span></span></p>
+    </div>
+  </section>
+
+  <section id="vivo-hoy" data-vivo class="tarjeta hoy" aria-labelledby="t-hoy">
+    <h2 id="t-hoy">Hoy en el perfil</h2>
+    <ul class="cifras" role="list">
+      <li class="cifra tono-verde">
+        <span class="cifra-icono">{{ c.icono('enviar') }}</span>
+        <strong data-cifra="enviados">{{ enviados }}</strong><span>mensajes</span>
+      </li>
+      <li class="cifra tono-azul">
+        <span class="cifra-icono">{{ c.icono('publico') }}</span>
+        <strong data-cifra="publicas">{{ publicas }}</strong><span>en público</span>
+      </li>
+      <li class="cifra tono-verde">
+        <span class="cifra-icono">{{ c.icono('leads') }}</span>
+        <strong data-cifra="leads_hoy">{{ leads_hoy }}</strong><span><a href="/leads">{{ 'número recibido' if leads_hoy == 1 else 'números recibidos' }}</a></span>
+      </li>
+      <li class="cifra {{ 'tono-rojo' if fallidos_hoy else 'tono-gris' }}">
+        <span class="cifra-icono">{{ c.icono('alerta' if fallidos_hoy else 'check') }}</span>
+        <strong data-cifra="fallidos_hoy">{{ fallidos_hoy }}</strong><span>{% if fallidos_hoy %}<a href="/registro?estado=fallido">{{ 'fallido' if fallidos_hoy == 1 else 'fallidos' }}</a>{% else %}fallidos{% endif %}</span>
+      </li>
+      <li class="cifra {{ 'tono-rojo' if errores else 'tono-gris' }}">
+        <span class="cifra-icono">{{ c.icono('alerta' if errores else 'check') }}</span>
+        <strong data-cifra="errores">{{ errores }}</strong><span>{{ 'errores del bot' if errores != 1 else 'error del bot' }}</span>
+      </li>
+    </ul>
+    {%- set uso = ((dms_24h / tope_diario_dm * 100) if tope_diario_dm else 100) | round | int -%}
+    {% if simulados %}<p class="tenue pequena">Además, {{ simulados }} {{ 'mensaje simulado' if simulados == 1 else 'mensajes simulados' }} en modo de prueba (no se enviaron).</p>{% endif %}
+    <div class="tope-hoy{{ ' lleno' if dms_24h >= tope_diario_dm }}">
+      <p>Tope: <strong data-cifra="dms_24h">{{ dms_24h }}</strong> de {{ tope_diario_dm }} mensajes privados en las últimas 24 h{% if dms_24h >= tope_diario_dm %}: <strong>tope alcanzado</strong>, el resto espera su turno o va por el desborde{% endif %}.</p>
+      <div class="barra-tope" role="img" aria-label="{{ [uso, 100] | min }} % del tope diario"><span style="width: {{ [uso, 100] | min }}%"></span></div>
+    </div>
+    <p class="calentamiento-perfil">{{ c.icono('reloj') }}<span><strong>{{ calentamiento.texto }}.</strong>
+      {% if calentamiento.semana %}El calentamiento cuenta desde el primer mensaje privado del perfil y protege la cuenta.{% endif %}
+      {%- if usuario and usuario.es_admin %} Tu tope elegido: {{ tope_elegido }} al día (se cambia en <a href="/ajustes#tope-perfil">Ajustes</a>).{% endif %}</span></p>
+    {% if leads_sin_hablar %}
+    <p class="aviso aviso-ambar">{{ c.icono('leads') }}<span>
+      <strong>{{ leads_sin_hablar }} {{ 'persona dejó su número' if leads_sin_hablar == 1 else 'personas dejaron su número' }}</strong> y {{ 'falta' if leads_sin_hablar == 1 else 'faltan' }} por marcar como «ya hablé».
+      <a href="/leads">Ver en Leads</a></span></p>
+    {% endif %}
+  </section>
+</div>

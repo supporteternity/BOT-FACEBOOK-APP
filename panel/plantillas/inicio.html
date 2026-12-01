@@ -2,6 +2,7 @@
 {% import "_comun.html" as c with context %}
 {% block titulo %}Inicio{% endblock %}
 {% block contenido %}
+{% if canal is defined and canal == 'perfil' %}{% include "_inicio_perfil.html" %}{% else %}
 <dialog id="confirmar-apagar" aria-labelledby="t-confirmar-apagar">
   <div class="dialogo">
     <h2 id="t-confirmar-apagar">¿Apagar el bot?</h2>
@@ -174,4 +175,5 @@
   </ul>
   <p class="tenue pequena meta-tope">Máximo de mensajes privados al día: {{ tope_diario_dm }}.{% if usuario and usuario.es_admin %} Se cambia en <a href="/ajustes">Ajustes</a>.{% endif %}</p>
 </section>
+{% endif %}
 {% endblock %}

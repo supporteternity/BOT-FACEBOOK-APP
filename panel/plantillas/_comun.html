@@ -21,12 +21,29 @@
                       'resumen': 'No escribe a nadie. Sigue apagado aunque se reinicie el servidor.', 'pasos': 'Pulsa «Encender» cuando quieras que vuelva a trabajar.'},
   'reanudando':      {'clase': 'gris',  'icono': 'reloj',  'titulo': 'Reanudando…',
                       'resumen': 'El bot vuelve a ponerse en marcha. En un momento verás su estado.', 'pasos': ''},
+  'descansando':     {'clase': 'gris',  'icono': 'reloj',  'titulo': 'Descansando',
+                      'resumen': 'Es su descanso diario: no escribe a nadie. Los comentarios esperan y se atienden al acabar.', 'pasos': ''},
+  'frenado':         {'clase': 'ambar', 'icono': 'freno',  'titulo': 'En espera: Facebook frenó al perfil', 'corto': 'En espera',
+                      'resumen': 'Facebook pidió al perfil ir más despacio. No manda mensajes privados hasta que pase la espera y después sigue solo.', 'pasos': ''},
+  'sesion_cerrada':  {'clase': 'rojo',  'icono': 'alerta', 'titulo': 'Hay que volver a entrar en Facebook', 'corto': 'Sesión cerrada',
+                      'resumen': 'La sesión de Facebook del perfil se cerró (o hay otra cuenta dentro). El perfil no escribe a nadie.', 'pasos': 'En la computadora del bot, abre «Iniciar sesión de Facebook del bot», entra con la cuenta del perfil y pulsa «Reanudar».'},
+  'sin_computadora': {'clase': 'ambar', 'icono': 'alerta', 'titulo': 'Falta vincular la computadora', 'corto': 'Sin computadora',
+                      'resumen': 'El perfil trabaja desde una computadora tuya con Facebook abierto. Todavía no hay ninguna vinculada.', 'pasos': 'Pide a soporte que vincule la computadora del perfil.', 'enlace': ('/admin/perfil', 'Ir a Computadora del perfil')},
+  'computadora_desconectada': {'clase': 'rojo', 'icono': 'alerta', 'titulo': 'La computadora no da señales', 'corto': 'Computadora apagada',
+                      'resumen': 'La computadora del perfil no responde. Mientras tanto el perfil no atiende comentarios ni lee los chats.', 'pasos': 'Comprueba que la computadora del bot está encendida y con internet. Si lo está, reiníciala. Los comentarios no se pierden.'},
+  'sin_internet_pc': {'clase': 'rojo',  'icono': 'alerta', 'titulo': 'La computadora no tiene internet', 'corto': 'Sin internet',
+                      'resumen': 'La computadora del perfil está encendida, pero sin internet.', 'pasos': 'Revisa el wifi o el cable de la computadora del bot. Sigue sola cuando vuelva internet.'},
+  'actualizar_computadora': {'clase': 'ambar', 'icono': 'alerta', 'titulo': 'Hay que actualizar la computadora', 'corto': 'Actualizar',
+                      'resumen': 'El programa de la computadora del perfil es de una versión vieja. Hasta actualizarlo, el perfil no trabaja.', 'pasos': 'Avisa a soporte para que lo actualice.'},
 } -%}
+
+{#- Los últimos 7 estados son del perfil personal (fila 2 de estado_bot). En modo_efectivo, los que necesitan a una
+    persona o a la computadora se enseñan aunque el bot esté en pausa. -#}
 
 {%- macro modo_efectivo(modo, pausado, sin_senal=False) -%}
 {%- if modo == 'apagado' -%}apagado
 {%- elif sin_senal -%}sin_senal
-{%- elif modo in ('parado_revision', 'token_invalido') -%}{{ modo }}
+{%- elif modo in ('parado_revision', 'token_invalido', 'sesion_cerrada', 'sin_computadora', 'computadora_desconectada', 'sin_internet_pc', 'actualizar_computadora') -%}{{ modo }}
 {%- elif not pausado -%}{{ 'activo' if not modo else ('reanudando' if modo == 'pausado' else modo) }}{%- else -%}pausado{%- endif -%}
 {%- endmacro -%}
 

@@ -41,6 +41,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from bot import alertas, config, db, ritmo, textos, usuarios, webhook
+from bot.canal import PAGINA, PERFIL, Canal
+from bot.canal import clave as clave_canal
 from bot.freno import MODOS_PARADO, MODOS_PERSONA, Freno
 from bot.perfil import api as api_perfil
 from bot.ritmo import ZONA, _fecha, iso
@@ -110,7 +112,22 @@ NOMBRES_MODO = {
     "activo": "Activo", "pausado": "En pausa", "apagado": "Apagado",
     "parado_revision": "Necesita a una persona", "token_invalido": "Hay que reconectar la Página",
     "limite_meta": "En espera: Meta limitó los envíos", "falta_configurar": "Le falta algo para trabajar",
+    # Perfil personal (los pone el proceso «perfil» en la fila 2; DISENO-PERFIL §2.6).
+    "descansando": "Descansando", "frenado": "En espera: Facebook frenó al perfil",
+    "sesion_cerrada": "Hay que volver a entrar en Facebook", "sin_computadora": "Falta vincular la computadora",
+    "computadora_desconectada": "La computadora no da señales", "actualizar_computadora": "Hay que actualizar la computadora",
+    "sin_internet_pc": "La computadora no tiene internet",
 }
+# Selector de canal del panel (P5): cookie del navegador, no de la sesión. Sin cookie o con un valor raro, la Página.
+COOKIE_CANAL = "panel_canal"
+CANALES_PANEL = {"pagina": PAGINA, "perfil": PERFIL}
+# Adónde se vuelve tras cambiar de canal: solo secciones del panel (nunca otra web).
+RE_VOLVER = re.compile(r"/(leads|registro|publicaciones|ajustes|textos|correo|conexion|usuarios|admin)?")
+# Modos del perfil en que el bot no trabaja y espera algo (Registro: «seguirá cuando…»).
+MODOS_ESPERA_PERFIL = ("frenado", "parado_revision", "sesion_cerrada", "sin_computadora", "computadora_desconectada",
+                       "sin_internet_pc", "actualizar_computadora")
+# Topes del perfil (respuesta del dueño, 1 dic): 750 y 1000 solo con «Entiendo el riesgo».
+TOPES_PERFIL_RIESGO = (750, 1000)
 TIPOS_TEXTO = {
     "dm": "Mensaje privado con el enlace", "respuesta": "Respuesta pública (el mensaje privado llegó)",
     "respuesta_alt": "Respuesta pública alternativa (el mensaje privado no llegó)",
@@ -121,7 +138,7 @@ TEXTOS_NECESARIOS = ("dm", "respuesta", "respuesta_alt")
 
 
 # Rol «equipo» (PLAN-PANEL-ADMIN A1): lo que puede abrir o pulsar. Todo lo demás es para Dueño y Soporte.
-RUTAS_EQUIPO = re.compile(r"^/$|^/(pausar|reanudar|salir|leads|leads\.csv|registro|registro\.csv|publicaciones|textos)$"
+RUTAS_EQUIPO = re.compile(r"^/$|^/(pausar|reanudar|salir|ver|leads|leads\.csv|registro|registro\.csv|publicaciones|textos)$"
                           r"|^/(leads|registro|publicaciones|textos)/")
 # Solo Dueño y Soporte (también se comprueba en cada ruta).
 RUTAS_ADMIN = re.compile(r"^/(usuarios|admin)(/|$)")
@@ -397,6 +414,34 @@ def _local(iso_texto: str | None) -> str:
     return _fecha(iso_texto).astimezone(ZONA).strftime("%d/%m %H:%M") if iso_texto else "—"
 
 
+def canal_de(request: Request) -> Canal:
+    """El canal elegido en el selector (cookie del navegador). Sin cookie o con un valor raro, la Página."""
+    return CANALES_PANEL.get(request.cookies.get(COOKIE_CANAL, ""), PAGINA)
+
+
+def canal_pedido(request: Request, valor: str) -> Canal:
+    """El canal de un botón: el que va en el formulario (así dos pestañas, una en cada canal, no se pisan) o, si el
+    formulario no lo dice, el del selector."""
+    return CANALES_PANEL.get(valor) or canal_de(request)
+
+
+def calentamiento(conn: sqlite3.Connection, momento: datetime) -> dict:
+    """En qué punto del calentamiento está el perfil (ritmo.CALENTAMIENTO: cuenta desde su primer DM enviado; sin
+    ninguno, semana 1). El tope real lo da `ritmo.tope_dm`; esto es solo el texto para el cliente."""
+    elegido = config.leer(conn, "perfil_tope_diario_dm")
+    primero = conn.execute("SELECT MIN(hecho_en) FROM acciones WHERE plataforma = ? AND tipo = 'dm' AND resultado = 'ok'",
+                           (PERFIL.plataforma,)).fetchone()[0]
+    edad = momento - _fecha(primero) if primero else timedelta(0)
+    (hasta1, tope1), (hasta2, tope2) = ritmo.CALENTAMIENTO
+    if edad < hasta1:
+        return {"semana": 1, "tope": min(elegido, tope1),
+                "texto": f"Semana 1 de calentamiento: hasta {tope1} al día (después, {tope2} y luego tu tope)"}
+    if edad < hasta2:
+        return {"semana": 2, "tope": min(elegido, tope2),
+                "texto": f"Semana 2 de calentamiento: hasta {tope2} al día (después, tu tope de {elegido})"}
+    return {"semana": None, "tope": elegido, "texto": f"Calentamiento terminado: hasta {elegido} al día (tu tope)"}
+
+
 def crear_app() -> FastAPI:
     app = FastAPI(title="Panel Bot Facebook", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/estaticos", StaticFiles(directory=str(AQUI / "estaticos")), name="estaticos")
@@ -453,15 +498,27 @@ def crear_app() -> FastAPI:
     def _ip(request: Request) -> str | None:
         return ip_cliente(request)
 
-    def pagina(request: Request, nombre: str, conn: sqlite3.Connection, codigo: int = 200, **datos) -> HTMLResponse:
-        modo_prueba = config.leer(conn, "modo_prueba")
-        fila = conn.execute("SELECT modo, ultimo_latido FROM estado_bot WHERE id = 1").fetchone()
-        sin_senal = bool(fila) and (not fila[1] or (ahora() - _fecha(fila[1])).total_seconds() > MIN_SIN_SENAL * 60)
-        modo_bot = ("apagado" if config.leer(conn, "apagado") else fila[0]) if fila else None
-        if modo_bot == "activo" and falta_configurar(conn):
+    def latido_canal(conn: sqlite3.Connection, canal: Canal, fila) -> str | None:
+        """Última señal del proceso que trabaja ese canal. Página: `estado_bot.ultimo_latido` (fila 1). Perfil: el
+        latido del proceso «perfil» (`telemetria.perfil_latido`); el de la fila 2 es el de la computadora."""
+        if canal is PAGINA:
+            return fila[1] if fila else None
+        valor = conn.execute("SELECT valor FROM telemetria WHERE clave = 'perfil_latido'").fetchone()
+        return valor[0] if valor else None
+
+    def pagina(request: Request, nombre: str, conn: sqlite3.Connection, codigo: int = 200,
+               canal_forzado: Canal | None = None, **datos) -> HTMLResponse:
+        canal = canal_forzado or canal_de(request)
+        modo_prueba = config.leer(conn, clave_canal(canal, "modo_prueba"))
+        fila = conn.execute("SELECT modo, ultimo_latido FROM estado_bot WHERE id = ?", (canal.fila_estado,)).fetchone()
+        latido = latido_canal(conn, canal, fila)
+        sin_senal = bool(fila) and (not latido or (ahora() - _fecha(latido)).total_seconds() > MIN_SIN_SENAL * 60)
+        modo_bot = ("apagado" if config.leer(conn, clave_canal(canal, "apagado")) else fila[0]) if fila else None
+        if modo_bot == "activo" and falta_configurar(conn, canal):
             modo_bot = "falta_configurar"  # «Trabajando» no: no puede escribir a nadie hasta completar los pasos
-        cabecera = {"modo_bot": modo_bot, "pausado_bot": config.leer(conn, "orden_pausa"),
-                    "sin_senal_bot": sin_senal, "usuario": getattr(request.state, "usuario", None)}
+        cabecera = {"modo_bot": modo_bot, "pausado_bot": config.leer(conn, clave_canal(canal, "orden_pausa")),
+                    "sin_senal_bot": sin_senal, "usuario": getattr(request.state, "usuario", None),
+                    "canal": canal.nombre, "ruta_actual": request.url.path}
         return plantillas.TemplateResponse(
             request, nombre, {"modo_prueba": modo_prueba, "seccion": nombre.split(".")[0], **cabecera, **datos},
             status_code=codigo,
@@ -749,48 +806,64 @@ def crear_app() -> FastAPI:
 
     # ------------------------------------------------------------ inicio
 
-    def resumen(conn: sqlite3.Connection, momento: datetime) -> dict:
+    def resumen(conn: sqlite3.Connection, momento: datetime, canal: Canal = PAGINA) -> dict:
+        """Las cifras de Inicio, solo las del canal (`plataforma`). Con la Página, las mismas de siempre."""
         cfg = config.leer_todo(conn)
-        estado = dict(conn.execute("SELECT * FROM estado_bot WHERE id = 1").fetchone())
-        if cfg["apagado"]:  # apagado manda en lo que se ve; la parada de debajo sigue al encender
+        plat = canal.plataforma
+        estado = dict(conn.execute("SELECT * FROM estado_bot WHERE id = ?", (canal.fila_estado,)).fetchone())
+        if cfg[clave_canal(canal, "apagado")]:  # apagado manda en lo que se ve; la parada de debajo sigue al encender
             estado["modo"] = "apagado"
         # Quien aún no ha recibido su mensaje: en cola o esperando un reintento.
-        cola = conn.execute(f"SELECT COUNT(*) FROM comentarios WHERE estado IN {SIN_MENSAJE}").fetchone()[0]
-        mas_viejo = conn.execute(f"SELECT MIN(recibido_en) FROM comentarios WHERE estado IN {SIN_MENSAJE}").fetchone()[0]
+        cola, mas_viejo = conn.execute(f"SELECT COUNT(*), MIN(recibido_en) FROM comentarios WHERE plataforma = ? "
+                                       f"AND estado IN {SIN_MENSAJE}", (plat,)).fetchone()
         medianoche = datetime.combine(momento.astimezone(ZONA).date(), time(0), tzinfo=ZONA).astimezone(UTC).isoformat()
 
         def contar(sql: str) -> int:
-            return conn.execute(sql, (medianoche,)).fetchone()[0]
+            return conn.execute(sql, (plat, medianoche)).fetchone()[0]
 
         por_estado = {e: n for e, n in conn.execute(
-            "SELECT estado, COUNT(*) FROM comentarios WHERE estado IN ('pendiente', 'reintentar', 'dm_enviado') "
-            "GROUP BY estado")}
+            "SELECT estado, COUNT(*) FROM comentarios WHERE plataforma = ? AND estado IN ('pendiente', 'reintentar', "
+            "'dm_enviado') GROUP BY estado", (plat,))}
         aviso = conn.execute("SELECT recibido_en, campo, firma_ok FROM avisos_meta ORDER BY id DESC LIMIT 1").fetchone()
-        return {
+        datos = {
             "estado": estado, "nombre_modo": NOMBRES_MODO.get(estado["modo"], estado["modo"]),
-            "pausado": cfg["orden_pausa"], "cola": cola, "mas_viejo": _hace(mas_viejo, momento),
+            "pausado": cfg[clave_canal(canal, "orden_pausa")], "cola": cola, "mas_viejo": _hace(mas_viejo, momento),
             "cola_estados": {e: por_estado.get(e, 0) for e in ("pendiente", "reintentar", "dm_enviado")},
             # El tope del bot es por las últimas 24 h (ritmo.cupo_dm): la barra usa la misma cuenta (ritmo.dm_24h).
-            "dms_24h": ritmo.dm_24h(conn, momento),
-            "fallidos_hoy": contar("SELECT COUNT(*) FROM comentarios WHERE estado = 'fallido' AND actualizado_en >= ?"),
+            "dms_24h": ritmo.dm_24h(conn, momento, canal),
+            "fallidos_hoy": contar("SELECT COUNT(*) FROM comentarios WHERE plataforma = ? AND estado = 'fallido' "
+                                   "AND actualizado_en >= ?"),
             "ultimo_aviso": dict(aviso) if aviso else None,
             "ultimo_aviso_hace": _hace(aviso["recibido_en"], momento) if aviso else None,
             "token": ultimo_token(conn, momento),
             # «Hoy» = desde la medianoche de Utah, igual para todas las cifras. Mensajes: solo los que salieron de
             # verdad (los mismos resultados que cuenta el tope); los del modo de prueba, aparte.
-            "enviados": contar("SELECT COUNT(*) FROM acciones WHERE tipo='dm' AND resultado = 'ok' AND hecho_en >= ?"),
-            "simulados": contar("SELECT COUNT(*) FROM acciones WHERE tipo='dm' AND resultado = 'simulado' AND hecho_en >= ?"),
-            "publicas": contar("SELECT COUNT(*) FROM acciones WHERE tipo IN ('respuesta','respuesta_alt','respuesta_desborde') AND resultado IN ('ok','simulado') AND hecho_en >= ?"),
-            "errores": contar("SELECT COUNT(*) FROM eventos WHERE tipo='error' AND creado_en >= ?"),
-            "leads_hoy": contar("SELECT COUNT(*) FROM leads WHERE creado_en >= ?"),
-            "leads_sin_hablar": conn.execute("SELECT COUNT(*) FROM leads WHERE hablado_en IS NULL").fetchone()[0],
-            "tope_diario_dm": cfg["tope_diario_dm"],
-            "latido": _hace(estado["ultimo_latido"], momento),
+            "enviados": contar("SELECT COUNT(*) FROM acciones WHERE plataforma = ? AND tipo='dm' AND resultado = 'ok' "
+                               "AND hecho_en >= ?"),
+            "simulados": contar("SELECT COUNT(*) FROM acciones WHERE plataforma = ? AND tipo='dm' "
+                                "AND resultado = 'simulado' AND hecho_en >= ?"),
+            "publicas": contar("SELECT COUNT(*) FROM acciones WHERE plataforma = ? AND tipo IN ('respuesta',"
+                               "'respuesta_alt','respuesta_desborde') AND resultado IN ('ok','simulado') "
+                               "AND hecho_en >= ?"),
+            "errores": contar("SELECT COUNT(*) FROM eventos WHERE plataforma = ? AND tipo='error' AND creado_en >= ?"),
+            "leads_hoy": contar("SELECT COUNT(*) FROM leads WHERE plataforma = ? AND creado_en >= ?"),
+            "leads_sin_hablar": conn.execute("SELECT COUNT(*) FROM leads WHERE plataforma = ? AND hablado_en IS NULL",
+                                             (plat,)).fetchone()[0],
+            # En el perfil, el tope real (con el calentamiento: ritmo.tope_dm); en la Página, el ajuste.
+            "tope_diario_dm": ritmo.tope_dm(conn, momento, canal),
+            "latido": _hace(latido_canal(conn, canal, (estado["modo"], estado["ultimo_latido"])), momento),
             "atender": conn.execute(f"SELECT COUNT(DISTINCT +c.user_id) FROM comentarios c WHERE {SQL_ATENDER} "
-                                    f"AND c.recibido_en >= ?",
-                                    ((momento - timedelta(days=7)).isoformat(timespec="seconds"),)).fetchone()[0],
+                                    f"AND c.plataforma = ? AND c.recibido_en >= ?",
+                                    (plat, (momento - timedelta(days=7)).isoformat(timespec="seconds"))).fetchone()[0],
             "correo_fallo": correo_fallido(conn),
         }
+        if canal is PERFIL:
+            from bot.perfil import computadora
+
+            datos.update(calentamiento=calentamiento(conn, momento),
+                         tope_elegido=cfg["perfil_tope_diario_dm"],
+                         estado_pc=computadora.etiqueta(conn, momento), pc=computadora.estado(conn, momento))
+        return datos
 
     def correo_fallido(conn: sqlite3.Connection) -> str | None:
         """Motivo del último correo de alertas que no salió, si después no salió ninguno ni se arregló el correo.
@@ -820,15 +893,26 @@ def crear_app() -> FastAPI:
         secretos = config.cargar_secretos()
         return bool(secretos.get("META_PAGE_ID") and secretos.get("META_PAGE_TOKEN"))
 
-    def primeros_pasos(conn: sqlite3.Connection) -> list[dict]:
-        """Lo que hace falta para que el bot pueda trabajar. Cada paso: hecho, texto, enlace y si es opcional."""
+    def primeros_pasos(conn: sqlite3.Connection, canal: Canal = PAGINA) -> list[dict]:
+        """Lo que hace falta para que el bot pueda trabajar. Cada paso: hecho, texto, enlace y si es opcional.
+        En el perfil, en lugar de conectar la Página, vincular su computadora; el resto (correo, enlace y textos) es
+        compartido."""
         cfg = config.leer_todo(conn)
         activos = {t: n for t, n in conn.execute("SELECT tipo, COUNT(*) FROM textos WHERE activo = 1 GROUP BY tipo")}
         correo = alertas.correo_configurado()
-        conectada = pagina_conectada()
-        pasos = [{"hecho": conectada,
-                  "texto": "Página de Facebook conectada" if conectada else "Conecta la Página de Facebook",
-                  "enlace": "/conexion", "boton": "Ir a Conexión", "opcional": False},
+        if canal is PERFIL:
+            from bot.perfil import vinculo
+
+            vinculada = vinculo.vinculada()
+            primero = {"hecho": vinculada, "texto": "Computadora del perfil vinculada" if vinculada else
+                       "Vincula la computadora del perfil (la que tiene abierto Facebook)",
+                       "enlace": "/admin/perfil", "boton": "Ir a Computadora del perfil", "opcional": False}
+        else:
+            conectada = pagina_conectada()
+            primero = {"hecho": conectada,
+                       "texto": "Página de Facebook conectada" if conectada else "Conecta la Página de Facebook",
+                       "enlace": "/conexion", "boton": "Ir a Conexión", "opcional": False}
+        pasos = [primero,
                  {"hecho": correo, "texto": "Correo de alertas configurado" if correo else
                   "Falta configurar el correo de alertas",
                   "enlace": "/correo", "boton": "Configurar el correo", "opcional": False}]
@@ -839,38 +923,55 @@ def crear_app() -> FastAPI:
             hay = activos.get(tipo, 0) > 0
             pasos.append({"hecho": hay, "texto": f"{TIPOS_TEXTO[tipo]}: {'listo' if hay else 'escribe al menos una versión'}",
                           "enlace": f"/textos#grupo-{tipo}", "boton": "Escribir", "opcional": False})
-        real = not cfg["modo_prueba"]
-        pasos.append({"hecho": real, "texto": "Modo de prueba quitado: el bot escribe a todos" if real else
-                      "Quitar el modo de prueba (ahora solo escribe a los usuarios de prueba)",
+        real = not cfg[clave_canal(canal, "modo_prueba")]
+        pasos.append({"hecho": real, "texto": ("Modo de prueba del perfil quitado: el perfil escribe a todos" if real else
+                                               "Quitar el modo de prueba del perfil (ahora solo escribe a los usuarios "
+                                               "de prueba)") if canal is PERFIL else
+                      ("Modo de prueba quitado: el bot escribe a todos" if real else
+                       "Quitar el modo de prueba (ahora solo escribe a los usuarios de prueba)"),
                       "nota": "cuando las pruebas salgan bien", "enlace": "/ajustes#modo-prueba",
                       "boton": "Ir a Ajustes", "opcional": True})
         return pasos
 
-    def falta_configurar(conn: sqlite3.Connection) -> bool:
-        return any(not p["hecho"] and not p["opcional"] for p in primeros_pasos(conn))
+    def falta_configurar(conn: sqlite3.Connection, canal: Canal = PAGINA) -> bool:
+        return any(not p["hecho"] and not p["opcional"] for p in primeros_pasos(conn, canal))
 
     @app.get("/", response_class=HTMLResponse)
     def inicio(request: Request, conn=Depends(conexion)):
-        pasos = primeros_pasos(conn)
+        canal = canal_de(request)
+        pasos = primeros_pasos(conn, canal)
         u = request.state.usuario
         for paso in pasos:  # el equipo no puede abrir Conexión, Ajustes ni Correo: sin botón que da «sin permiso»
             if paso["enlace"] and not puede(u.rol, paso["enlace"].split("#")[0]):
                 paso["enlace"] = None
-        datos = resumen(conn, ahora())
+        datos = resumen(conn, ahora(), canal)
         pendientes = [p for p in pasos if not p["hecho"] and not p["opcional"]]
         if pendientes and datos["estado"]["modo"] == "activo":
             datos["estado"]["modo"] = "falta_configurar"
         return pagina(request, "inicio.html", conn, falta_correo=not alertas.correo_configurado(), pasos=pasos,
                       pasos_pendientes=pendientes, **datos)
 
+    def _evento_canal(conn: sqlite3.Connection, canal: Canal, tipo: str, detalle: str) -> None:
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES (?, ?, ?, ?)",
+                     (tipo, detalle, iso(ahora()), canal.plataforma))
+
     @app.post("/pausar")
-    def pausar(conn=Depends(conexion)):
-        config.guardar(conn, "orden_pausa", True)
+    def pausar(request: Request, vista: str = Form(""), conn=Depends(conexion)):
+        k = canal_pedido(request, vista)
+        config.guardar(conn, clave_canal(k, "orden_pausa"), True)  # el perfil lo ve en su vuelta (bucle._modo)
         return RedirectResponse("/", status_code=303)
 
     @app.post("/apagar")
-    def apagar(conn=Depends(conexion)):
+    def apagar(request: Request, vista: str = Form(""), conn=Depends(conexion)):
         """Apaga el bot del todo: no escribe a nadie y sigue apagado al reiniciar."""
+        k = canal_pedido(request, vista)
+        if k is PERFIL:
+            # El modo de la fila 2 no se toca: lo decide el proceso «perfil», que con `perfil_apagado` no hace nada.
+            # (Si se escribiera «apagado» ahí, al encender se quedaría parado: no es un modo que el bucle quite.)
+            config.guardar(conn, "perfil_apagado", True)
+            with conn:
+                _evento_canal(conn, PERFIL, "apagado", "perfil apagado desde el panel")
+            return RedirectResponse("/", status_code=303)
         config.guardar(conn, "apagado", True)
         with conn:
             conn.execute(f"UPDATE estado_bot SET modo = 'apagado', mensaje = 'Apagado desde el panel' WHERE id = 1 "
@@ -880,7 +981,17 @@ def crear_app() -> FastAPI:
         return RedirectResponse("/", status_code=303)
 
     @app.post("/encender")
-    def encender(conn=Depends(conexion)):
+    def encender(request: Request, vista: str = Form(""), conn=Depends(conexion)):
+        k = canal_pedido(request, vista)
+        if k is PERFIL:
+            config.guardar(conn, "perfil_apagado", False)
+            config.guardar(conn, "perfil_orden_pausa", False)
+            with conn:
+                # Por si alguien dejó «apagado» en la fila 2: el bucle no lo quitaría nunca. Las paradas, intactas.
+                conn.execute("UPDATE estado_bot SET modo = 'activo', mensaje = 'Encendiendo' WHERE id = ? "
+                             "AND modo = 'apagado'", (PERFIL.fila_estado,))
+                _evento_canal(conn, PERFIL, "encendido", "perfil encendido desde el panel")
+            return RedirectResponse("/", status_code=303)
         config.guardar(conn, "apagado", False)
         config.guardar(conn, "orden_pausa", False)
         with conn:
@@ -892,12 +1003,35 @@ def crear_app() -> FastAPI:
         return RedirectResponse("/", status_code=303)
 
     @app.post("/reanudar")
-    def reanudar(conn=Depends(conexion)):
+    def reanudar(request: Request, vista: str = Form(""), conn=Depends(conexion)):
+        k = canal_pedido(request, vista)
+        if k is PERFIL:
+            from bot.perfil import freno as freno_perfil
+
+            config.guardar(conn, "perfil_orden_pausa", False)
+            modo = conn.execute("SELECT modo FROM estado_bot WHERE id = ?", (PERFIL.fila_estado,)).fetchone()[0]
+            # Solo las paradas que quita una persona (sesión cerrada, verificación…). «frenado» acaba solo: Reanudar no
+            # se salta la espera que pidió Facebook.
+            if modo in freno_perfil.MODOS_PERSONA:
+                freno_perfil.reanudar(conn, ahora())
+            return RedirectResponse("/", status_code=303)
         config.guardar(conn, "orden_pausa", False)
         modo = conn.execute("SELECT modo FROM estado_bot WHERE id = 1").fetchone()[0]
         if modo in MODOS_PERSONA:
             Freno(conn).reanudar_manual(ahora())
         return RedirectResponse("/", status_code=303)
+
+    # ------------------------------------------------------------ selector de canal (P5)
+
+    @app.post("/ver")
+    def elegir_canal(vista: str = Form(""), volver: str = Form("/")):
+        """Selector «Página · Perfil». Se guarda en una cookie de este navegador (no en el usuario): cada persona ve
+        el canal que eligió. Todos los roles pueden cambiarlo."""
+        valor = vista if vista in CANALES_PANEL else "pagina"
+        destino = volver if RE_VOLVER.fullmatch(volver or "") else "/"
+        r = RedirectResponse(destino, status_code=303)
+        r.set_cookie(COOKIE_CANAL, valor, max_age=365 * 86400, httponly=True, samesite="strict", secure=con_https())
+        return r
 
     # ------------------------------------------------------------ conexión con la Página (dueño y soporte)
 
@@ -1073,18 +1207,82 @@ def crear_app() -> FastAPI:
 
     # ------------------------------------------------------------ ajustes
 
-    def ver_ajustes_(request: Request, conn: sqlite3.Connection, cfg: dict, codigo: int = 200, **extra) -> HTMLResponse:
+    def ver_ajustes_(request: Request, conn: sqlite3.Connection, cfg: dict, codigo: int = 200,
+                     canal: Canal = PAGINA, **extra) -> HTMLResponse:
         landing = cfg.get("landing") or "https://tu-landing.com"
         try:
             ejemplo = textos.landing_con_utm(landing, cfg.get("utm") or {}, post_id="123456789_987654321", medio="dm")
         except (ValueError, TypeError):
             ejemplo = landing
         datos = {"error": None, "guardado": False, "aviso": None, **extra}
-        return pagina(request, "ajustes.html", conn, codigo=codigo, cfg=cfg, ejemplo_utm=ejemplo, **datos)
+        if canal is PERFIL:
+            datos["calentamiento"] = calentamiento(conn, ahora())
+        return pagina(request, "ajustes.html", conn, codigo=codigo, canal_forzado=canal, cfg=cfg, ejemplo_utm=ejemplo,
+                      topes_perfil=config.OPCIONES["perfil_tope_diario_dm"], topes_riesgo=TOPES_PERFIL_RIESGO,
+                      **datos)
 
     @app.get("/ajustes", response_class=HTMLResponse)
     def ver_ajustes(request: Request, conn=Depends(conexion)):
-        return ver_ajustes_(request, conn, config.leer_todo(conn))
+        return ver_ajustes_(request, conn, config.leer_todo(conn), canal=canal_de(request))
+
+    @app.post("/ajustes/perfil", response_class=HTMLResponse)
+    async def guardar_ajustes_perfil(request: Request, conn=Depends(conexion)):
+        """Ajustes propios del perfil (P5). `perfil_publicaciones` y `perfil_bandeja` no se enseñan: los fijó el dueño
+        («activadas» y «todos»). 750 y 1000 al día solo con «Entiendo el riesgo» (respuesta del dueño, 1 dic)."""
+        form = await request.form()
+        cfg = config.leer_todo(conn)
+        desde = str(form.get("descanso_desde", "")).strip()
+        hasta = str(form.get("descanso_hasta", "")).strip()
+        escrito = {
+            "perfil_tope_diario_dm": str(form.get("perfil_tope_diario_dm", cfg["perfil_tope_diario_dm"])).strip(),
+            "perfil_desborde": form.get("perfil_desborde") == "1",
+            "perfil_tope_diario_desborde": str(form.get("perfil_tope_diario_desborde",
+                                                        cfg["perfil_tope_diario_desborde"])).strip(),
+            "perfil_modo_prueba": form.get("perfil_modo_prueba") == "1",
+            "perfil_usuarios_prueba": _lineas(str(form.get("perfil_usuarios_prueba",
+                                                           "\n".join(cfg["perfil_usuarios_prueba"])))),
+            "perfil_descanso": f"{desde}-{hasta}" if desde or hasta else cfg["perfil_descanso"],
+            "perfil_zona": str(form.get("perfil_zona", cfg["perfil_zona"])).strip(),
+        }
+        riesgo = form.get("entiendo_riesgo") == "1"
+        try:
+            try:
+                tope = int(escrito["perfil_tope_diario_dm"])
+            except ValueError:
+                tope = -1
+            if tope not in config.OPCIONES["perfil_tope_diario_dm"]:
+                raise ValueError("elige uno de los botones del máximo de mensajes privados del perfil (500, 750 o "
+                                 "1000 al día).")
+            # Solo al subir a 750 o 1000: si ya estaba elegido, guardar otros ajustes no vuelve a pedir la casilla.
+            if tope in TOPES_PERFIL_RIESGO and tope != cfg["perfil_tope_diario_dm"] and not riesgo:
+                raise ValueError(f"para subir el perfil a {tope} mensajes al día marca la casilla «Entiendo el riesgo». "
+                                 "Con tantos mensajes a gente que no es tu amiga, Facebook puede bloquear los "
+                                 "mensajes del perfil unos días.")
+            try:
+                desborde = int(escrito["perfil_tope_diario_desborde"] or 0)
+            except ValueError:
+                raise ValueError("«Máximo de respuestas de desborde al día» tiene que ser un número.") from None
+            minimo, maximo = config.RANGOS["perfil_tope_diario_desborde"]
+            if not minimo <= desborde <= maximo:
+                raise ValueError(f"«Máximo de respuestas de desborde al día» tiene que estar entre {minimo} y {maximo}.")
+            if not config._franja_valida(escrito["perfil_descanso"]):
+                raise ValueError("el descanso diario necesita una hora de inicio y otra de fin distintas "
+                                 "(por ejemplo, de 02:00 a 06:00).")
+            if not config._zona_valida(escrito["perfil_zona"]):
+                raise ValueError(f"«{escrito['perfil_zona']}» no es una zona horaria conocida. Escríbela como "
+                                 "America/Denver o Europe/Madrid.")
+            nuevos = {**escrito, "perfil_tope_diario_dm": tope, "perfil_tope_diario_desborde": desborde}
+            for clave, valor in nuevos.items():
+                config.validar(clave, valor)
+        except (ValueError, config.ErrorConfig) as e:
+            return ver_ajustes_(request, conn, {**cfg, **escrito}, codigo=400, canal=PERFIL, error=str(e))
+        for clave, valor in nuevos.items():
+            config.guardar(conn, clave, valor)
+        if cfg["perfil_modo_prueba"] != nuevos["perfil_modo_prueba"]:
+            with conn:
+                _evento_canal(conn, PERFIL, "modo_prueba",
+                              "modo de prueba del perfil " + ("puesto" if nuevos["perfil_modo_prueba"] else "quitado"))
+        return ver_ajustes_(request, conn, config.leer_todo(conn), canal=PERFIL, guardado=True)
 
     @app.post("/ajustes", response_class=HTMLResponse)
     async def guardar_ajustes(request: Request, conn=Depends(conexion)):
@@ -1234,10 +1432,11 @@ def crear_app() -> FastAPI:
                          "ultimo_error", "recibido_en", "actualizado_en")
 
     def filas_registro(conn: sqlite3.Connection, estado: str | None, limite: int | None = 500,
-                       buscar: str = "") -> list:
-        """Filas del Registro (comentarios), lo más reciente arriba. `buscar`: en el nombre, el comentario o el id."""
-        sql = (f"SELECT {', '.join('c.' + k for k in COLUMNAS_REGISTRO)}, c.user_id, c.dm_en, p.enlace AS enlace "
-               "FROM comentarios c LEFT JOIN publicaciones p ON p.id = c.post_id")
+                       buscar: str = "", canal: Canal = PAGINA) -> list:
+        """Filas del Registro (comentarios) del canal, lo más reciente arriba. `buscar`: en el nombre, el comentario
+        o el id."""
+        sql = (f"SELECT {', '.join('c.' + k for k in COLUMNAS_REGISTRO)}, c.user_id, c.dm_en, p.enlace AS enlace, "
+               "c.plataforma FROM comentarios c LEFT JOIN publicaciones p ON p.id = c.post_id")
         params: list = []
         filtro_buscar = ""
         if buscar:
@@ -1246,16 +1445,18 @@ def crear_app() -> FastAPI:
             params_buscar = [patron, patron, buscar, buscar]
         else:
             params_buscar = []
+        params.append(canal.plataforma)
         if estado == PENDIENTES:  # quien aún no ha recibido su mensaje, en el orden en que llegó
-            sql += f" WHERE c.estado IN {SIN_MENSAJE}{filtro_buscar} ORDER BY c.recibido_en ASC"
+            sql += f" WHERE c.plataforma = ? AND c.estado IN {SIN_MENSAJE}{filtro_buscar} ORDER BY c.recibido_en ASC"
             params += params_buscar
         elif estado == ATENDER:  # a quien el bot no pudo escribir: lo más reciente arriba
             # Los mismos 7 días que cuenta Inicio («N personas necesitan atención (últimos 7 días)»).
-            sql += f" WHERE {SQL_ATENDER_UNO} AND c.recibido_en >= ?{filtro_buscar} ORDER BY c.recibido_en DESC"
+            sql += (f" WHERE c.plataforma = ? AND {SQL_ATENDER_UNO} AND c.recibido_en >= ?{filtro_buscar} "
+                    "ORDER BY c.recibido_en DESC")
             params.append((ahora() - timedelta(days=7)).isoformat(timespec="seconds"))
             params += params_buscar
         else:
-            sql += " WHERE 1=1"
+            sql += " WHERE c.plataforma = ?"
             if estado:
                 sql += " AND c.estado = ?"
                 params.append(estado)
@@ -1267,18 +1468,25 @@ def crear_app() -> FastAPI:
 
     @app.get("/registro", response_class=HTMLResponse)
     def registro(request: Request, estado: str | None = None, buscar: str = "", conn=Depends(conexion)):
+        canal = canal_de(request)
         buscar = buscar.strip()[:100]
-        cuentas = {e: n for e, n in conn.execute("SELECT estado, COUNT(*) FROM comentarios GROUP BY estado")}
+        cuentas = {e: n for e, n in conn.execute("SELECT estado, COUNT(*) FROM comentarios WHERE plataforma = ? "
+                                                 "GROUP BY estado", (canal.plataforma,))}
         # Todos los estados de CONTRATOS §2, en orden, aunque aún no haya ninguno (y los raros que hubiera, al final).
         estados = [(e, cuentas.get(e, 0)) for e in ESTADOS_COMENTARIO] + \
                   [(e, n) for e, n in sorted(cuentas.items()) if e not in ESTADOS_COMENTARIO]
         cfg = config.leer_todo(conn)
-        modo = (conn.execute("SELECT modo FROM estado_bot WHERE id = 1").fetchone() or [""])[0]
-        espera = ("El bot está en pausa: seguirá cuando pulses «Reanudar»." if cfg["orden_pausa"] or modo == "pausado" else
-                  "El bot está apagado: seguirá cuando lo enciendas." if cfg["apagado"] else
-                  "El bot está parado o esperando: seguirá cuando vuelva a trabajar." if modo in MODOS_PARADO else "")
+        modo = (conn.execute("SELECT modo FROM estado_bot WHERE id = ?", (canal.fila_estado,)).fetchone() or [""])[0]
+        bot = "El perfil" if canal is PERFIL else "El bot"
+        parados = MODOS_ESPERA_PERFIL if canal is PERFIL else MODOS_PARADO
+        espera = (f"{bot} está en pausa: seguirá cuando pulses «Reanudar»."
+                  if cfg[clave_canal(canal, "orden_pausa")] or modo == "pausado" else
+                  f"{bot} está apagado: seguirá cuando lo enciendas." if cfg[clave_canal(canal, "apagado")] else
+                  f"{bot} está parado o esperando: seguirá cuando vuelva a trabajar." if modo in parados else
+                  f"{bot} está en su descanso diario: seguirá al acabar." if modo == "descansando" else "")
         q = request.query_params
-        return pagina(request, "registro.html", conn, filas=filas_registro(conn, estado or None, buscar=buscar),
+        return pagina(request, "registro.html", conn,
+                      filas=filas_registro(conn, estado or None, buscar=buscar, canal=canal),
                       estados=estados, filtro=estado or "", buscar=buscar, espera_bot=espera,
                       hecho=q.get("hecho", ""), fallo=q.get("fallo", ""))
 
@@ -1299,43 +1507,64 @@ def crear_app() -> FastAPI:
             log.warning("procesar.reintentar aún no está disponible")
             return RedirectResponse("/registro?estado=fallido&fallo=no-disponible", status_code=303)
         if hecho is False:
+            if dm_en_el_aire(conn, comment_id):  # perfil: reenviarlo podría ser un DM doble (procesar.reintentar)
+                return RedirectResponse("/registro?estado=fallido&fallo=dm-incierto", status_code=303)
             return RedirectResponse("/registro?estado=fallido&fallo=no-se-pudo", status_code=303)
         return RedirectResponse("/registro?estado=fallido&hecho=reintentar", status_code=303)
 
+    def dm_en_el_aire(conn: sqlite3.Connection, comment_id: str) -> bool:
+        """¿Es un fallido de un canal donde reenviar el DM no es seguro (el perfil), con el DM sin confirmar? Lo mismo
+        que decide `procesar.reintentar`: ese no se reintenta y el panel dice «míralo en el chat»."""
+        from bot import procesar
+        from bot.canal import de_plataforma
+
+        c = conn.execute("SELECT estado, motivo, dm_en, plataforma FROM comentarios WHERE id = ?",
+                         (comment_id,)).fetchone()
+        return bool(c) and c["estado"] == "fallido" and not de_plataforma(c["plataforma"]).reintento_dm_seguro \
+            and not c["dm_en"] and c["motivo"] == procesar.DM_INCIERTO
+
     @app.get("/registro.csv")
-    def registro_csv(estado: str | None = None, buscar: str = "", conn=Depends(conexion)):
+    def registro_csv(request: Request, estado: str | None = None, buscar: str = "", conn=Depends(conexion)):
         salida = io.StringIO()
         w = csv.writer(salida, quoting=csv.QUOTE_ALL)  # #31: el «;» no parte celdas
         w.writerow(COLUMNAS_REGISTRO)
-        for f in filas_registro(conn, estado or None, limite=None, buscar=buscar.strip()[:100]):
+        for f in filas_registro(conn, estado or None, limite=None, buscar=buscar.strip()[:100],
+                                canal=canal_de(request)):
             w.writerow([_celda(f[k]) for k in COLUMNAS_REGISTRO])
         return Response("\ufeff" + salida.getvalue(), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="registro-bot.csv"'})
 
     # ------------------------------------------------------------ leads (§17, D38–D39)
 
-    def filas_leads(conn: sqlite3.Connection, filtro: str, limite: int | None = 1000) -> list[sqlite3.Row]:
-        """`limite`: la página enseña los 1000 últimos; el archivo para Excel los lleva todos (limite=None)."""
-        donde = {"sin_hablar": " WHERE l.hablado_en IS NULL", "hablados": " WHERE l.hablado_en IS NOT NULL"}.get(filtro, "")
+    def filas_leads(conn: sqlite3.Connection, filtro: str, limite: int | None = 1000,
+                    canal: Canal = PAGINA) -> list[sqlite3.Row]:
+        """`limite`: la página enseña los 1000 últimos; el archivo para Excel los lleva todos (limite=None). Solo los
+        leads del canal. Una publicación del perfil sin enlace guardado no se inventa (su id lleva «perfil:»)."""
+        donde = {"sin_hablar": " AND l.hablado_en IS NULL", "hablados": " AND l.hablado_en IS NOT NULL"}.get(filtro, "")
         return conn.execute(
-            "SELECT l.*, COALESCE(p.enlace, CASE WHEN l.post_id IS NOT NULL THEN 'https://www.facebook.com/' || l.post_id "
-            "END) AS publicacion_url FROM leads l LEFT JOIN publicaciones p ON p.id = l.post_id" + donde +
-            " ORDER BY l.creado_en DESC" + (f" LIMIT {int(limite)}" if limite else "")).fetchall()
+            "SELECT l.*, COALESCE(p.enlace, CASE WHEN l.post_id IS NOT NULL AND l.post_id NOT LIKE 'perfil:%' "
+            "THEN 'https://www.facebook.com/' || l.post_id END) AS publicacion_url FROM leads l "
+            "LEFT JOIN publicaciones p ON p.id = l.post_id WHERE l.plataforma = ?" + donde +
+            " ORDER BY l.creado_en DESC" + (f" LIMIT {int(limite)}" if limite else ""), (canal.plataforma,)).fetchall()
 
     @app.get("/leads", response_class=HTMLResponse)
     def ver_leads(request: Request, filtro: str = "", conn=Depends(conexion)):
         from bot import conversacion, leads
 
-        cuentas = {k: conn.execute(sql).fetchone()[0] for k, sql in (
-            ("todos", "SELECT COUNT(*) FROM leads"),
-            ("sin_hablar", "SELECT COUNT(*) FROM leads WHERE hablado_en IS NULL"),
-            ("hablados", "SELECT COUNT(*) FROM leads WHERE hablado_en IS NOT NULL"))}
+        canal = canal_de(request)
+        plat = (canal.plataforma,)
+        cuentas = {k: conn.execute(sql, plat).fetchone()[0] for k, sql in (
+            ("todos", "SELECT COUNT(*) FROM leads WHERE plataforma = ?"),
+            ("sin_hablar", "SELECT COUNT(*) FROM leads WHERE plataforma = ? AND hablado_en IS NULL"),
+            ("hablados", "SELECT COUNT(*) FROM leads WHERE plataforma = ? AND hablado_en IS NOT NULL"))}
         personas = conn.execute(
             "SELECT k.*, (SELECT MAX(m.creado_en) FROM mensajes m WHERE m.user_id = k.user_id AND m.de = 'persona') "
-            "AS ultimo_mensaje FROM contactos k WHERE k.humano = 1 AND k.telefono IS NULL ORDER BY ultimo_mensaje DESC"
-        ).fetchall()
-        etapas = {e: n for e, n in conn.execute("SELECT etapa, COUNT(*) FROM contactos GROUP BY etapa")}
-        return pagina(request, "leads.html", conn, filas=filas_leads(conn, filtro), filtro=filtro, cuentas=cuentas,
+            "AS ultimo_mensaje FROM contactos k WHERE k.plataforma = ? AND k.humano = 1 AND k.telefono IS NULL "
+            "ORDER BY ultimo_mensaje DESC", plat).fetchall()
+        etapas = {e: n for e, n in conn.execute("SELECT etapa, COUNT(*) FROM contactos WHERE plataforma = ? "
+                                                "GROUP BY etapa", plat)}
+        return pagina(request, "leads.html", conn, filas=filas_leads(conn, filtro, canal=canal), filtro=filtro,
+                      cuentas=cuentas,
                       personas=personas, etapas=etapas, NOMBRES_ETAPA=conversacion.ETAPAS,
                       legible=leads.telefono_legible, webhook=bool(config.leer(conn, "webhook_leads")))
 
@@ -1362,12 +1591,12 @@ def crear_app() -> FastAPI:
         return RedirectResponse("/leads", status_code=303)
 
     @app.get("/leads.csv")
-    def leads_csv(filtro: str = "", conn=Depends(conexion)):
+    def leads_csv(request: Request, filtro: str = "", conn=Depends(conexion)):
         salida = io.StringIO()
         w = csv.writer(salida, quoting=csv.QUOTE_ALL)  # #31: el «;» no parte celdas
         campos = ("creado_en", "usuario", "user_id", "telefono", "publicacion_url", "hablado_en", "vendedor")
         w.writerow(["fecha", "nombre_facebook", "id_facebook", "telefono", "publicacion", "ya_hablado", "vendedor"])
-        for f in filas_leads(conn, filtro, limite=None):
+        for f in filas_leads(conn, filtro, limite=None, canal=canal_de(request)):
             w.writerow([_celda(f[k]) for k in campos])
         return Response("\ufeff" + salida.getvalue(), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="leads-bot.csv"'})
@@ -1376,6 +1605,7 @@ def crear_app() -> FastAPI:
 
     @app.get("/publicaciones", response_class=HTMLResponse)
     def publicaciones(request: Request, conn=Depends(conexion)):
+        canal = canal_de(request)
         filas = conn.execute(
             "SELECT p.*, COUNT(c.id) AS comentarios, "
             "COALESCE(SUM(c.estado = 'completado'), 0) AS completados, "
@@ -1383,18 +1613,21 @@ def crear_app() -> FastAPI:
             "COALESCE(SUM(c.estado = 'completado_desborde'), 0) AS desbordes, "
             "COALESCE(SUM(c.estado = 'fallido'), 0) AS fallidos, "
             "COALESCE(SUM(c.estado IN ('pendiente', 'reintentar', 'dm_enviado')), 0) AS en_cola "
-            "FROM publicaciones p LEFT JOIN comentarios c ON c.post_id = p.id "
-            "GROUP BY p.id ORDER BY p.primera_vez DESC, p.id DESC LIMIT 500"
+            "FROM publicaciones p LEFT JOIN comentarios c ON c.post_id = p.id WHERE p.plataforma = ? "
+            "GROUP BY p.id ORDER BY p.primera_vez DESC, p.id DESC LIMIT 500", (canal.plataforma,)
         ).fetchall()
         return pagina(request, "publicaciones.html", conn, filas=filas,
                       hecho=request.query_params.get("hecho", ""))
 
     @app.post("/publicaciones/{post_id}/activa")
-    def publicacion_activa(post_id: str, activa: str = Form("1"), conn=Depends(conexion)):
-        """Interruptor: con la publicación desactivada, el bot no atiende sus comentarios nuevos."""
+    def publicacion_activa(request: Request, post_id: str, activa: str = Form("1"), vista: str = Form(""),
+                           conn=Depends(conexion)):
+        """Interruptor: con la publicación desactivada, el bot no atiende sus comentarios nuevos. Solo sobre las
+        publicaciones del canal elegido (las del perfil llevan «perfil:» y nacen desactivadas)."""
+        k = canal_pedido(request, vista)
         with conn:
-            n = conn.execute("UPDATE publicaciones SET activa = ? WHERE id = ?",
-                             (1 if activa == "1" else 0, post_id)).rowcount
+            n = conn.execute("UPDATE publicaciones SET activa = ? WHERE id = ? AND plataforma = ?",
+                             (1 if activa == "1" else 0, post_id, k.plataforma)).rowcount
         if not n:
             return Response("Esa publicación no existe.", status_code=404, media_type="text/plain; charset=utf-8")
         return RedirectResponse("/publicaciones?hecho=" + ("activada" if activa == "1" else "desactivada"),

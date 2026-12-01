@@ -3,6 +3,7 @@
 {% block titulo %}Ajustes{% endblock %}
 {% block contenido %}
 <div class="estrecho-ajustes">
+{% if canal is defined and canal == 'perfil' %}{% include "_ajustes_perfil.html" %}{% else %}
 <div class="encabezado">
   <div>
     <h1>Ajustes</h1>
@@ -129,5 +130,6 @@
     <button class="boton boton-secundario">{{ c.icono('candado') }}<span>Salir</span></button>
   </form>
 </section>
+{% endif %}
 </div>
 {% endblock %}

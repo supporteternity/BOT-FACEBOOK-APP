@@ -1,0 +1,87 @@
+{#- Ajustes con el selector en «Perfil» (P5-A). Lo incluye ajustes.html. Solo las claves propias del perfil; lo
+    compartido (enlace, palabras, leads…) se cambia con «Página». perfil_publicaciones y perfil_bandeja no se enseñan:
+    los fijó el dueño («activadas» y «todos»). -#}
+{% import "_comun.html" as c with context %}
+{%- set franja = (cfg.perfil_descanso or '').split('-') + ['', ''] -%}
+<div class="encabezado">
+  <div>
+    <h1>Ajustes del perfil</h1>
+    <p>Cómo trabaja el perfil personal de Facebook. Los cambios se aplican en la siguiente vuelta del perfil.</p>
+  </div>
+</div>
+
+{% if error %}
+<div class="aviso aviso-rojo" role="alert">{{ c.icono('alerta') }}<div><h2>No se ha guardado</h2><p>{{ error[:1] | upper }}{{ error[1:] }}</p></div></div>
+{% endif %}
+{% if guardado %}
+<div class="aviso aviso-verde" role="status">{{ c.icono('check') }}<div><h2>Guardado</h2><p>El perfil lo usará en su siguiente vuelta.</p></div></div>
+{% endif %}
+
+<form method="post" action="/ajustes/perfil" class="ajustes" data-vigilar>
+  <section class="tarjeta" aria-labelledby="t-tope-perfil">
+    <h2 id="t-tope-perfil">Mensajes privados</h2>
+    <fieldset class="campo" id="tope-perfil">
+      <legend>Máximo de mensajes privados al día (perfil)</legend>
+      {%- set TEXTOS_TOPE = {500: 'El ritmo más seguro para un perfil personal.', 750: 'Más riesgo: Facebook puede bloquear los mensajes del perfil unos días.', 1000: 'Mucho riesgo y casi el máximo posible con ritmo humano. Solo con una cuenta antigua y sin avisos.'} %}
+      <div class="opciones-tarjeta">
+        {%- for valor in topes_perfil %}
+        <label class="opcion{{ ' opcion-riesgo' if valor in topes_riesgo else '' }}"><input type="radio" name="perfil_tope_diario_dm" value="{{ valor }}" {% if cfg.perfil_tope_diario_dm|string == valor|string %}checked{% endif %}>
+          <span class="opcion-titulo">{{ '{:,}'.format(valor).replace(',', '.') }} al día{% if loop.first %} <span class="etiqueta tono-verde">Recomendado</span>{% else %} <span class="etiqueta tono-rojo">Más riesgo</span>{% endif %}</span>
+          <span class="opcion-texto">{{ TEXTOS_TOPE.get(valor, '') }}</span></label>
+        {%- endfor %}
+      </div>
+      <label class="casilla-riesgo"><input type="checkbox" name="entiendo_riesgo" value="1">
+        <span><strong>Entiendo el riesgo.</strong> Hace falta marcarla para subir a 750 o 1000 al día.</span></label>
+      <p class="ayuda">Durante el calentamiento el tope real es más bajo, elijas lo que elijas: <strong>100 al día la primera semana y 250 la segunda</strong>, contando desde el primer mensaje privado del perfil. Después, el que elijas aquí. {% if calentamiento %}Ahora: {{ calentamiento.texto }}.{% endif %}</p>
+    </fieldset>
+    <div class="campo">
+      <label class="interruptor"><input type="checkbox" name="perfil_desborde" value="1" {% if cfg.perfil_desborde %}checked{% endif %}>
+        <span>Modo desborde: nunca dejar a nadie esperando<span class="ayuda">Si no hay hueco para el mensaje privado (se llegó al máximo del día o Facebook frenó al perfil), el perfil contesta en el comentario pidiendo que le escriban «INFO», y a quien escribe le manda la información.</span></span></label>
+    </div>
+    <div class="campo">
+      <label for="tope-desborde-perfil">Máximo de respuestas de desborde al día</label>
+      <input id="tope-desborde-perfil" class="corto" type="number" min="0" max="1000" name="perfil_tope_diario_desborde" value="{{ cfg.perfil_tope_diario_desborde }}" inputmode="numeric">
+      <p class="ayuda">Entre 0 y 1000. Salen despacio, con pausas, para que Facebook no las tome por spam.</p>
+    </div>
+  </section>
+
+  <section class="tarjeta" aria-labelledby="t-descanso">
+    <h2 id="t-descanso">Descanso diario</h2>
+    <div class="campo campo-franja">
+      <label for="descanso-desde">Desde</label>
+      <input id="descanso-desde" class="corto" type="time" name="descanso_desde" value="{{ franja[0] }}" required>
+      <label for="descanso-hasta">hasta</label>
+      <input id="descanso-hasta" class="corto" type="time" name="descanso_hasta" value="{{ franja[1] }}" required>
+    </div>
+    <p class="ayuda">Cada noche el perfil descansa unas horas, como una persona: no escribe a nadie. Los comentarios de esas horas esperan y se atienden al acabar.</p>
+    <div class="campo">
+      <label for="zona-perfil">Zona horaria del descanso</label>
+      <input id="zona-perfil" name="perfil_zona" value="{{ cfg.perfil_zona }}" list="zonas-perfil" autocomplete="off" spellcheck="false">
+      <datalist id="zonas-perfil">
+        {%- for z in ['America/Denver', 'America/Phoenix', 'America/Los_Angeles', 'America/Chicago', 'America/New_York', 'America/Mexico_City', 'America/Bogota', 'America/Lima', 'America/Argentina/Buenos_Aires', 'Europe/Madrid'] %}
+        <option value="{{ z }}">{% endfor %}
+      </datalist>
+      <p class="ayuda">La hora del dueño, por ejemplo America/Denver (Utah).</p>
+    </div>
+  </section>
+
+  <section class="tarjeta" id="modo-prueba" aria-labelledby="t-prueba-perfil">
+    <h2 id="t-prueba-perfil">Pruebas</h2>
+    <div class="campo">
+      <label class="interruptor interruptor-ambar"><input type="checkbox" name="perfil_modo_prueba" value="1" {% if cfg.perfil_modo_prueba %}checked{% endif %}>
+        <span>Modo de prueba del perfil<span class="ayuda">El perfil solo escribe a los usuarios de prueba de abajo. Al resto le apunta en el Registro lo que habría enviado, sin escribirle.</span></span></label>
+    </div>
+    <div class="campo">
+      <label for="usuarios-prueba-perfil">Usuarios de prueba del perfil</label>
+      <textarea id="usuarios-prueba-perfil" name="perfil_usuarios_prueba" rows="3" placeholder="100012345678901" spellcheck="false">{{ cfg.perfil_usuarios_prueba | join('\n') }}</textarea>
+      <p class="ayuda">Uno por línea: el número de la cuenta de Facebook (o su alias). Para saberlo, comenta una vez con esa cuenta en una publicación del perfil y míralo en el <a href="/registro">Registro</a> («id de Facebook», sin «perfil:»).</p>
+    </div>
+  </section>
+
+  <p class="nota-correo tenue">{{ c.icono('info') }}<span>El enlace de tu página, los textos, las palabras ofensivas y los correos de leads son los mismos para la Página y el perfil: se cambian eligiendo «Página» arriba.</span></p>
+
+  <div class="barra-guardar">
+    <span class="estado-cambios" aria-live="polite"><span class="sin-cambios">Sin cambios pendientes</span><span class="hay-cambios">Tienes cambios sin guardar</span></span>
+    <button data-ocupado="Guardando…">{{ c.icono('check') }}<span>Guardar ajustes del perfil</span></button>
+  </div>
+</form>

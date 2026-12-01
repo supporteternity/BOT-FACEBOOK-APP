@@ -67,6 +67,15 @@ class Freno:
         hasta = _fecha(e["frenado_hasta"]) if e["frenado_hasta"] else None
         return Resultado(e["modo"], hasta)
 
+    def poner(self, modo: str, ahora: datetime, mensaje: str, evento: str, detalle: str,
+              hasta: datetime | None = None) -> None:
+        """Pone el bot en `modo` y apunta el evento, juntos (lo usan `procesar` y `trabajador`)."""
+        from bot import db
+
+        with db.junto(self.conn):
+            self._evento(evento, detalle, ahora)
+            self._poner_modo(modo, hasta, mensaje)
+
     def reanudar_manual(self, ahora: datetime) -> None:
         """Una persona pulsa «Reanudar» en el panel (tras resolver lo que paró al bot)."""
         with self.conn:

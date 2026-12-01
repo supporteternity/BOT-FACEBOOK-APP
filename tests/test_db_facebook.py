@@ -4,9 +4,9 @@ comment_id."""
 import sqlite3
 
 import pytest
+from conftest import AHORA, PAGINA, iso
 
 from bot import db
-from conftest import AHORA, PAGINA, iso
 
 POST, OTRO_POST = f"{PAGINA}_1", f"{PAGINA}_2"
 
@@ -35,11 +35,14 @@ def test_la_migracion_crea_las_tablas_del_contrato(conn):
     assert _columnas(conn, "comentarios") == {
         "id", "post_id", "user_id", "nombre", "texto", "plataforma", "comentado_en", "recibido_en", "estado", "motivo",
         "intentos", "listo_desde", "codigo_error", "ultimo_error", "dm_texto_id", "publica_texto_id", "dm_en",
-        "publica_en", "actualizado_en"}
+        "publica_en", "actualizado_en", "es_respuesta"}
     assert _columnas(conn, "avisos_meta") == {"id", "recibido_en", "campo", "resumen", "firma_ok"}
     for tabla in ("contactos", "comentarios", "mensajes", "leads"):
         assert "plataforma" in _columnas(conn, tabla), tabla
-    assert "procesado" in _columnas(conn, "mensajes")
+    assert {"procesado", "mid"} <= _columnas(conn, "mensajes")
+    # Decisiones tras la fase 1: acciones.post_id; fuera lo de seguidores de TikTok.
+    assert "post_id" in _columnas(conn, "acciones") and not {"reel_id", "seguidor"} & _columnas(conn, "acciones")
+    assert not {"te_sigue", "sigue_mirado_en"} & _columnas(conn, "contactos")
     assert "post_id" in _columnas(conn, "leads") and "reel_id" not in _columnas(conn, "leads")
     assert "post_origen" in _columnas(conn, "contactos") and "reel_origen" not in _columnas(conn, "contactos")
     indices = {f[0] for f in conn.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}

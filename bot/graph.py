@@ -1,19 +1,77 @@
-"""Cliente síncrono de la Graph API de Meta (CONTRATOS.md §3). ESQUELETO: lo implementa la fase 2.
+"""Cliente síncrono de la Graph API de Meta (CONTRATOS.md §3).
 
-- Base: `https://graph.facebook.com/{version}`. El token va en la cabecera `Authorization: Bearer`, nunca en la URL.
-- Los errores se clasifican siempre por código y subcódigo, nunca por el texto. Orden: no_respondible,
-  destinatario_restringido, token_invalido, limite y permisos (excluyentes entre sí).
+Lógica de referencia: `src/graph.ts` de lakpriya1s/hushreply (AGPL-3.0); el código es propio.
+
+- Base: `https://graph.facebook.com/{version}`. El token va en la cabecera `Authorization: Bearer`, nunca en la URL,
+  y nunca sale en `detalle`, en los logs ni en los mensajes de error.
+- Los errores se clasifican siempre por código y subcódigo, nunca por el texto (Meta lo traduce). Las propiedades
+  son excluyentes y se miran en este orden: no_respondible, destinatario_restringido, token_invalido, limite,
+  permisos y temporal. Un error que no encaja en ninguna es «otro» (`clase == "otro"`).
+- `ErrorRed`: timeout, fallo de conexión o respuesta cortada. `quiza_enviado` dice si la petición pudo llegar a Meta
+  (un timeout de lectura sí; un fallo al conectar no).
 """
 
 from __future__ import annotations
 
+import re
+from typing import Self
+
 import httpx
 
-VERSION_POR_DEFECTO = "v27.0"
+from bot import config
+
+VERSION_POR_DEFECTO = config.GRAPH_VERSION_POR_DEFECTO
+BASE = "https://graph.facebook.com"
+# Ids de Meta: cifras y «_» («PAGEID_POSTID»). Cualquier otra cosa no se pone en una ruta de la API.
+_ID = re.compile(r"^[0-9A-Za-z_\-]{1,100}$")
+_VERSION = re.compile(r"^v\d{1,3}\.\d{1,2}$")
 
 
 class ErrorRed(Exception):
     """Timeout, error de conexión o sin respuesta de Meta."""
+
+    codigo = "red"
+    clase = "temporal"
+
+    def __init__(self, mensaje: str, quiza_enviado: bool = True):
+        super().__init__(mensaje)
+        self.mensaje = mensaje
+        self.quiza_enviado = quiza_enviado
+
+    @property
+    def detalle(self) -> str:
+        return f"red: {self.mensaje}"
+
+
+class SinSecretos(RuntimeError):
+    """Faltan META_PAGE_ID o META_PAGE_TOKEN en el `.env` (o GRAPH_VERSION no es válida)."""
+
+
+# (code, subcode); `None` en subcode = cualquiera.
+_NO_RESPONDIBLE = {(10900, None), (100, 2534025), (100, 2534014)}
+_RESTRINGIDO_CODIGOS = {10903, 551}
+_RESTRINGIDO_SUBCODIGOS = {1893049}
+# Código 10 con estos subcódigos = la persona no acepta mensajes (2018108) o está fuera de la ventana de mensajes
+# (2018278): es de esa persona, no de permisos de la Página.
+_RESTRINGIDO_PARES = {(10, 2018108), (10, 2018278)}
+_TOKEN = {190, 102}
+# 613/4/32: demasiadas llamadas; 17: límite de la cuenta; 368: bloqueado temporalmente por conducta (spam);
+# 80001–80014: límites de uso por Página/app (Business Use Case rate limits).
+_LIMITE = {613, 4, 32, 17, 368, *range(80001, 80015)}
+# 200–299: familia de permisos de Meta (200 sin permiso, 230 falta pages_messaging…).
+_PERMISOS_CODIGOS = {10904, 3, 10, *range(200, 300)}
+_PERMISOS_PARES = {(100, 33)}
+_TEMPORAL_CODIGOS = {1, 2}
+
+
+def _entero(valor) -> int | None:
+    if isinstance(valor, bool):
+        return None
+    if isinstance(valor, int):
+        return valor
+    if isinstance(valor, str) and valor.strip().lstrip("-").isdigit():
+        return int(valor.strip())
+    return None
 
 
 class GraphError(Exception):
@@ -22,84 +80,222 @@ class GraphError(Exception):
     Atributos: status: int; code: int | None; subcode: int | None; mensaje: str.
     Propiedades de clasificación (excluyentes; ver CONTRATOS.md §3):
     - no_respondible: 10900 | 100/2534025 | 100/2534014
-    - destinatario_restringido: 10903 | 551 | subcode 1893049 | 10/2018108
-    - permisos: 200 | 10904 | 3 | 10 | 100/33 (y no destinatario_restringido)
-    - limite: 613 | 4 | 32
+    - destinatario_restringido: 10903 | 551 | subcode 1893049 | 10/2018108 | 10/2018278
     - token_invalido: status 401 | 190 | 102
+    - limite: 613 | 4 | 32 | 17 | 368 | 80001–80014
+    - permisos: 200–299 | 10904 | 3 | 10 | 100/33 (y no destinatario_restringido)
     - temporal: status >= 500 o code 1/2 (y ninguno de los anteriores)
     - detalle: "status=… code=… subcode=…: mensaje"
     - codigo: "code/subcode" para guardar en codigo_error
     """
 
-    status: int
-    code: int | None
-    subcode: int | None
-    mensaje: str
+    def __init__(self, mensaje: str, status: int, code: int | None = None, subcode: int | None = None):
+        super().__init__(mensaje)
+        self.mensaje = mensaje
+        self.status = status
+        self.code = code
+        self.subcode = subcode
+
+    @property
+    def clase(self) -> str:
+        """La única clase que le toca, en el orden del contrato."""
+        c, s = self.code, self.subcode
+        if (c, None) in _NO_RESPONDIBLE or (c, s) in _NO_RESPONDIBLE:
+            return "no_respondible"
+        if c in _RESTRINGIDO_CODIGOS or s in _RESTRINGIDO_SUBCODIGOS or (c, s) in _RESTRINGIDO_PARES:
+            return "destinatario_restringido"
+        if self.status == 401 or c in _TOKEN:
+            return "token_invalido"
+        if c in _LIMITE:
+            return "limite"
+        if c in _PERMISOS_CODIGOS or (c, s) in _PERMISOS_PARES:
+            return "permisos"
+        if self.status >= 500 or c in _TEMPORAL_CODIGOS:
+            return "temporal"
+        return "otro"
 
     @property
     def no_respondible(self) -> bool:
-        raise NotImplementedError
+        return self.clase == "no_respondible"
 
     @property
     def destinatario_restringido(self) -> bool:
-        raise NotImplementedError
+        return self.clase == "destinatario_restringido"
 
     @property
     def permisos(self) -> bool:
-        raise NotImplementedError
+        return self.clase == "permisos"
 
     @property
     def limite(self) -> bool:
-        raise NotImplementedError
+        return self.clase == "limite"
 
     @property
     def token_invalido(self) -> bool:
-        raise NotImplementedError
+        return self.clase == "token_invalido"
 
     @property
     def temporal(self) -> bool:
-        raise NotImplementedError
+        return self.clase == "temporal"
 
     @property
     def detalle(self) -> str:
-        raise NotImplementedError
+        code = "?" if self.code is None else self.code
+        subcode = "-" if self.subcode is None else self.subcode
+        return f"status={self.status} code={code} subcode={subcode}: {self.mensaje}"
 
     @property
     def codigo(self) -> str:
-        raise NotImplementedError
+        """«code/subcode» («100/33»); solo «code» si no hay subcódigo; «http<status>» si Meta no dio código."""
+        if self.code is None:
+            return f"http{self.status}" if self.subcode is None else f"?/{self.subcode}"
+        return f"{self.code}/{self.subcode}" if self.subcode is not None else str(self.code)
 
 
 class Graph:
     def __init__(self, page_id: str, token: str, version: str = VERSION_POR_DEFECTO,
                  transport: httpx.BaseTransport | None = None, timeout: float = 15.0):
         """Cliente para una Página. `transport`: httpx.MockTransport en los tests (Graph falso)."""
-        raise NotImplementedError
+        if not page_id or not _ID.match(str(page_id)):
+            raise SinSecretos("META_PAGE_ID no es un id de Página válido")
+        if not token or any(c.isspace() for c in token):
+            raise SinSecretos("META_PAGE_TOKEN vacío o no válido")
+        if not _VERSION.match(version or ""):
+            raise SinSecretos(f"GRAPH_VERSION no válida: {version!r} (ejemplo: v27.0)")
+        self.page_id = str(page_id)
+        self.version = version
+        self._token = token
+        self._cliente = httpx.Client(
+            base_url=f"{BASE}/{version}", transport=transport,
+            timeout=httpx.Timeout(timeout, connect=min(timeout, 10.0)),
+            headers={"Authorization": f"Bearer {token}", "User-Agent": "bot-facebook"},
+            follow_redirects=False)
+
+    def __repr__(self) -> str:
+        return f"Graph(page_id={self.page_id!r}, version={self.version!r}, token=***)"
+
+    def cerrar(self) -> None:
+        self._cliente.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_):
+        self.cerrar()
+
+    # ------------------------------------------------------------ llamada
+
+    def _limpio(self, texto: str) -> str:
+        """Nunca el token en un mensaje (por si Meta o httpx lo repitieran)."""
+        return texto.replace(self._token, "***") if self._token else texto
+
+    def _llamar(self, metodo: str, ruta: str, cuerpo: dict | None = None, params: dict | None = None) -> dict:
+        try:
+            r = self._cliente.request(metodo, ruta, json=cuerpo, params=params)
+        except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+            raise ErrorRed(self._limpio(f"{type(e).__name__}: {e}")[:300], quiza_enviado=False) from None
+        except (httpx.TimeoutException, httpx.TransportError) as e:
+            raise ErrorRed(self._limpio(f"{type(e).__name__}: {e}")[:300], quiza_enviado=True) from None
+        if 300 <= r.status_code < 400:  # no se siguen redirecciones: no se sabe qué pasó con la petición
+            raise ErrorRed(f"redirección HTTP {r.status_code}", quiza_enviado=True)
+        texto = r.text
+        try:
+            datos = r.json() if texto.strip() else {}
+        except ValueError:  # Meta (o un proxy) devolvió HTML o texto
+            datos = None
+        if not isinstance(datos, dict):
+            datos = {"raw": texto[:300]} if datos is None else {"datos": datos}
+        error = datos.get("error")
+        if r.status_code >= 400 or error is not None:
+            error = error if isinstance(error, dict) else {}
+            mensaje = error.get("message")
+            if not isinstance(mensaje, str) or not mensaje:
+                mensaje = f"HTTP {r.status_code}: {texto[:200]}"
+            raise GraphError(self._limpio(mensaje)[:500], r.status_code, _entero(error.get("code")),
+                             _entero(error.get("error_subcode")))
+        return datos
+
+    @staticmethod
+    def _id(valor: str) -> str:
+        if not isinstance(valor, str) or not _ID.match(valor):
+            raise ValueError(f"id de Meta no válido: {valor!r}")
+        return valor
+
+    # ------------------------------------------------------------ operaciones
+
+    @staticmethod
+    def _confirmado(datos: dict) -> dict:
+        """Un mensaje solo cuenta como enviado si Meta devuelve su `message_id`. Un 200 sin él (o que no es JSON)
+        no confirma nada: se trata como «en el aire», nunca como entregado."""
+        if not isinstance(datos.get("message_id"), str) or not datos["message_id"]:
+            raise ErrorRed("Meta no confirmó el envío (respuesta sin message_id)", quiza_enviado=True)
+        return datos
 
     def enviar_dm_comentario(self, comment_id: str, texto: str) -> dict:
-        """POST /{page_id}/messages con recipient={comment_id} (respuesta privada a un comentario)."""
-        raise NotImplementedError
+        """POST /{page_id}/messages con recipient={comment_id} (respuesta privada a un comentario).
+        No se usa `/{comment-id}/private_replies`: Meta lo retiró."""
+        return self._confirmado(self._llamar("POST", f"/{self.page_id}/messages",
+                                             {"recipient": {"comment_id": self._id(comment_id)},
+                                              "message": {"text": texto}}))
 
     def enviar_mensaje(self, psid: str, texto: str) -> dict:
         """POST /{page_id}/messages con recipient={id: psid} y messaging_type=RESPONSE."""
-        raise NotImplementedError
+        return self._confirmado(self._llamar("POST", f"/{self.page_id}/messages",
+                                             {"recipient": {"id": self._id(psid)}, "messaging_type": "RESPONSE",
+                                              "message": {"text": texto}}))
+
+    def comentario_existe(self, comment_id: str) -> bool:
+        """GET /{comment_id}?fields=id. False si Meta dice que no existe (código 100, p. ej. 100/33, o 404); los
+        demás errores (token, red…) se lanzan."""
+        try:
+            self._llamar("GET", f"/{self._id(comment_id)}", params={"fields": "id"})
+        except GraphError as e:
+            if e.code == 100 or e.status == 404:
+                return False
+            raise
+        return True
 
     def responder_comentario(self, comment_id: str, texto: str) -> dict:
         """POST /{comment_id}/comments {message}."""
-        raise NotImplementedError
+        return self._llamar("POST", f"/{self._id(comment_id)}/comments", {"message": texto})
 
     def me_gusta(self, comment_id: str) -> None:
         """POST /{comment_id}/likes."""
-        raise NotImplementedError
+        self._llamar("POST", f"/{self._id(comment_id)}/likes", {})
+
+    def pagina_ya_respondio(self, comment_id: str) -> bool:
+        """GET /{comment_id}/comments?fields=from{id}&limit=50: ¿la Página ya contestó a este comentario? Se usa antes
+        de repetir una respuesta pública que quedó en el aire (timeout), para no publicarla dos veces."""
+        datos = self._llamar("GET", f"/{self._id(comment_id)}/comments", params={"fields": "from{id}", "limit": 50})
+        respuestas = datos.get("data")
+        return any(isinstance(r, dict) and isinstance(r.get("from"), dict)
+                   and str(r["from"].get("id")) == self.page_id for r in (respuestas if isinstance(respuestas, list)
+                                                                          else []))
+
+    def nombre_de(self, psid: str) -> str | None:
+        """GET /{psid}?fields=first_name,name: el nombre de quien escribe por Messenger (None si Meta no lo da)."""
+        datos = self._llamar("GET", f"/{self._id(psid)}", params={"fields": "first_name,name"})
+        for clave in ("name", "first_name"):
+            valor = datos.get(clave)
+            if isinstance(valor, str) and valor.strip():
+                return valor.strip()[:200]
+        return None
 
     def comprobar_token(self) -> dict:
         """GET /me?fields=id,name."""
-        raise NotImplementedError
+        return self._llamar("GET", "/me", params={"fields": "id,name"})
 
     def suscribir_pagina(self, campos: tuple[str, ...] = ("feed", "messages")) -> dict:
         """POST /{page_id}/subscribed_apps."""
-        raise NotImplementedError
+        return self._llamar("POST", f"/{self.page_id}/subscribed_apps", {"subscribed_fields": ",".join(campos)})
 
 
 def desde_entorno(transport: httpx.BaseTransport | None = None) -> Graph:
-    """Graph con META_PAGE_ID, META_PAGE_TOKEN y GRAPH_VERSION de los secretos (`config.cargar_secretos()`)."""
-    raise NotImplementedError
+    """Graph con META_PAGE_ID, META_PAGE_TOKEN y GRAPH_VERSION de los secretos (`config.cargar_secretos()`).
+    Lanza `SinSecretos` si falta alguno."""
+    secretos = config.cargar_secretos()
+    page_id, token = secretos.get("META_PAGE_ID"), secretos.get("META_PAGE_TOKEN")
+    faltan = [n for n, v in (("META_PAGE_ID", page_id), ("META_PAGE_TOKEN", token)) if not v]
+    if faltan:
+        raise SinSecretos("Faltan en el .env: " + ", ".join(faltan))
+    return Graph(page_id, token, secretos.get("GRAPH_VERSION") or VERSION_POR_DEFECTO, transport=transport)

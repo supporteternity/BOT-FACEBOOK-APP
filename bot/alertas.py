@@ -15,11 +15,13 @@ import logging
 import mimetypes
 import re
 import smtplib
-from email.utils import formataddr
 import sqlite3
 import ssl
+import threading
+from contextlib import contextmanager
 from datetime import UTC, datetime, time, timedelta
 from email.message import EmailMessage
+from email.utils import formataddr
 from pathlib import Path
 
 from bot import config, redaccion
@@ -87,6 +89,26 @@ def _entrar(srv: smtplib.SMTP, usuario: str, clave: str) -> None:
         srv.login(usuario, clave)
 
 
+TIEMPO_SMTP = 30.0  # segundos por conexión SMTP
+_tiempo = threading.local()
+
+
+@contextmanager
+def tiempo_smtp(segundos: float):
+    """Dentro de este bloque, las conexiones SMTP esperan como mucho `segundos` (el proceso «trabajar» usa 10 s:
+    un correo lento no puede parar la cola)."""
+    anterior = getattr(_tiempo, "valor", None)
+    _tiempo.valor = segundos
+    try:
+        yield
+    finally:
+        _tiempo.valor = anterior
+
+
+def _tiempo_smtp() -> float:
+    return getattr(_tiempo, "valor", None) or TIEMPO_SMTP
+
+
 def enviar_con(datos: dict, asunto: str, cuerpo: str, destinatarios: list[str], adjunto: str | None = None) -> None:
     """Envía con esos datos SMTP. Lanza la excepción de smtplib/red si falla."""
     host, usuario, clave = datos["SMTP_HOST"], datos["SMTP_USUARIO"], datos["SMTP_CONTRASENA"]
@@ -100,11 +122,11 @@ def enviar_con(datos: dict, asunto: str, cuerpo: str, destinatarios: list[str], 
         msg.add_attachment(Path(adjunto).read_bytes(), maintype=tipo[0], subtype=tipo[1], filename=Path(adjunto).name)
     puerto = int(datos.get("SMTP_PUERTO") or 587)
     if puerto == 465:
-        with smtplib.SMTP_SSL(host, puerto, timeout=30, context=_contexto_tls()) as srv:
+        with smtplib.SMTP_SSL(host, puerto, timeout=_tiempo_smtp(), context=_contexto_tls()) as srv:
             _entrar(srv, usuario, clave)
             srv.send_message(msg)
     else:
-        with smtplib.SMTP(host, puerto, timeout=30) as srv:
+        with smtplib.SMTP(host, puerto, timeout=_tiempo_smtp()) as srv:
             srv.starttls(context=_contexto_tls())
             _entrar(srv, usuario, clave)
             srv.send_message(msg)
@@ -415,5 +437,5 @@ def vigilar_una_vez(conn: sqlite3.Connection, ahora: datetime) -> None:
     for revisar in (reintentar_pendientes, revisar_latido, revisar_cola, revisar_resumen, revisar_fallos_repetidos):
         try:
             revisar(conn, ahora)
-        except Exception:  # noqa: BLE001 — el vigilante no debe morir nunca
+        except Exception:  # el vigilante no debe morir nunca
             log.exception("Fallo en %s", revisar.__name__)

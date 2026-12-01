@@ -31,16 +31,16 @@ LANDING_DE_FABRICA = "https://academiasalvaje.com/vendedorsalvaje"
 UTM_SOURCE = "facebook"
 TEXTOS_DE_FABRICA: dict[str, tuple[str, ...]] = {
     "dm": (
-        "¡Hola {nombre}! 👋 Gracias por tu comentario. Aquí tienes la información: {landing} — Si tienes dudas, "
-        "respóndeme por aquí.",
-        "¡Qué tal {nombre}! Vi tu comentario 🙌 Te dejo toda la información aquí: {landing} — Cualquier duda, "
-        "escríbeme por este chat.",
-        "{nombre}, gracias por comentar 🔥 Esta es la información que pediste: {landing} — Si quieres saber más, "
-        "contéstame por aquí.",
+        ("¡Hola {nombre}! 👋 Gracias por tu comentario. Aquí tienes la información: {landing} — Si tienes dudas, "
+         "respóndeme por aquí."),
+        ("¡Qué tal {nombre}! Vi tu comentario 🙌 Te dejo toda la información aquí: {landing} — Cualquier duda, "
+         "escríbeme por este chat."),
+        ("{nombre}, gracias por comentar 🔥 Esta es la información que pediste: {landing} — Si quieres saber más, "
+         "contéstame por aquí."),
     ),
     "respuesta": (
-        "¡Listo {nombre}! Te lo mandé por mensaje privado 📩 Revisa tus mensajes (y la carpeta «Solicitudes de "
-        "mensajes»).",
+        ("¡Listo {nombre}! Te lo mandé por mensaje privado 📩 Revisa tus mensajes (y la carpeta «Solicitudes de "
+         "mensajes»)."),
         "¡Hecho {nombre}! Ya tienes la información en tus mensajes 📩 Si no la ves, mira en «Solicitudes de mensajes».",
         "{nombre}, te escribí por Messenger 📩 Revisa tus mensajes y también «Solicitudes de mensajes».",
     ),

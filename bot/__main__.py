@@ -68,22 +68,40 @@ def crear_clave_soporte() -> int:
         return 0
 
 
-def trabajar() -> int:  # pragma: no cover — lo prueba la fase 2
-    """El proceso de la cola. SIGTERM (systemd) = parada limpia."""
+def trabajar() -> int:  # pragma: no cover — el bucle lo prueban tests/test_trabajador.py
+    """El proceso de la cola. SIGTERM (systemd) o Ctrl+C = parada limpia: termina la llamada en curso y sale."""
     import logging
     import signal
     import threading
 
     from bot import registro, trabajador
 
-    db.preparar().close()
     registro.configurar(config.carpeta_datos(crear=True) / "logs")
+    candado = trabajador.candado()  # primero el candado: un segundo proceso no llega ni a tocar la base
+    if candado is None:
+        print(f"Ya hay otro proceso «trabajar» con la carpeta de datos {config.carpeta_datos()}: este no arranca.",
+              file=sys.stderr)
+        logging.getLogger("bot").error("Ya hay otro proceso «trabajar»: este no arranca")
+        return 3
+    try:
+        db.preparar().close()
+    except BaseException:
+        candado.close()
+        raise
     parar = threading.Event()
-    signal.signal(signal.SIGTERM, lambda *_: parar.set())
+
+    def senal(numero, _marco):
+        logging.getLogger("bot").info("Señal %s: parando", numero)
+        parar.set()
+
+    signal.signal(signal.SIGTERM, senal)
+    signal.signal(signal.SIGINT, senal)
     try:
         trabajador.bucle(parar)
     except KeyboardInterrupt:
         logging.getLogger("bot").info("Bot parado a mano")
+    finally:
+        candado.close()
     return 0
 
 

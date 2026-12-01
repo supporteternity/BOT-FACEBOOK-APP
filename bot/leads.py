@@ -66,20 +66,35 @@ def _origen(conn: sqlite3.Connection, user_id: str) -> str | None:
     return fila["post"] if fila else None
 
 
-def registrar(conn: sqlite3.Connection, user_id: str, telefono: str, ahora: datetime) -> int:
+def apuntar(conn: sqlite3.Connection, user_id: str, telefono: str, ahora: datetime) -> int:
+    """Solo la base: guarda el lead y pone la etapa C. Si ya hay una transacción abierta (`db.junto`), entra en ella:
+    así `procesar.procesar_mensajes` marca el mensaje como revisado en la misma escritura (sin leads repetidos)."""
+    from bot import db
+
     k = conn.execute("SELECT * FROM contactos WHERE user_id = ?", (user_id,)).fetchone()
     post = _origen(conn, user_id)
-    with conn:
+    with db.junto(conn):
         cursor = conn.execute(
             "INSERT INTO leads (user_id, usuario, nombre, telefono, post_id, creado_en) VALUES (?, ?, ?, ?, ?, ?)",
             (user_id, k["usuario"], k["nombre"], telefono, post, iso(ahora)))
         conn.execute("UPDATE contactos SET telefono = ?, etapa = CASE WHEN etapa = 'D' THEN 'D' ELSE 'C' END "
                      "WHERE user_id = ?", (telefono, user_id))
-    lead_id = cursor.lastrowid
-    log.info("Lead nuevo: %s", alertas.sin_telefonos(k["usuario"]))
-    _evento(conn, "lead", f"{k['usuario']} dejó su número", ahora)
+    return cursor.lastrowid
+
+
+def avisar(conn: sqlite3.Connection, lead_id: int, ahora: datetime) -> None:
+    """Evento «lead» y envío al equipo (correo y webhook). Fuera de cualquier transacción: puede tardar."""
+    lead = conn.execute("SELECT usuario FROM leads WHERE id = ?", (lead_id,)).fetchone()
+    usuario = lead["usuario"] or "Una persona"
+    log.info("Lead nuevo: %s", alertas.sin_telefonos(usuario))
+    _evento(conn, "lead", f"{usuario} dejó su número", ahora)
     # También en modo de prueba: el número lo escribió de verdad una persona y el equipo tiene que llamarla.
     enviar(conn, lead_id, ahora)
+
+
+def registrar(conn: sqlite3.Connection, user_id: str, telefono: str, ahora: datetime) -> int:
+    lead_id = apuntar(conn, user_id, telefono, ahora)
+    avisar(conn, lead_id, ahora)
     return lead_id
 
 

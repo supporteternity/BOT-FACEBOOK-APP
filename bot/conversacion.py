@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 # Secuencias de cifras con separadores habituales: «801 555 1234», «(801) 555-1234», «+52 1 55 1234 5678».
 _RE_NUMERO = re.compile(r"\+?\(?\d[\d\s().\-]{6,}\d")
-_RE_URL = re.compile(r"(https?://|www\.)\S+", re.I)
+_RE_URL = re.compile(r"(https?://|www\.)\S+", re.IGNORECASE)
 MIN_CIFRAS, MAX_CIFRAS = 10, 15
 
 PREGUNTAS = ("como", "que es", "de que", "en que", "cual", "cuando", "donde", "info", "informacion", "no entiendo",

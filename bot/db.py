@@ -34,8 +34,6 @@ MIGRACIONES: list[str] = [
       resultado       TEXT,
       contactado_en   TEXT,
       es_equipo       INTEGER NOT NULL DEFAULT 0,
-      te_sigue        INTEGER,
-      sigue_mirado_en TEXT,
       etapa           TEXT NOT NULL DEFAULT 'A',      -- A nuevo · B tiene la info · C dio número · D el equipo habló
       telefono        TEXT,
       humano          INTEGER NOT NULL DEFAULT 0,     -- la atiende una persona: el bot no contesta en el chat
@@ -67,7 +65,8 @@ MIGRACIONES: list[str] = [
       publica_texto_id INTEGER,
       dm_en           TEXT,
       publica_en      TEXT,
-      actualizado_en  TEXT NOT NULL
+      actualizado_en  TEXT NOT NULL,
+      es_respuesta    INTEGER NOT NULL DEFAULT 0      -- 1 = respuesta a otro comentario (parent_id != post_id)
     );
     CREATE INDEX comentarios_cola ON comentarios(estado, listo_desde, recibido_en);
     CREATE UNIQUE INDEX un_dm_por_persona_y_post ON comentarios(user_id, post_id)
@@ -85,12 +84,11 @@ MIGRACIONES: list[str] = [
       id              INTEGER PRIMARY KEY AUTOINCREMENT,
       tipo            TEXT NOT NULL,
       comentario_id   TEXT,
-      reel_id         TEXT,
+      post_id         TEXT,
       texto_id        INTEGER,
-      resultado       TEXT NOT NULL,
+      resultado       TEXT NOT NULL,                  -- ok | simulado | temporal | limite | permisos | …
       hecho_en        TEXT NOT NULL,
-      duracion_ms     INTEGER,
-      seguidor        INTEGER NOT NULL DEFAULT 0
+      duracion_ms     INTEGER
     );
     CREATE INDEX idx_acciones_tiempo ON acciones(hecho_en);
 
@@ -134,9 +132,11 @@ MIGRACIONES: list[str] = [
       clase           TEXT,                           -- telefono | humano | duda | interes | otro
       creado_en       TEXT NOT NULL,
       plataforma      TEXT NOT NULL DEFAULT 'facebook',
-      procesado       INTEGER NOT NULL DEFAULT 0      -- 0 = falta revisarlo (procesar_mensajes)
+      procesado       INTEGER NOT NULL DEFAULT 0,     -- 0 = falta revisarlo (procesar_mensajes)
+      mid             TEXT                            -- id del mensaje en Meta (idempotencia: INSERT OR IGNORE)
     );
     CREATE INDEX idx_mensajes_persona ON mensajes(user_id, id);
+    CREATE UNIQUE INDEX un_mensaje_por_mid ON mensajes(mid) WHERE mid IS NOT NULL;
 
     CREATE TABLE leads (
       id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -152,7 +152,11 @@ MIGRACIONES: list[str] = [
       webhook_error   TEXT,
       hablado_en      TEXT,
       vendedor        TEXT,
-      plataforma      TEXT NOT NULL DEFAULT 'facebook'
+      plataforma      TEXT NOT NULL DEFAULT 'facebook',
+      mensaje_en      TEXT,                           -- cuándo escribió la persona (ventana de 24 h de Messenger)
+      confirmacion    TEXT,                           -- confirmar_numero: pendiente | enviando | enviada | simulada |
+                                                      --   fuera_de_plazo | incierta | error (NULL = no aplica)
+      confirmacion_en TEXT
     );
     CREATE INDEX idx_leads_persona ON leads(user_id);
 
@@ -196,6 +200,7 @@ CREATE INDEX IF NOT EXISTS idx_comentarios_persona ON comentarios(user_id, post_
 CREATE INDEX IF NOT EXISTS idx_eventos_tipo ON eventos(tipo, creado_en);
 CREATE INDEX IF NOT EXISTS idx_mensajes_procesado ON mensajes(procesado, id);
 CREATE INDEX IF NOT EXISTS idx_avisos_meta_fecha ON avisos_meta(recibido_en);
+CREATE INDEX IF NOT EXISTS idx_leads_confirmacion ON leads(confirmacion);
 """
 
 

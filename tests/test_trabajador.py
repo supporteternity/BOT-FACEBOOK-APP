@@ -1,0 +1,241 @@
+"""Proceso «trabajar» (CONTRATOS §5): latido, modos, cortacircuitos, sin secretos y parada limpia."""
+
+import threading
+import time
+from datetime import timedelta
+
+import pytest
+from conftest import AHORA, meter_comentario
+from graph_falso import OK_DM, GraphFalso, error
+
+from bot import alertas, config, graph, textos, trabajador
+from bot.ritmo import iso
+
+
+@pytest.fixture
+def base(conn, monkeypatch):
+    textos.sembrar(conn)
+    config.guardar(conn, "modo_prueba", False)
+    monkeypatch.setattr(alertas, "_enviar", lambda *a, **k: True)
+    return conn
+
+
+def nuevo(conn, falso=None, **kw):
+    falso = falso or GraphFalso()
+    return trabajador.Trabajador(conn, falso.graph, espera_corta=(0.0, 0.0), espera_larga=5.0, **kw), falso
+
+
+def estado(conn):
+    return conn.execute("SELECT * FROM estado_bot").fetchone()
+
+
+def test_una_vuelta_procesa_la_cola_y_da_latido(base):
+    meter_comentario(base, "c1", "Ana")
+    t, _ = nuevo(base)
+    assert t.vuelta(AHORA) == 0.0
+    assert estado(base)["ultimo_latido"] == iso(AHORA)
+    assert base.execute("SELECT estado FROM comentarios").fetchone()[0] == "completado"
+    assert t.vuelta(AHORA + timedelta(seconds=5)) == 5.0  # sin cola: espera larga
+
+
+def test_pausa_del_panel(base):
+    meter_comentario(base, "c1", "Ana")
+    config.guardar(base, "orden_pausa", True)
+    t, falso = nuevo(base)
+    assert t.vuelta(AHORA) == 5.0
+    assert estado(base)["modo"] == "pausado" and falso.llamadas == []
+    assert estado(base)["ultimo_latido"] == iso(AHORA)  # parado también da señales
+    config.guardar(base, "orden_pausa", False)
+    t.vuelta(AHORA + timedelta(seconds=10))
+    assert estado(base)["modo"] == "activo" and len(falso.de("dm")) == 1
+
+
+def test_apagado_no_procesa(base):
+    meter_comentario(base, "c1", "Ana")
+    config.guardar(base, "apagado", True)
+    t, falso = nuevo(base)
+    t.vuelta(AHORA)
+    assert falso.llamadas == []
+
+
+@pytest.mark.parametrize("modo", ["parado_revision", "token_invalido"])
+def test_paradas_para_una_persona_no_procesan(base, modo):
+    meter_comentario(base, "c1", "Ana")
+    with base:
+        base.execute("UPDATE estado_bot SET modo = ?", (modo,))
+    t, falso = nuevo(base)
+    t.vuelta(AHORA + timedelta(days=3))
+    assert falso.llamadas == [] and estado(base)["modo"] == modo
+
+
+def test_token_invalido_en_una_vuelta(base):
+    meter_comentario(base, "c1", "Ana")
+    t, _ = nuevo(base, GraphFalso().poner("dm", error(190)))
+    t.vuelta(AHORA)
+    assert estado(base)["modo"] == "token_invalido"
+
+
+def test_limite_meta_espera_y_vuelve_a_activo(base):
+    meter_comentario(base, "c1", "Ana")
+    t, falso = nuevo(base, GraphFalso().poner("dm", error(613), OK_DM))
+    t.vuelta(AHORA)
+    assert estado(base)["modo"] == "limite_meta"
+    t.vuelta(AHORA + timedelta(minutes=59))
+    assert estado(base)["modo"] == "limite_meta" and len(falso.de("dm")) == 1
+    t.vuelta(AHORA + timedelta(hours=1))
+    assert estado(base)["modo"] == "activo"
+    assert base.execute("SELECT estado FROM comentarios").fetchone()[0] == "completado"
+
+
+def test_cortacircuitos_30_minutos_sin_procesar(base):
+    for i in range(6):
+        meter_comentario(base, f"c{i}", f"Persona{i}", hace_min=30 - i)
+    t, falso = nuevo(base, GraphFalso().poner("dm", error(None, None, 500)))
+    t.vuelta(AHORA)
+    assert base.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'meta_caida'").fetchone()[0] == 1
+    falso.poner("dm", OK_DM)
+    llamadas = len(falso.llamadas)
+    t.vuelta(AHORA + timedelta(minutes=20))
+    assert len(falso.llamadas) == llamadas and estado(base)["modo"] == "activo"
+    t.vuelta(AHORA + timedelta(minutes=31))
+    assert len(falso.llamadas) > llamadas
+
+
+def test_sin_secretos_no_peta_y_avisa_una_vez(base):
+    meter_comentario(base, "c1", "Ana")
+    t = trabajador.Trabajador(base, graph.desde_entorno, espera_larga=5.0, espera_sin_secretos=7.0)
+    assert t.vuelta(AHORA) == 7.0
+    assert t.vuelta(AHORA + timedelta(minutes=1)) == 7.0
+    assert base.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'sin_secretos'").fetchone()[0] == 1
+    assert base.execute("SELECT estado FROM comentarios").fetchone()[0] == "pendiente"
+    assert estado(base)["ultimo_latido"] == iso(AHORA + timedelta(minutes=1))
+
+
+def test_el_graph_se_rehace_si_cambia_el_env(base):
+    creados = []
+
+    def fabrica():
+        creados.append(1)
+        return GraphFalso().graph()
+
+    t = trabajador.Trabajador(base, fabrica, espera_larga=5.0)
+    t.vuelta(AHORA)
+    t.vuelta(AHORA)
+    assert len(creados) == 1
+    config.guardar_secretos({"META_PAGE_TOKEN": "nuevo"})
+    t.vuelta(AHORA)
+    assert len(creados) == 2
+
+
+def test_bucle_una_vuelta_y_para_limpio(base):
+    meter_comentario(base, "c1", "Ana")
+    falso = GraphFalso()
+    parar = threading.Event()
+    hilo = threading.Thread(target=trabajador.bucle, args=(parar, falso.graph),
+                            kwargs={"espera_corta": (0.01, 0.01), "espera_larga": 0.01})
+    hilo.start()
+    limite = time.monotonic() + 5
+    while not falso.de("respuesta") and time.monotonic() < limite:
+        time.sleep(0.01)
+    parar.set()
+    hilo.join(timeout=5)
+    assert not hilo.is_alive()
+    assert len(falso.de("dm")) == 1 and len(falso.de("respuesta")) == 1
+
+
+def test_bucle_sobrevive_a_un_fallo_en_una_vuelta(base, monkeypatch):
+    parar = threading.Event()
+    vueltas = []
+
+    def rota(self, ahora=None):
+        vueltas.append(1)
+        if len(vueltas) >= 2:
+            parar.set()
+        raise RuntimeError("algo raro")
+
+    monkeypatch.setattr(trabajador.Trabajador, "vuelta", rota)
+    trabajador.bucle(parar, GraphFalso().graph, conn=base, espera_larga=0.0)
+    assert len(vueltas) == 2
+    assert base.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'error'").fetchone()[0] == 2
+
+
+def test_parar_antes_de_empezar_sale_enseguida(base):
+    parar = threading.Event()
+    parar.set()
+    trabajador.bucle(parar, GraphFalso().graph, conn=base)
+
+
+def test_limpieza_diaria_y_leads(base, monkeypatch):
+    llamadas = []
+    monkeypatch.setattr(trabajador.limpieza, "podar_base", lambda conn, ahora: llamadas.append("poda"))
+    monkeypatch.setattr(trabajador.leads, "reintentar", lambda conn, ahora: llamadas.append("leads"))
+    t, _ = nuevo(base)
+    t.vuelta(AHORA)
+    t.vuelta(AHORA + timedelta(seconds=30))
+    t.vuelta(AHORA + timedelta(minutes=2))
+    t.vuelta(AHORA + timedelta(days=1, minutes=1))
+    assert llamadas.count("poda") == 2 and llamadas.count("leads") == 3
+
+
+def test_en_pausa_registra_leads_pero_no_confirma(base):
+    from bot import webhook
+
+    config.guardar(base, "orden_pausa", True)
+    webhook.guardar(base, [], [webhook.EventoMensaje("m1", "psid-1", "mi número 801 555 1234", iso(AHORA), "p",
+                                                     False)], AHORA)
+    meter_comentario(base, "c1", "Ana")
+    t, falso = nuevo(base)
+    t.vuelta(AHORA)
+    assert base.execute("SELECT confirmacion FROM leads").fetchone()[0] == "pendiente"
+    assert falso.de("mensaje") == [] and falso.de("dm") == []
+    config.guardar(base, "orden_pausa", False)
+    t.vuelta(AHORA + timedelta(minutes=1))
+    assert len(falso.de("mensaje")) == 1 and len(falso.de("dm")) == 1
+
+
+def test_sin_secretos_registra_leads(base):
+    from bot import webhook
+
+    webhook.guardar(base, [], [webhook.EventoMensaje("m1", "psid-1", "801 555 1234", iso(AHORA), "p", False)], AHORA)
+    t = trabajador.Trabajador(base, graph.desde_entorno, espera_larga=5.0, espera_sin_secretos=7.0)
+    t.vuelta(AHORA)
+    assert base.execute("SELECT COUNT(*) FROM leads").fetchone()[0] == 1
+
+
+def test_candado_un_solo_proceso_trabajar(tmp_path):
+    primero = trabajador.candado(tmp_path)
+    try:
+        assert primero is not None
+        assert trabajador.candado(tmp_path) is None
+    finally:
+        primero.close()
+    otro = trabajador.candado(tmp_path)
+    assert otro is not None
+    otro.close()
+
+
+def test_main_trabajar_sale_si_ya_hay_otro(conn, monkeypatch, capsys):
+    from bot import __main__ as principal
+
+    primero = trabajador.candado()
+    try:
+        monkeypatch.setattr(trabajador, "bucle", lambda parar: pytest.fail("no debía arrancar"))
+        assert principal.trabajar() == 3
+        assert "Ya hay otro proceso" in capsys.readouterr().err
+    finally:
+        primero.close()
+        from bot import registro
+
+        registro.limpiar()
+
+
+def test_bucle_al_arrancar_resuelve_confirmaciones_a_medias(base):
+    with base:
+        base.execute("INSERT INTO contactos (user_id, usuario) VALUES ('p', 'Ana')")
+        base.execute("INSERT INTO leads (user_id, usuario, telefono, creado_en, confirmacion, confirmacion_en) "
+                     "VALUES ('p', 'Ana', '8015551234', ?, 'enviando', ?)",
+                     (iso(AHORA), iso(AHORA - timedelta(days=1))))
+    parar = threading.Event()
+    parar.set()
+    trabajador.bucle(parar, GraphFalso().graph, conn=base)
+    assert base.execute("SELECT confirmacion FROM leads").fetchone()[0] == "incierta"

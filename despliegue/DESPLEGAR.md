@@ -117,7 +117,9 @@ CENTRAL_...            # si se conecta al servidor central
 ```
 
 - `PANEL_DOMINIO` tiene que ser exactamente el dominio de Caddy (sin `https://`). El panel rechaza otro Host.
-- **`PANEL_CONTRASENA` es obligatoria antes de abrir el dominio.** Si se deja vacía, el panel ofrece «Crear la contraseña» al primero que lo abra desde internet, y esa persona sería Dueño. Pon aquí una contraseña en claro (al menos 8 caracteres) y entra con ella; después puedes cambiarla en el panel.
+- **La primera contraseña del panel no se puede crear desde internet.** Hay dos formas:
+  - poner `PANEL_CONTRASENA` aquí, en claro (al menos 8 caracteres), y entrar con ella; después se cambia en el panel;
+  - o abrir el panel por un túnel SSH (`ssh -L 8766:127.0.0.1:8766 usuario@servidor` y después http://127.0.0.1:8766) y crearla ahí.
 - `PANEL_HOST` se queda en `127.0.0.1`: solo Caddy entra desde fuera.
 - El panel reescribe este `.env` cuando guardas el token en **Conexión**. Comprueba que sigue en 600:
   `sudo stat -c '%a %U' /var/lib/bot-facebook/.env` → `600 botfb`.
@@ -182,7 +184,7 @@ sudo ls -l /var/lib/bot-facebook/copias
 journalctl -u bot-fb-web -f                 # panel y webhook, en directo
 journalctl -u bot-fb -n 100                 # cola: DMs, respuestas, errores de Meta
 journalctl -u bot-fb-web --since "1 hour ago"
-sudo ls /var/lib/bot-facebook/logs/         # registros propios del bot
+sudo ls /var/lib/bot-facebook/logs/         # bot.log (proceso trabajar) y web.log (panel y webhook)
 sudo tail -f /var/log/caddy/bot-facebook.log
 ```
 
@@ -273,4 +275,5 @@ curl -s https://bot.tudominio.com/salud
 ```
 
 Con el túnel, la petición llega al bot desde `127.0.0.1` (el propio `cloudflared`), igual que con Caddy.
+No pongas `httpHostHeader` en `config.yml`: el panel distingue por el Host una visita de internet de un túnel SSH (la primera contraseña solo se crea por SSH).
 Comprueba que el límite de intentos por IP del panel ve la IP real del visitante. Si no, avisa.

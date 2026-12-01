@@ -28,27 +28,34 @@ class FormatoJSON(logging.Formatter):
         return json.dumps(datos, ensure_ascii=False, default=str)
 
 
-def configurar(carpeta: Path, consola: bool | None = None) -> logging.Logger:
+def configurar(carpeta: Path, consola: bool | None = None, nombre: str = "bot.log",
+               origenes: tuple[str, ...] = ("bot",)) -> logging.Logger:
     """`consola=None`: también en pantalla solo si hay una terminal. Auditoría 29 nov #10: como servicio la salida va
-    a logs/bot.salida.log (launchd, pythonw), que no rota; copiar ahí cada línea lo hacía crecer sin tope."""
+    a logs/bot.salida.log (launchd, pythonw), que no rota; copiar ahí cada línea lo hacía crecer sin tope.
+    Cada proceso escribe su archivo (`trabajar` → bot.log, `web` → web.log): RotatingFileHandler no se puede
+    compartir entre procesos. `origenes`: los loggers que van a ese archivo."""
     if consola is None:
         consola = sys.stdout is not None and sys.stdout.isatty()
     carpeta.mkdir(parents=True, exist_ok=True)
-    log = logging.getLogger("bot")
-    limpiar()
-    log.setLevel(logging.INFO)
-    archivo = RotatingFileHandler(carpeta / "bot.log", maxBytes=TAMANO, backupCount=COPIAS, encoding="utf-8")
+    limpiar(origenes)
+    archivo = RotatingFileHandler(carpeta / nombre, maxBytes=TAMANO, backupCount=COPIAS, encoding="utf-8")
     archivo.setFormatter(FormatoJSON())
-    log.addHandler(archivo)
+    pantalla = None
     if consola:
         pantalla = logging.StreamHandler(sys.stdout)
         pantalla.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%H:%M:%S"))
-        log.addHandler(pantalla)
-    return log
+    for origen in origenes:
+        log = logging.getLogger(origen)
+        log.setLevel(logging.INFO)
+        log.addHandler(archivo)
+        if pantalla:
+            log.addHandler(pantalla)
+    return logging.getLogger(origenes[0])
 
 
-def limpiar() -> None:
-    log = logging.getLogger("bot")
-    for h in list(log.handlers):
-        h.close()
-        log.removeHandler(h)
+def limpiar(origenes: tuple[str, ...] = ("bot",)) -> None:
+    for origen in origenes:
+        log = logging.getLogger(origen)
+        for h in list(log.handlers):
+            h.close()
+            log.removeHandler(h)

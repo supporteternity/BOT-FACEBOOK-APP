@@ -163,10 +163,10 @@ def carpeta_logs() -> Path:
 
 
 def errores_de_logs(carpeta: Path, ahora: datetime, dias: int = 7) -> list[dict]:
-    """Avisos y errores de bot.log (y sus copias rotadas), agrupados."""
+    """Avisos y errores de bot.log (proceso «trabajar») y web.log (panel y webhook), con sus copias rotadas, agrupados."""
     desde = ahora - timedelta(days=dias)
     grupos: dict[tuple[str, str], dict] = {}
-    for ruta in sorted(carpeta.glob("bot.log*")):
+    for ruta in sorted([*carpeta.glob("bot.log*"), *carpeta.glob("web.log*")]):
         for linea_ in _final(ruta).splitlines():
             try:
                 d = json.loads(linea_)

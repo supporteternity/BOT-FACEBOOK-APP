@@ -289,6 +289,22 @@ def clave_ip(ip: str) -> str:
     return str(d)
 
 
+def por_tunel(request: Request) -> bool:
+    """¿La petición llega directa a este ordenador (un túnel SSH o el propio servidor), sin pasar por Caddy?
+    Caddy siempre añade X-Forwarded-For y manda el Host del dominio; un túnel llega desde 127.0.0.1 con un nombre
+    local. Solo así se deja crear el primer usuario (decisión del usuario, 1 dic)."""
+    if request.headers.get("x-forwarded-for") is not None:
+        return False
+    host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]").lower()
+    if host not in NOMBRES_LOCALES:
+        return False
+    directa = request.client.host if request.client else None
+    try:
+        return ipaddress.ip_address(directa).is_loopback
+    except (TypeError, ValueError):
+        return directa == "testclient"  # el cliente de pruebas de Starlette no tiene IP
+
+
 def ip_cliente(request: Request) -> str | None:
     """La IP de quien hace la petición. Detrás de Caddy (la petición llega desde 127.0.0.1) es la de X-Forwarded-For:
     la más a la derecha que no sea de un proxy confiable (las de la izquierda las puede inventar cualquiera). Si la
@@ -615,8 +631,10 @@ def crear_app() -> FastAPI:
 
     @app.get("/entrar", response_class=HTMLResponse)
     def entrar_form(request: Request):
-        return plantillas.TemplateResponse(request, "entrar.html", {"error": None, "crear": not hay_usuarios(),
-                                                                    "con_usuario": varios_usuarios()})
+        crear = not hay_usuarios()
+        return plantillas.TemplateResponse(request, "entrar.html", {
+            "error": None, "crear": crear, "solo_tunel": crear and not por_tunel(request),
+            "con_usuario": varios_usuarios()})
 
     def varios_usuarios() -> bool:
         conn = db.conectar(hilos=True)
@@ -668,6 +686,9 @@ def crear_app() -> FastAPI:
         """Primera vez: el panel pide crear la contraseña (solo si aún no hay ninguna). Queda como usuario «Dueño»."""
         if hay_usuarios():
             return RedirectResponse("/entrar", status_code=303)
+        if not por_tunel(request):  # decisión del usuario (1 dic): desde internet nadie se hace Dueño
+            return plantillas.TemplateResponse(request, "entrar.html", {"error": None, "crear": True,
+                                                                        "solo_tunel": True}, status_code=403)
         error = None
         if len(nueva) < MIN_CONTRASENA:
             error = f"La contraseña tiene que tener al menos {MIN_CONTRASENA} caracteres."

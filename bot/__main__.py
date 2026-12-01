@@ -43,8 +43,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Base de datos lista: {db.ruta_db()}")
         return 0
     if args.orden == "web":
+        from bot import registro
         from panel.app import arrancar
 
+        # Su propio archivo: bot.log es de «trabajar» (dos procesos no pueden rotar el mismo archivo).
+        registro.configurar(config.carpeta_datos(crear=True) / "logs", nombre="web.log", origenes=("bot", "panel"))
         host, puerto = direccion_web()
         arrancar(host, puerto)
         return 0

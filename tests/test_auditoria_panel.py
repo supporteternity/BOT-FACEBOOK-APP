@@ -161,10 +161,9 @@ def test_b4_telemetria_no_manda_lo_escrito_en_usuario_al_fallar(conn):
     assert usuarios_enviados[1:] == ["(desconocido)", "Ana", "Ana"]  # los del panel y las marcas, a la vista
 
 
-# ---------------------------------------------------------------- B5 (necesita decisión: no se cambia)
+# ---------------------------------------------------------------- B5 (decisión del usuario, 1 dic: solo por túnel)
 
 
-@pytest.mark.xfail(strict=True, reason="B5 necesita decisión: hoy el primero que abre el panel crea el Dueño")
 def test_b5_instalacion_nueva_en_internet_no_deja_crear_el_dueno(conn):
     config.guardar_secretos({"PANEL_DOMINIO": DOMINIO, "PANEL_HTTPS": "1"})
     c = caddy()

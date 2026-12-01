@@ -22,7 +22,11 @@
       <span class="entrar-sub">Panel del bot</span>
     </div>
     <section class="tarjeta entrar-tarjeta" aria-labelledby="t-entrar">
-      {% if crear %}
+      {% if crear and solo_tunel %}
+      <h1 id="t-entrar">Panel sin contraseña todavía</h1>
+      <p class="aviso aviso-rojo entrar-error" role="alert">{{ c.icono('alerta') }}<span>Por seguridad, la primera contraseña no se puede crear desde internet.</span></p>
+      <p class="tenue">Soporte la crea desde el propio servidor: por un túnel SSH (abre el panel en http://127.0.0.1:8766) o poniendo <code>PANEL_CONTRASENA</code> en el <code>.env</code>. Los pasos están en DESPLEGAR.md.</p>
+      {% elif crear %}
       <h1 id="t-entrar">Bienvenido al panel del bot</h1>
       <p class="tenue">Primero, crea una contraseña para entrar a este panel. Apúntala en un lugar seguro.</p>
       {% if error %}<p class="aviso aviso-rojo entrar-error" role="alert">{{ c.icono('alerta') }}<span>{{ error }}</span></p>{% endif %}

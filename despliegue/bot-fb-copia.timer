@@ -1,0 +1,15 @@
+# Copia diaria del bot de Facebook a las 3:15 (hora del servidor):
+#   /etc/systemd/system/bot-fb-copia.timer
+# Activar: sudo systemctl enable --now bot-fb-copia.timer   Ver: systemctl list-timers bot-fb-copia
+
+[Unit]
+Description=Bot de Facebook SALVAJE: copia de seguridad diaria
+
+[Timer]
+OnCalendar=*-*-* 03:15:00
+RandomizedDelaySec=10min
+# Si el servidor estaba apagado a esa hora, la hace al arrancar.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

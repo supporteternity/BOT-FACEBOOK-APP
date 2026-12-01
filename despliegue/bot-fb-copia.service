@@ -1,0 +1,39 @@
+# Copia de seguridad del bot de Facebook (la lanza bot-fb-copia.timer):
+#   /etc/systemd/system/bot-fb-copia.service
+# Para lanzarla a mano: sudo systemctl start bot-fb-copia && journalctl -u bot-fb-copia -n 20
+
+[Unit]
+Description=Bot de Facebook SALVAJE: copia de seguridad de bot.db
+
+[Service]
+Type=oneshot
+User=botfb
+Group=botfb
+Environment=BOT_FB_DATOS=/var/lib/bot-facebook
+ExecStart=/opt/bot-facebook/despliegue/copia-seguridad.sh /var/lib/bot-facebook /var/lib/bot-facebook/copias
+Nice=10
+IOSchedulingClass=idle
+
+# Endurecimiento
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+UMask=0077
+# Escribe las copias y, al leer la base en WAL, SQLite puede necesitar el -shm de datos/.
+ReadWritePaths=/var/lib/bot-facebook

@@ -1,0 +1,36 @@
+# Caddyfile del bot de Facebook (va en /etc/caddy/Caddyfile).
+# Cambia «bot.tudominio.com» por tu dominio, y pon ese mismo nombre en PANEL_DOMINIO del .env
+# (el panel rechaza cualquier otro Host). Caddy saca y renueva solo el certificado HTTPS
+# (Let's Encrypt) y redirige HTTP a HTTPS. La app escucha solo en 127.0.0.1:8766.
+#
+# Caddy pasa el Host original y añade X-Forwarded-For. La app solo se fía de X-Forwarded-For
+# cuando la conexión viene de 127.0.0.1, que es justo Caddy.
+
+bot.tudominio.com {
+	encode gzip zstd
+
+	# Los avisos de Meta y los formularios del panel son pequeños. La app corta el webhook a 1 MB;
+	# esto frena antes los envíos absurdos.
+	request_body {
+		max_size 2MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		-Server
+	}
+
+	reverse_proxy 127.0.0.1:8766
+
+	log {
+		output file /var/log/caddy/bot-facebook.log {
+			roll_size 10MiB
+			roll_keep 5
+		}
+	}
+}

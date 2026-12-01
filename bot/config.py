@@ -29,7 +29,7 @@ ZONA_HORARIA = "America/Denver"  # Utah, como el bot de TikTok (el cliente es el
 DEFAULTS: dict[str, Any] = {
     # Topes y pausas (CONTRATOS §5). Meta no publica un límite de DMs: el tope diario y la escalera de pausas
     # (reglas.PAUSAS_LIMITE) lo mitigan.
-    "tope_diario_dm": 300,  # máximo de mensajes privados al día
+    "tope_diario_dm": 1000,  # máximo de mensajes privados al día
     "me_gusta": False,  # «me gusta» al comentario además del DM y la respuesta
     "responder_respuestas": False,  # atender también las respuestas a otros comentarios (no solo los de primer nivel)
     "modo_prueba": True,  # solo se actúa con `usuarios_prueba`; al resto se le apunta «lo habría enviado»

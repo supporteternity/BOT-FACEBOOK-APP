@@ -14,7 +14,7 @@ def _dm(conn, hace: timedelta, resultado="ok", tipo="dm"):
 
 
 def test_tope_diario_por_defecto_es_300(conn):
-    assert config.DEFAULTS["tope_diario_dm"] == 300
+    assert config.DEFAULTS["tope_diario_dm"] == 1000
     assert ritmo.cupo_dm(conn, AHORA).ok
 
 

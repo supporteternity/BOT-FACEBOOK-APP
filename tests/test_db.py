@@ -29,7 +29,7 @@ def test_config_por_defecto(datos):
     # CONTRATOS §5: valores por defecto de los ajustes nuevos.
     assert config.leer(conn, "modo_prueba") is True
     assert config.leer(conn, "me_gusta") is False
-    assert config.leer(conn, "tope_diario_dm") == 300
+    assert config.leer(conn, "tope_diario_dm") == 1000
     assert config.leer(conn, "usuarios_prueba") == []
     assert config.leer(conn, "responder_respuestas") is False
     assert config.leer(conn, "utm")["utm_source"] == "facebook"

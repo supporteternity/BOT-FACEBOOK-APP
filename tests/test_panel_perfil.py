@@ -368,6 +368,62 @@ def test_primeros_pasos_del_perfil_piden_la_computadora_no_la_pagina(dueno):
     assert "Conecta la Página de Facebook" in dueno.get("/", cookies={COOKIE_CANAL: "pagina"}).text
 
 
+# ------------------------------------------- Inicio del perfil: botón «Conectar Facebook» (equivale a «Conexión»)
+
+BOTON_FB = 'href="/admin/perfil#t-sesion"'
+
+
+def latido_computadora(conn, cuenta=None):
+    from bot.perfil import computadora
+
+    computadora.guardar_latido(conn, {"version": "9.9.9", "cuenta": cuenta, "internet": True}, ahora())
+
+
+def test_sin_computadora_el_paso_de_facebook_espera_a_vincularla(dueno):
+    html = perfil(dueno).get("/").text
+    assert "Conecta Facebook con la cuenta del perfil" in html
+    assert BOTON_FB not in html  # sin computadora el botón no haría nada: primero «Vincular»
+
+
+def test_vinculada_sin_sesion_sale_el_boton_conectar_facebook(dueno, conn):
+    vincular()
+    latido_computadora(conn)  # la computadora responde, pero sin cuenta de Facebook abierta
+    html = perfil(dueno).get("/").text
+    assert BOTON_FB in html and "Conectar Facebook" in html
+    assert "Vincula la computadora del perfil" not in html
+
+
+def test_con_la_cuenta_abierta_el_paso_queda_hecho(dueno, conn):
+    vincular()
+    latido_computadora(conn, cuenta="1000123")
+    html = perfil(dueno).get("/").text
+    assert BOTON_FB not in html and "Conecta Facebook con la cuenta del perfil" not in html
+
+
+def test_otra_cuenta_abierta_pide_conectar_facebook(dueno, conn):
+    vincular()
+    config.guardar(conn, "perfil_cuenta_id", "1000123")
+    latido_computadora(conn, cuenta="999")
+    assert BOTON_FB in perfil(dueno).get("/").text
+
+
+def test_sesion_cerrada_tiene_boton_para_volver_a_entrar(dueno, conn):
+    vincular()
+    latido_computadora(conn, cuenta="1000123")
+    latido_perfil(conn)
+    poner_modo(conn, 2, "sesion_cerrada")
+    html = perfil(dueno).get("/").text
+    assert "Hay que volver a entrar en Facebook" in html and BOTON_FB in html
+
+
+def test_el_equipo_no_ve_el_boton_conectar_facebook(conn, equipo):
+    vincular()
+    latido_computadora(conn)
+    poner_modo(conn, 2, "sesion_cerrada")
+    html = perfil(equipo).get("/").text
+    assert "Conecta Facebook con la cuenta del perfil" in html and BOTON_FB not in html
+
+
 # ---------------------------------------------------------------- calentamiento
 
 

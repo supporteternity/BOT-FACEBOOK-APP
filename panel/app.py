@@ -515,7 +515,9 @@ def crear_app() -> FastAPI:
         latido = latido_canal(conn, canal, fila)
         sin_senal = bool(fila) and (not latido or (ahora() - _fecha(latido)).total_seconds() > MIN_SIN_SENAL * 60)
         modo_bot = ("apagado" if config.leer(conn, clave_canal(canal, "apagado")) else fila[0]) if fila else None
-        if modo_bot == "activo" and falta_configurar(conn, canal):
+        # Inicio ya trae sus pasos pendientes: no se calculan dos veces (leen el .env, la base y el latido).
+        faltan = bool(datos["pasos_pendientes"]) if "pasos_pendientes" in datos else None
+        if modo_bot == "activo" and (faltan if faltan is not None else falta_configurar(conn, canal)):
             modo_bot = "falta_configurar"  # «Trabajando» no: no puede escribir a nadie hasta completar los pasos
         if sin_computadora(canal):  # no es «no responde»: falta vincularla (capturas P5)
             sin_senal = False
@@ -906,18 +908,28 @@ def crear_app() -> FastAPI:
         activos = {t: n for t, n in conn.execute("SELECT tipo, COUNT(*) FROM textos WHERE activo = 1 GROUP BY tipo")}
         correo = alertas.correo_configurado()
         if canal is PERFIL:
-            from bot.perfil import vinculo
+            from bot.perfil import computadora, vinculo
 
             vinculada = vinculo.vinculada()
-            primero = {"hecho": vinculada, "texto": "Computadora del perfil vinculada" if vinculada else
-                       "Vincula la computadora del perfil (la que tiene abierto Facebook)",
-                       "enlace": "/admin/perfil", "boton": "Ir a Computadora del perfil", "opcional": False}
+            # El equivalente a «Conecta la Página»: la computadora tiene abierto Facebook con la cuenta del perfil
+            # (la cookie c_user que manda en su latido) y no otra. Sin computadora, el botón espera a «Vincular».
+            cuenta = (computadora.ultimo_latido(conn) or {}).get("cuenta")
+            esperada = cfg["perfil_cuenta_id"]
+            dentro = vinculada and bool(cuenta) and (not esperada or cuenta == esperada)
+            primeros = [
+                {"hecho": vinculada, "texto": "Computadora del perfil vinculada" if vinculada else
+                 "Vincula la computadora del perfil (la que tiene abierto Facebook)",
+                 "enlace": "/admin/perfil#t-vinculo", "boton": "Vincular la computadora", "opcional": False},
+                {"hecho": dentro, "texto": "Facebook conectado con la cuenta del perfil" if dentro else
+                 "Conecta Facebook con la cuenta del perfil" + ("" if vinculada else " (después de vincular)"),
+                 "enlace": "/admin/perfil#t-sesion" if vinculada else None, "boton": "Conectar Facebook",
+                 "opcional": False}]
         else:
             conectada = pagina_conectada()
-            primero = {"hecho": conectada,
-                       "texto": "Página de Facebook conectada" if conectada else "Conecta la Página de Facebook",
-                       "enlace": "/conexion", "boton": "Ir a Conexión", "opcional": False}
-        pasos = [primero,
+            primeros = [{"hecho": conectada,
+                         "texto": "Página de Facebook conectada" if conectada else "Conecta la Página de Facebook",
+                         "enlace": "/conexion", "boton": "Ir a Conexión", "opcional": False}]
+        pasos = [*primeros,
                  {"hecho": correo, "texto": "Correo de alertas configurado" if correo else
                   "Falta configurar el correo de alertas",
                   "enlace": "/correo", "boton": "Configurar el correo", "opcional": False}]

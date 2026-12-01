@@ -565,7 +565,8 @@ AVISO_SIN_CLOUDFLARED = ("la Página no recibirá comentarios hasta que haya int
 # La firma de cloudflared (revisión independiente, D7): sin ella no se instala.
 # Mac: el equipo de Apple (Team ID) de «Developer ID Application: Cloudflare Inc.», con el que Cloudflare firma y
 # notariza los binarios darwin de github.com/cloudflare/cloudflared. Sale de `codesign -dv` sobre un cloudflared
-# oficial (línea TeamIdentifier=…). Si Cloudflare cambiara de equipo, aquí es donde se cambia.
+# oficial (línea TeamIdentifier=…; comprobado el 1 dic 2026 con cloudflared-darwin-arm64 de releases/latest). Si
+# Cloudflare cambiara de equipo, aquí es donde se cambia.
 EQUIPO_CLOUDFLARE_MAC = "68WVV388M8"
 # Windows: Authenticode válido y el certificado a nombre de la empresa (campo O= del sujeto).
 RE_SUJETO_CLOUDFLARE = re.compile(r'(?:^|,\s*)O="?Cloudflare,? Inc\.?"?\s*(?:,|$)')

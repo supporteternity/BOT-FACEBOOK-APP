@@ -127,7 +127,7 @@ def _post(url: str, cuerpo: dict, cabeceras: dict[str, str] | None = None) -> tu
     peticion = urllib.request.Request(url, data=datos, method="POST", headers={
         "Content-Type": "application/json", "User-Agent": f"bot-facebook/{bot.__version__}", **(cabeceras or {})})
     try:
-        with urllib.request.urlopen(peticion, timeout=TIEMPO) as r:  # noqa: S310 — https (o local) comprobado antes
+        with urllib.request.urlopen(peticion, timeout=TIEMPO) as r:
             return r.status, json.loads(r.read() or b"{}")
     except urllib.error.HTTPError as e:
         try:
@@ -312,7 +312,14 @@ def _del_bot(conn: sqlite3.Connection, desde: int, cuenta: str, an: Anonimizador
 
 def _del_panel(conn: sqlite3.Connection, desde: int, cuenta: str, an: Anonimizador | None = None) -> list[dict]:
     filas = []
+    # Auditoría 1 dic (B4): al fallar la contraseña, «usuario» es lo que se escribió en la casilla (a veces la propia
+    # contraseña). Sale tal cual solo si es un usuario del panel o una marca como «(desconocido)»; si no, su código.
+    del_panel = {str(f[0]).casefold() for f in conn.execute("SELECT nombre FROM usuarios")}
     for a in conn.execute("SELECT * FROM auditoria WHERE id > ? ORDER BY id LIMIT ?", (desde, LOTE)):
+        usuario = a["usuario"] or ""
+        if (a["usuario_id"] is None and usuario.casefold() not in del_panel
+                and not (usuario.startswith("(") and usuario.endswith(")"))):
+            usuario = (an or _POR_DEFECTO).codigo(usuario)
         try:
             cambios = json.loads(a["cambios"]) if a["cambios"] else {}
         except ValueError:
@@ -321,7 +328,7 @@ def _del_panel(conn: sqlite3.Connection, desde: int, cuenta: str, an: Anonimizad
             "origen": "panel", "id_local": a["id"], "tipo": a["accion"],
             "nivel": "aviso" if admin._PANEL_AVISO.match(a["accion"]) else "info",
             "detalle": anonimo(admin._datos_legibles(a["datos"]), cuenta, an)[:1000], "creado_en": a["creado_en"],
-            "datos": {"usuario": a["usuario"], "rol": a["rol"], "ruta": anonimo(a["ruta"], cuenta, an),
+            "datos": {"usuario": usuario, "rol": a["rol"], "ruta": anonimo(a["ruta"], cuenta, an),
                       "objeto": anonimo(a["objeto"], cuenta, an) if a["objeto"] else None,
                       "cambios": _anon_datos(cambios, cuenta, an)}})
     return filas

@@ -15,6 +15,7 @@ internet», CONTRATOS.md §7):
   /borrado-datos y /salud.
 - Cabeceras de seguridad en todas las respuestas (CSP con nonce para los scripts en línea, X-Frame-Options…).
 """
+# ruff: noqa: B008 — Depends()/Form() en los valores por defecto es como FastAPI declara los parámetros
 
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ import io
 import ipaddress
 import logging
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -38,13 +40,10 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-import re
-
-from bot import alertas, config, db, textos, usuarios, webhook
-from panel import admin, auditoria, telemetria
+from bot import alertas, config, db, ritmo, textos, usuarios, webhook
 from bot.freno import MODOS_PARADO, MODOS_PERSONA, Freno
-from bot import ritmo
 from bot.ritmo import ZONA, _fecha, iso
+from panel import admin, auditoria, telemetria
 
 log = logging.getLogger("panel")
 
@@ -68,6 +67,13 @@ FALLOS_ANTES_DE_ESPERAR = 5  # contraseñas falsas seguidas (de un usuario) ante
 # Desde una misma IP: más margen (una oficina con varias personas sale por la misma IP), pero con tope.
 FALLOS_IP_ANTES_DE_ESPERAR = 20
 ESPERA_FALLOS_SEG, ESPERA_FALLOS_MAX_SEG = 60, 900  # 1 min, y se dobla con cada fallo más (máximo 15 min)
+MAX_CONTADORES = 2000  # contadores de intentos que se recuerdan (los nombres inventados no pueden llenar la memoria)
+# Formularios rechazados (otra web, otra dirección) de quien no ha entrado: como mucho tantos por hora en la auditoría.
+MAX_RECHAZOS_ANONIMOS = 100
+# Auditoría 1 dic (B1): al llenarse los contadores solo se olvidan los que no cuentan para la próxima espera (por debajo
+# del umbral) o los que llevan un día sin fallar. Antes se borraban todos los que no estaban esperando en ese momento, y
+# la espera de un usuario o de una IP volvía a empezar de cero.
+OLVIDAR_FALLOS_SEG = 24 * 3600
 _reloj = monotonic
 # Auditoría 26 nov (hallazgo 19): la sesión del navegador caduca; pasado este tiempo el panel vuelve a pedir la contraseña.
 DIAS_SESION = 30
@@ -269,6 +275,20 @@ def _es_proxy_confiable(ip: str | None) -> bool:
     return ip in PROXIES_CONFIABLES
 
 
+def clave_ip(ip: str) -> str:
+    """Con qué IP cuentan los intentos. Auditoría 1 dic (B2): en IPv6, la red /64 entera (quien tiene una dirección
+    IPv6 suele tener la red /64 completa y podía estrenar una dirección en cada intento)."""
+    try:
+        d = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if d.version == 6:
+        if d.ipv4_mapped:
+            return str(d.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{d}/64", strict=False))
+    return str(d)
+
+
 def ip_cliente(request: Request) -> str | None:
     """La IP de quien hace la petición. Detrás de Caddy (la petición llega desde 127.0.0.1) es la de X-Forwarded-For:
     la más a la derecha que no sea de un proxy confiable (las de la izquierda las puede inventar cualquiera). Si la
@@ -427,6 +447,22 @@ def crear_app() -> FastAPI:
             status_code=codigo,
         )
 
+    # Auditoría 1 dic (B3): los rechazos de quien no ha entrado tienen tope por hora. Sin tope, cualquiera de internet
+    # escribía una fila por petición (y todas salían después al servidor central).
+    rechazos_anonimos = {"hora": -1, "n": 0}
+    cerrojo_rechazos = threading.Lock()
+
+    def cupo_rechazo_anonimo() -> bool:
+        hora = int(_reloj() // 3600)
+        with cerrojo_rechazos:
+            if rechazos_anonimos["hora"] != hora:
+                rechazos_anonimos.update(hora=hora, n=0)
+            rechazos_anonimos["n"] += 1
+            if rechazos_anonimos["n"] == MAX_RECHAZOS_ANONIMOS + 1:
+                log.warning("Más de %s formularios rechazados sin sesión en una hora: no se apuntan más",
+                            MAX_RECHAZOS_ANONIMOS)
+            return rechazos_anonimos["n"] <= MAX_RECHAZOS_ANONIMOS
+
     def apuntar_rechazo(request: Request, codigo: int, motivo: str, cabecera: str) -> None:
         """Auditoría 29 nov (#20): un formulario (POST…) rechazado por dirección u origen también queda en el registro,
         con su código y la cabecera que lo delató. Las visitas (GET) rechazadas no: no cambian nada."""
@@ -437,6 +473,8 @@ def crear_app() -> FastAPI:
             conn = db.conectar(hilos=True)
             try:
                 u = usuario_de(request, conn)
+                if not u and not cupo_rechazo_anonimo():
+                    return
                 auditoria.registrar(conn, ahora(), usuario=u.nombre if u else "(desconocido)",
                                     usuario_id=u.id if u else None, rol=u.rol if u else None,
                                     accion_=f"Rechazado ({motivo}): " + auditoria.accion(ruta)[0], ruta=ruta,
@@ -532,7 +570,6 @@ def crear_app() -> FastAPI:
     # (FALLOS_IP_ANTES_DE_ESPERAR), para que nadie pruebe contraseñas de muchos usuarios desde la misma dirección.
     intentos: dict[tuple[str, str], dict[str, float]] = {}
     cerrojo_intentos = threading.Lock()
-    MAX_CONTADORES = 2000  # contadores que se recuerdan (los nombres inventados no pueden llenar la memoria)
     UMBRAL = {"usuario": FALLOS_ANTES_DE_ESPERAR, "ip": FALLOS_IP_ANTES_DE_ESPERAR}
 
     def clave_intentos(conn: sqlite3.Connection, usuario: str) -> str:
@@ -550,14 +587,16 @@ def crear_app() -> FastAPI:
         quedan de espera (0 = se puede comprobar). Si cualquiera de las dos está esperando, no se comprueba."""
         with cerrojo_intentos:
             if any(k not in intentos for k in claves) and len(intentos) >= MAX_CONTADORES:
-                for k in [k for k, v in intentos.items() if v["hasta"] <= momento]:
+                for k in [k for k, v in intentos.items() if v["hasta"] <= momento and (
+                        v["fallos"] < UMBRAL[k[0]] or v["ultimo"] <= momento - OLVIDAR_FALLOS_SEG)]:
                     del intentos[k]
-            cuentas = [(k, intentos.setdefault(k, {"fallos": 0, "hasta": 0.0})) for k in claves]
-            espera = max((c["hasta"] - momento for _, c in cuentas), default=0.0)
-            if espera > 0:  # mientras dura la espera no se comprueba ninguna, ni la buena
+            espera = max((intentos[k]["hasta"] - momento for k in claves if k in intentos), default=0.0)
+            if espera > 0:  # mientras dura la espera no se comprueba ninguna, ni la buena (ni se crean contadores: B1)
                 return espera
-            for (tipo, _), cuenta_ in cuentas:
+            for tipo, valor in claves:
+                cuenta_ = intentos.setdefault((tipo, valor), {"fallos": 0, "hasta": 0.0, "ultimo": momento})
                 cuenta_["fallos"] += 1
+                cuenta_["ultimo"] = momento
                 umbral = UMBRAL[tipo]
                 if cuenta_["fallos"] >= umbral:
                     extra = cuenta_["fallos"] - umbral
@@ -593,7 +632,7 @@ def crear_app() -> FastAPI:
         claves = [("usuario", clave_intentos(conn, usuario))]
         ip = _ip(request)
         if ip:
-            claves.append(("ip", ip))
+            claves.append(("ip", clave_ip(ip)))
         espera = reservar_intento(claves, _reloj())
         if espera:
             segundos = int(espera) + 1
@@ -1123,7 +1162,7 @@ def crear_app() -> FastAPI:
         else:
             if not f["servidor"]:
                 return fallo("Escribe el servidor de correo (te lo da tu proveedor, por ejemplo smtp.tuempresa.com).")
-            if not f["puerto"].isdigit():
+            if not (f["puerto"].isascii() and f["puerto"].isdigit()):
                 return fallo("El puerto es un número (normalmente 587 o 465).")
             servidor = {"SMTP_HOST": f["servidor"], "SMTP_PUERTO": f["puerto"]}
         if not clave:
@@ -1140,7 +1179,10 @@ def crear_app() -> FastAPI:
         problema = alertas.probar_correo(datos, avisar_a)
         if problema:
             return fallo(problema)  # no se guarda nada que no funcione
-        config.guardar_secretos(datos)
+        try:
+            config.guardar_secretos(datos)
+        except ValueError:  # un salto de línea (también los raros, como U+2028) partiría el .env
+            return fallo("La contraseña o el correo llevan un salto de línea: cópialos otra vez.")
         config.guardar(conn, "emails_alerta", avisar_a)
         alertas.correo_arreglado(conn, ahora())  # correo nuevo y probado: los avisos no esperan por fallos de antes
         return pagina(request, "correo.html", conn, f=datos_correo(conn), error=None, listo=", ".join(avisar_a))
@@ -1482,7 +1524,7 @@ def _informar_a_soporte(conn) -> None:
     """A4: lo nuevo, al servidor central (si la instalación está conectada). Nunca para el vigilante."""
     try:
         telemetria.enviar_si_toca(conn, ahora())
-    except Exception:  # noqa: BLE001
+    except Exception:
         log.exception("Fallo al informar al servidor de soporte")
 
 
@@ -1501,7 +1543,7 @@ def _vigilante() -> None:
                     _informar_a_soporte(conn)
                 finally:
                     conn.close()
-            except Exception:  # noqa: BLE001 — p. ej. «database is locked» o disco lleno: se reintenta en 1 min
+            except Exception:
                 log.exception("Fallo en el vigilante de alertas del panel")
             threading.Event().wait(60)
 

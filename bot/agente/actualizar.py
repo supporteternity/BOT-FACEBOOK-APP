@@ -1,14 +1,24 @@
-"""Actualizar y volver atrás en la computadora del perfil (DISENO-PERFIL.md §6.6). Adaptado del bot de TikTok.
+"""Actualizar y volver atrás en la computadora del cliente (DISENO-PERFIL.md §6.6). Adaptado del bot de TikTok.
 
 Desde el panel (Soporte → Actualizar), el agente recibe el trabajo `actualizar` con la URL del zip y su SHA-256 y
 llama a `lanzar_en_segundo_plano(url, sha256)`. Ese proceso aparte, que sobrevive a que se pare el agente:
-1. descarga el zip del VPS con el token de la computadora y comprueba el SHA-256;
+1. descarga el zip del panel con el token de la computadora y comprueba el SHA-256;
 2. lo descomprime en una carpeta NUEVA al lado de la actual y hace `uv sync`;
 3. apunta el arranque automático a la carpeta nueva y arranca;
 4. la carpeta anterior se queda. Para volver atrás: ACTUALIZAR `--restaurar`.
 
 Si algo falla antes del paso 3, no se para nada y se borra la carpeta a medias. Si falla el paso 3, se vuelve a
-apuntar el arranque a la carpeta que había. En la computadora no hay base de datos: nada que migrar ni copiar.
+apuntar el arranque a la carpeta que había.
+
+Los servicios que se paran y se vuelven a apuntar son los del modo instalado (`instalador.leer_modo`):
+- modo «perfil»: agente y despierto. En la computadora no hay base de datos.
+- modo «todo» (sin VPS): web, trabajar, perfil, tunel, agente, despierto y copia. Antes de arrancar la versión nueva
+  se hace una copia de bot.db (`copias/bot-…-antes-de-actualizar.db.gz`). La base se pone al día sola al arrancar
+  «web» (y también «trabajar» y «perfil»: los tres llaman a `db.preparar`, y la migración va en una sola transacción
+  BEGIN IMMEDIATE, así que da igual quién llegue primero). «web» arranca primero y se espera a que responda: si no
+  responde, se vuelve a la versión que había. Si falta cloudflared, se vuelve a intentar bajarlo.
+  Volver atrás a una versión con una base más vieja no es posible: esa versión no arranca («base más nueva») y se
+  queda la que había. Los leads nunca se tocan.
 
 A mano (soporte, zip por AnyDesk), como en TikTok: ACTUALIZAR desde la carpeta de la versión nueva
 (`actualizar.py cambiar`).
@@ -237,22 +247,38 @@ def sincronizar(app: Path, ejecutar: Ejecutar = subprocess.run) -> None:
 # ---------------------------------------------------------------- cambiar de carpeta y volver atrás
 
 
-def _parar_todo(sistema: str | None) -> None:
-    for nombre in instalador.SERVICIOS:
+def _parar_todo(datos: Path, sistema: str | None) -> None:
+    for nombre in instalador.orden_de_parada(instalador.modo_instalado(datos)):
         try:
             instalador.parar(nombre, sistema)
         except Exception as e:  # noqa: BLE001 — registrar vuelve a intentarlo
             print(f"    No se pudo parar «{nombre}»: {e}")
 
 
-def cambiar_a(nueva: Path, datos: Path, sistema: str | None = None) -> int:
+def _copia_antes(servidor: Path) -> None:
+    """Modo «todo»: copia de bot.db antes de que la versión nueva la ponga al día. Si no se puede, se avisa y se
+    sigue: la migración va en una transacción y la base no se borra nunca."""
+    if not (servidor / "bot.db").is_file():
+        return
+    try:
+        hecha = instalador.copia_seguridad(servidor, etiqueta="-antes-de-actualizar")
+        print(f"    Copia de la base: {hecha}")
+    except Exception as e:  # noqa: BLE001
+        print(f"    Aviso: no se pudo hacer la copia de la base antes de actualizar: {e}")
+
+
+def cambiar_a(nueva: Path, datos: Path, sistema: str | None = None,
+              bajar: instalador.Bajar | None = None) -> int:
     """Apunta el arranque automático a `nueva` y arranca. Si falla, lo vuelve a apuntar a la que había."""
     anterior = instalador.app_instalada(datos)
     if not instalador.python_venv(nueva, sistema=sistema).exists():
         print(f"La carpeta {nueva} no está preparada (falta su Python). No se cambia nada.")
         return 1
+    servidor = instalador.carpeta_servidor(datos) if instalador.modo_instalado(datos) == instalador.MODO_TODO else None
     print("Parando el bot…")
-    _parar_todo(sistema)
+    _parar_todo(datos, sistema)
+    if servidor is not None:
+        _copia_antes(servidor)
     print("Apuntando el arranque automático a la carpeta nueva y arrancando…")
     try:
         instalador.registrar(nueva, datos, sistema)
@@ -261,6 +287,9 @@ def cambiar_a(nueva: Path, datos: Path, sistema: str | None = None) -> int:
         try:
             instalador.registrar(anterior, datos, sistema)
             print(f"Se ha vuelto a arrancar la versión que había ({anterior}). Avisa a soporte.")
+            if servidor is not None:
+                print("Si era volver a una versión anterior: no arranca con una base ya puesta al día por una versión "
+                      "más nueva. La base y los leads no se han tocado.")
         except Exception as e2:  # noqa: BLE001
             print(f"Tampoco se pudo volver a arrancar la versión que había: {e2}. Avisa a soporte.")
         return 1
@@ -268,6 +297,8 @@ def cambiar_a(nueva: Path, datos: Path, sistema: str | None = None) -> int:
         guardada = instalador.leer_versiones(datos).get("anterior")
         anterior = Path(guardada) if guardada else None
     instalador.guardar_versiones(datos, nueva, anterior)
+    if servidor is not None:
+        instalador.asegurar_cloudflared(servidor, sistema, bajar or instalador._bajar)
     vinculo = instalador.leer_vinculo(datos)
     try:
         instalador.accesos_directos(nueva, vinculo[0] if vinculo else None, sistema)

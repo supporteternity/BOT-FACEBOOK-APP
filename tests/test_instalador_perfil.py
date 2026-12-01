@@ -491,13 +491,13 @@ def test_iniciar_sesion_sin_navegador(monkeypatch, datos, capsys):
 def instalacion(monkeypatch):
     hechos = []
     monkeypatch.setattr(inst, "ruta_chrome", lambda app=None, sistema=None: Path("/chrome"))
-    monkeypatch.setattr(inst, "registrar", lambda app, datos, sistema=None: hechos.append(("registrar", app)))
+    monkeypatch.setattr(inst, "registrar", lambda app, datos, sistema=None, nombres=None: hechos.append(("registrar", app)))
     monkeypatch.setattr(inst, "iniciar_sesion", lambda datos, preguntar=None: hechos.append(("sesion",)) or 0)
     return hechos
 
 
 def test_instalar_mac_completo(instalacion, datos, capsys):
-    preguntar = respuestas("https://bot.salvaje.com", CODIGO, "s")
+    preguntar = respuestas("2", "https://bot.salvaje.com", CODIGO, "s")
     assert inst.instalar(preguntar, vps_falso(), "darwin") == 0
     assert instalacion == [("sesion",), ("registrar", inst.APP)]
     assert inst.leer_vinculo(datos) == ("https://bot.salvaje.com", TOKEN)
@@ -509,12 +509,12 @@ def test_instalar_mac_completo(instalacion, datos, capsys):
 
 
 def test_instalar_sin_abrir_la_ventana_de_facebook(instalacion, datos):
-    assert inst.instalar(respuestas("bot.salvaje.com", CODIGO, "n"), vps_falso(), "win32") == 0
+    assert inst.instalar(respuestas("2", "bot.salvaje.com", CODIGO, "n"), vps_falso(), "win32") == 0
     assert instalacion == [("registrar", inst.APP)]
 
 
 def test_instalar_sin_vincular_no_registra_nada(instalacion, datos, capsys):
-    preguntar = respuestas(*["bot.salvaje.com", "MALO-1"] * 3)
+    preguntar = respuestas("2", *["bot.salvaje.com", "MALO-1"] * 3)
     assert inst.instalar(preguntar, vps_falso(410, {}), "darwin") == 1
     assert instalacion == []
     assert "código nuevo" in capsys.readouterr().out
@@ -527,18 +527,18 @@ def test_instalar_sin_poder_descargar_chrome(monkeypatch, instalacion, datos, ca
         raise subprocess.CalledProcessError(1, ["playwright"])
 
     monkeypatch.setattr(inst, "instalar_chrome", sin_red)
-    preguntar = respuestas()
+    preguntar = respuestas("2")
     assert inst.instalar(preguntar, vps_falso(), "win32") == 1
-    assert instalacion == [] and preguntar.preguntas == []
+    assert instalacion == [] and len(preguntar.preguntas) == 1  # solo el modo
     assert "google.com/chrome" in capsys.readouterr().out
 
 
 def test_instalar_si_falla_el_arranque_automatico(monkeypatch, instalacion, datos, capsys):
-    def falla(app, datos, sistema=None):
+    def falla(app, datos, sistema=None, nombres=None):
         raise inst.ErrorTareas("El Programador de tareas de Windows no dejó registrar el bot: Acceso denegado")
 
     monkeypatch.setattr(inst, "registrar", falla)
-    assert inst.instalar(respuestas("bot.salvaje.com", CODIGO, "n"), vps_falso(), "win32") == 1
+    assert inst.instalar(respuestas("2", "bot.salvaje.com", CODIGO, "n"), vps_falso(), "win32") == 1
     assert "Acceso denegado" in capsys.readouterr().out
     assert inst.leer_versiones(datos) == {}
 

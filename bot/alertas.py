@@ -387,7 +387,7 @@ def _momento_telemetria(estado: dict, clave_: str) -> datetime | None:
 def revisar_tunel(conn: sqlite3.Connection, ahora: datetime) -> bool:
     """«La Página no recibe comentarios: el túnel no funciona» (como mucho una vez por hora). Solo si el servicio del
     túnel se usa (hay `tunel_latido`) y la Página está conectada. Salta si el túnel lleva > 15 min sin latido, sin
-    dirección, o con una dirección nueva que Meta aún no tiene (con META_APP_ID puesto)."""
+    dirección, o con una dirección nueva que Meta aún no tiene (> 15 min desde el primer intento con META_APP_ID)."""
     from bot import tunel
 
     estado = tunel.leer_estado(conn)
@@ -404,7 +404,9 @@ def revisar_tunel(conn: sqlite3.Connection, ahora: datetime) -> bool:
             motivo = (f"El túnel lleva {redaccion.duracion((ahora - desde).total_seconds())} sin dirección de internet."
                       + (f" Motivo: {estado[tunel.AVISO]}" if estado.get(tunel.AVISO) else ""))
     elif estado.get(tunel.META_URL) != estado[tunel.URL] and config.cargar_secretos().get("META_APP_ID"):
-        desde = _momento_telemetria(estado, tunel.URL_DESDE)
+        # Desde el primer intento con META_APP_ID puesto (no desde que se abrió el túnel: si el App ID se puso
+        # después, saltaría enseguida una alerta falsa).
+        desde = _momento_telemetria(estado, tunel.META_DESDE)
         if desde and ahora - desde > LATIDO_MAX:
             motivo = (f"Meta todavía no tiene la dirección nueva del túnel ({estado[tunel.URL]}/webhook) desde hace "
                       f"{redaccion.duracion((ahora - desde).total_seconds())}."

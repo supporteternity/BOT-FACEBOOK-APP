@@ -23,6 +23,20 @@ ESPERA_SONDEO_S = 25  # sondeo largo: el VPS contesta con un trabajo o con 204 p
 MAX_CAPTURA = 2 * 1024 * 1024  # el VPS no acepta cuerpos de más de 2 MB
 
 
+def _es_local(url: str) -> bool:
+    """¿127.0.0.1, localhost o ::1?"""
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    host = (urlsplit(url).hostname or "").lower()
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 class ErrorVps(Exception):
     pass
 
@@ -51,6 +65,8 @@ class Cliente:
         self.espera_sondeo_s = espera_sondeo_s
         self._http = httpx.Client(
             base_url=url, transport=transport, follow_redirects=False,
+            # El panel en esta computadora (modo «todo»): sin el proxy del sistema (la petición lleva el token).
+            trust_env=not _es_local(url),
             timeout=httpx.Timeout(timeout_s, connect=10.0),
             headers={"X-Perfil-Protocolo": str(PROTOCOLO), "X-Perfil-Version": VERSION,
                      "User-Agent": f"bot-facebook-agente/{VERSION}"},

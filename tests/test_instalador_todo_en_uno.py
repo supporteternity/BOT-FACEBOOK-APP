@@ -72,7 +72,17 @@ def sistema_falso(tmp_path, monkeypatch):
     monkeypatch.setattr(inst.time, "sleep", lambda _s: None)
     monkeypatch.setattr(inst, "esperar_panel", lambda *a, **k: llamadas.append(("esperar_panel",)) or True)
     monkeypatch.setattr(inst, "abrir_panel_en_navegador", lambda: llamadas.append(("navegador",)))
+    monkeypatch.setattr(inst, "_ejecutar_firma", firma_de_cloudflare)  # D7: nunca codesign ni PowerShell de verdad
     return llamadas
+
+
+def firma_de_cloudflare(orden, **_k):
+    """codesign / PowerShell falsos: el programa está firmado por Cloudflare."""
+    if orden[0] == "codesign" and "--verify" in orden:
+        return subprocess.CompletedProcess(orden, 0, "", "")
+    if orden[0] == "codesign":
+        return subprocess.CompletedProcess(orden, 0, "", f"Identifier=cloudflared\nTeamIdentifier={inst.EQUIPO_CLOUDFLARE_MAC}\n")
+    return subprocess.CompletedProcess(orden, 0, 'Valid\nCN="Cloudflare, Inc.", O="Cloudflare, Inc.", L=San Francisco, S=California, C=US\n', "")
 
 
 @pytest.fixture
@@ -565,8 +575,32 @@ def test_reinstalar_todo_para_lo_de_antes_y_no_rehace_el_vinculo(instalacion, da
     instalacion.clear()
     enviar = panel_local()
     assert inst.instalar(respuestas("", "", "n"), enviar, "darwin", sin_internet) == 0
-    assert instalacion[:6] == [("parar", n) for n in ("trabajar", "perfil", "tunel", "agente", "despierto", "copia")]
+    resto = ("trabajar", "perfil", "tunel", "agente", "despierto", "copia")
+    # D5: lo de antes se para justo antes de registrar el resto (paso 8), no en el paso 4.
+    assert instalacion[-7:] == [("parar", n) for n in resto] + [("registrar", inst.APP, resto)]
+    assert instalacion[0] == ("registrar", inst.APP, ("web",))
     assert enviar.enviados == [] and inst.leer_vinculo(datos) == antes
+
+
+def test_reinstalar_todo_cortada_a_medias_no_deja_el_bot_parado(instalacion, datos, servidor, capsys):
+    """D5: si la vinculación falla (o la persona cierra la ventana antes del paso 8), nada de lo de antes se ha
+    parado: el bot sigue trabajando con la versión que tenía."""
+    assert inst.instalar(respuestas("", "n"), panel_local(), "darwin", sin_internet) == 0
+    inst.borrar_vinculo(datos)
+    instalacion.clear()
+    assert inst.instalar(respuestas(""), lambda u, c: (500, {}), "darwin", sin_internet) == 1
+    assert [h for h in instalacion if h[0] == "parar"] == []
+    assert "No se pudo vincular" in capsys.readouterr().out
+
+
+def test_reinstalar_todo_sobre_una_version_sin_modo_todo_no_la_guarda_como_anterior(instalacion, datos, servidor,
+                                                                                      tmp_path):
+    """D4: la versión de antes (solo perfil, sin bot/tunel.py) no sirve para volver atrás en modo «todo»."""
+    vieja = tmp_path / "BOT-FACEBOOK-APP-0.0.9"
+    (vieja / "bot").mkdir(parents=True)
+    inst.guardar_versiones(datos, vieja, None)
+    assert inst.instalar(respuestas("", "n"), panel_local(), "darwin", sin_internet) == 0
+    assert inst.leer_versiones(datos) == {"actual": str(inst.APP)}
 
 
 def test_pasar_de_todo_a_solo_perfil_quita_el_panel_local(instalacion, sistema_falso, datos, servidor):
@@ -637,6 +671,18 @@ def test_nunca_se_borra_la_casa(monkeypatch, datos):
 # ---------------------------------------------------------------- actualizar en modo todo
 
 
+def _con_modo_todo(app: Path) -> None:
+    """Una versión que sabe trabajar en modo «todo»: trae bot/tunel.py y su instalador tiene la orden `copia`."""
+    (app / "bot" / "agente").mkdir(parents=True, exist_ok=True)
+    (app / "bot" / "tunel.py").write_text("", encoding="utf-8")
+    (app / "bot" / "agente" / "instalador.py").write_text(
+        'parser.add_argument("orden", choices=["instalar", "desinstalar", "copia"])\n', encoding="utf-8")
+
+
+def _sin_modo_todo(app: Path) -> None:
+    (app / "bot" / "tunel.py").unlink()
+
+
 @pytest.fixture
 def entorno_todo(tmp_path, monkeypatch, datos, servidor):
     raiz = inst.carpeta_programas()
@@ -646,6 +692,7 @@ def entorno_todo(tmp_path, monkeypatch, datos, servidor):
         python = inst.python_venv(app)
         python.parent.mkdir(parents=True, exist_ok=True)
         python.write_text("")
+        _con_modo_todo(app)
     inst.guardar_versiones(datos, vieja, None)
     _instalado_todo(datos, servidor)
     hechos = []
@@ -730,3 +777,122 @@ def test_base_vieja_con_varios_servicios_arrancando_a_la_vez(servidor):
     conn = sqlite3.connect(servidor / "bot.db")
     assert conn.execute("PRAGMA user_version").fetchone()[0] == db.VERSION_ESQUEMA
     conn.close()
+
+
+# ---------------------------------------------------------------- D4: volver atrás a una versión sin modo «todo»
+
+
+def test_esta_version_soporta_el_modo_todo():
+    assert inst.soporta_modo_todo(inst.APP)
+
+
+def test_restaurar_todo_a_una_version_sin_modo_todo_no_se_hace(entorno_todo, datos, capsys):
+    assert act.cambiar_a(entorno_todo["nueva"], datos, "darwin", sin_internet) == 0
+    _sin_modo_todo(entorno_todo["vieja"])  # (o una versión guardada antes de existir este modo)
+    entorno_todo["hechos"].clear()
+    assert act.restaurar(datos, "darwin") == 1
+    assert entorno_todo["hechos"] == []  # no se para nada
+    assert inst.leer_versiones(datos)["actual"] == str(entorno_todo["nueva"])
+    assert "no sabe trabajar con todo el bot en esta computadora" in capsys.readouterr().out
+
+
+def test_restaurar_todo_si_el_instalador_no_tiene_copia(entorno_todo, datos):
+    assert act.cambiar_a(entorno_todo["nueva"], datos, "darwin", sin_internet) == 0
+    (entorno_todo["vieja"] / "bot" / "agente" / "instalador.py").write_text(
+        'parser.add_argument("orden", choices=["instalar", "desinstalar"])\n', encoding="utf-8")
+    entorno_todo["hechos"].clear()
+    assert act.restaurar(datos, "darwin") == 1 and entorno_todo["hechos"] == []
+
+
+def test_actualizar_todo_no_guarda_como_anterior_una_version_sin_modo_todo(entorno_todo, datos):
+    _sin_modo_todo(entorno_todo["vieja"])
+    assert act.cambiar_a(entorno_todo["nueva"], datos, "darwin", sin_internet) == 0
+    assert inst.leer_versiones(datos) == {"actual": str(entorno_todo["nueva"])}
+
+
+def test_actualizar_modo_perfil_no_mira_el_modo_todo(monkeypatch, datos, servidor):
+    raiz = inst.carpeta_programas()
+    vieja, nueva = raiz / "BOT-FACEBOOK-APP-0.1.0-x", raiz / "BOT-FACEBOOK-APP-0.2.0-x"
+    for app in (vieja, nueva):
+        python = inst.python_venv(app)
+        python.parent.mkdir(parents=True)
+        python.write_text("")
+    inst.guardar_versiones(datos, vieja, None)
+    monkeypatch.setattr(inst, "registrar", lambda app, d, sistema=None: None)
+    monkeypatch.setattr(inst, "parar", lambda nombre, sistema=None: None)
+    assert act.cambiar_a(nueva, datos, "darwin", sin_internet) == 0
+    assert inst.leer_versiones(datos) == {"actual": str(nueva), "anterior": str(vieja)}
+
+
+# ---------------------------------------------------------------- D7: la firma de cloudflared
+
+
+def _ejecutar(*respuestas):
+    """codesign / PowerShell falsos: devuelven `respuestas` en orden y apuntan las órdenes."""
+    pendientes = list(respuestas)
+    ordenes = []
+
+    def ejecutar(orden, **_k):
+        ordenes.append(list(orden))
+        r = pendientes.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        codigo, salida, errores = r
+        return subprocess.CompletedProcess(orden, codigo, salida, errores)
+
+    ejecutar.ordenes = ordenes
+    return ejecutar
+
+
+def test_firma_mac_buena(tmp_path):
+    programa = tmp_path / "cloudflared"
+    ejecutar = _ejecutar((0, "", ""), (0, "", f"Identifier=cloudflared\nTeamIdentifier={inst.EQUIPO_CLOUDFLARE_MAC}\n"))
+    inst.verificar_firma(programa, "darwin", ejecutar)
+    assert ejecutar.ordenes[0] == ["codesign", "--verify", "--strict", str(programa)]
+    assert ejecutar.ordenes[1][:2] == ["codesign", "-dv"]
+
+
+@pytest.mark.parametrize("respuestas", [
+    [(1, "", "code object is not signed at all")],  # sin firma
+    [(0, "", ""), (0, "", "Identifier=cloudflared\nTeamIdentifier=OTROEQUIPO\n")],  # firmado por otro
+    [(0, "", ""), (0, "", "Identifier=cloudflared\nTeamIdentifier=not set\n")],  # firma ad hoc
+    [FileNotFoundError("codesign")],  # sin codesign: no se puede comprobar
+], ids=["sin-firma", "otro-equipo", "ad-hoc", "sin-codesign"])
+def test_firma_mac_mala(tmp_path, respuestas):
+    with pytest.raises(inst.ErrorCloudflared):
+        inst.verificar_firma(tmp_path / "cloudflared", "darwin", _ejecutar(*respuestas))
+
+
+def test_firma_windows_buena(tmp_path):
+    programa = tmp_path / "cloudflared.exe"
+    ejecutar = _ejecutar((0, 'Valid\nCN="Cloudflare, Inc.", O="Cloudflare, Inc.", L=San Francisco, C=US\n', ""))
+    inst.verificar_firma(programa, "win32", ejecutar)
+    [orden] = ejecutar.ordenes
+    assert orden[0] == "powershell" and "Get-AuthenticodeSignature" in orden[-1]
+    assert str(programa) not in orden[-1]  # la ruta va por el entorno, nunca pegada en la orden
+
+
+@pytest.mark.parametrize("salida", [
+    "NotSigned\n\n",
+    'HashMismatch\nCN="Cloudflare, Inc.", O="Cloudflare, Inc."\n',
+    'Valid\nCN=Otra Empresa, O=Otra Empresa, C=US\n',
+    'Valid\nCN=Cloudflare Falso, O=Pirata, C=US\n',
+])
+def test_firma_windows_mala(tmp_path, salida):
+    with pytest.raises(inst.ErrorCloudflared):
+        inst.verificar_firma(tmp_path / "cloudflared.exe", "win32", _ejecutar((0, salida, "")))
+
+
+def test_cloudflared_sin_firma_buena_no_se_instala(monkeypatch, servidor):
+    monkeypatch.setattr(inst, "_ejecutar_firma", _ejecutar((1, "", "code object is not signed at all")))
+    with pytest.raises(inst.ErrorCloudflared):
+        inst.instalar_cloudflared(servidor, "darwin", bajar_falso(tgz_con("cloudflared", MACHO)), "arm64")
+    assert not (servidor / "bin" / "cloudflared").exists() and list((servidor / "bin").iterdir()) == []
+
+
+def test_instalar_todo_con_cloudflared_sin_firma_avisa_y_sigue(monkeypatch, instalacion, datos, servidor, capsys):
+    monkeypatch.setattr(inst, "_ejecutar_firma", _ejecutar((0, "NotSigned\n\n", "")))
+    assert inst.instalar(respuestas("", "n"), panel_local(), "win32", bajar_falso(EXE)) == 0
+    assert not (servidor / "bin" / "cloudflared.exe").exists()
+    salida = capsys.readouterr().out
+    assert "firma" in salida and "la Página no recibirá comentarios" in salida

@@ -14,7 +14,6 @@ Orden de cada vuelta:
 from __future__ import annotations
 
 import logging
-import os
 import random
 import sqlite3
 import threading
@@ -326,22 +325,11 @@ class Cerebro:
 
 
 def candado(carpeta: Path | None = None):
-    """Un solo proceso `perfil` por carpeta de datos (flock sobre `perfil.lock`). Devuelve el archivo abierto o None
-    si ya hay otro."""
-    import fcntl
+    """Un solo proceso `perfil` por carpeta de datos (candado sobre `perfil.lock`, también en Windows). Devuelve el
+    archivo abierto o None si ya hay otro."""
+    from bot import candado as candados
 
-    carpeta = carpeta or config.carpeta_datos(crear=True)
-    archivo = open(carpeta / ARCHIVO_CANDADO, "a+", encoding="utf-8")  # noqa: SIM115 — se queda abierto a propósito
-    try:
-        fcntl.flock(archivo, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        archivo.close()
-        return None
-    archivo.seek(0)
-    archivo.truncate()
-    archivo.write(f"{os.getpid()}\n")
-    archivo.flush()
-    return archivo
+    return candados.tomar((carpeta or config.carpeta_datos(crear=True)) / ARCHIVO_CANDADO)
 
 
 def arrancar(conn: sqlite3.Connection, ahora: datetime) -> tuple[int, int]:

@@ -307,20 +307,9 @@ def empezar_latidos(crear_cliente, agente: Agente, carpeta: Path, parar: threadi
 
 def candado(carpeta: Path):
     """Un solo agente por computadora. Devuelve el archivo abierto (mantenerlo abierto) o None si ya hay otro."""
-    archivo = open(carpeta / "agente.lock", "a+")  # noqa: SIM115 — se queda abierto mientras corre el agente
-    try:
-        if sys.platform == "win32":
-            import msvcrt
+    from bot import candado as candados
 
-            msvcrt.locking(archivo.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(archivo.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        archivo.close()
-        return None
-    return archivo
+    return candados.tomar(carpeta / "agente.lock", pid=False)
 
 
 def main() -> int:  # pragma: no cover — arranca el agente de verdad

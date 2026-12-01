@@ -22,7 +22,6 @@ y sus ajustes. Nunca toca filas del perfil (CONTRATOS §8).
 from __future__ import annotations
 
 import logging
-import os
 import random
 import threading
 from datetime import UTC, datetime, timedelta
@@ -187,22 +186,11 @@ ARCHIVO_CANDADO = "trabajar.lock"
 
 
 def candado(carpeta: Path | None = None):
-    """Un solo proceso «trabajar» por carpeta de datos (fcntl.flock sobre `trabajar.lock`). Devuelve el archivo
-    abierto (mantenerlo abierto = mantener el candado) o None si ya hay otro proceso trabajando."""
-    import fcntl
+    """Un solo proceso «trabajar» por carpeta de datos (candado sobre `trabajar.lock`, también en Windows). Devuelve
+    el archivo abierto (mantenerlo abierto = mantener el candado) o None si ya hay otro proceso trabajando."""
+    from bot import candado as candados
 
-    carpeta = carpeta or config.carpeta_datos(crear=True)
-    archivo = open(carpeta / ARCHIVO_CANDADO, "a+", encoding="utf-8")  # noqa: SIM115 — se queda abierto a propósito
-    try:
-        fcntl.flock(archivo, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        archivo.close()
-        return None
-    archivo.seek(0)
-    archivo.truncate()
-    archivo.write(f"{os.getpid()}\n")
-    archivo.flush()
-    return archivo
+    return candados.tomar((carpeta or config.carpeta_datos(crear=True)) / ARCHIVO_CANDADO)
 
 
 def bucle(parar: threading.Event, graph_factory=graph.desde_entorno, conn=None,

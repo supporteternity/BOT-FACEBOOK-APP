@@ -161,6 +161,17 @@ def guardar_versiones(datos: Path, actual: Path, anterior: Path | None) -> None:
     os.replace(temporal, datos / ARCHIVO_VERSIONES)
 
 
+def soporta_modo_todo(app: Path) -> bool:
+    """¿La versión de `app` sabe trabajar con todo el bot en la computadora (sin VPS)? Trae el túnel (bot/tunel.py)
+    y su instalador tiene la orden `copia` (la que usa el servicio «copia»). Las de antes, no: volver a ellas en modo
+    «todo» dejaría el bot sin Página y sin copias."""
+    try:
+        texto = (app / "bot" / "agente" / "instalador.py").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    return (app / "bot" / "tunel.py").is_file() and re.search(r'choices=\[[^\]]*"copia"', texto) is not None
+
+
 def app_instalada(datos: Path) -> Path:
     """La carpeta del programa a la que apunta el arranque automático (o esta, si aún no se instaló)."""
     actual = leer_versiones(datos).get("actual")
@@ -424,6 +435,19 @@ def registrar_windows(app: Path, datos: Path, nombres: tuple[str, ...] | list[st
 Abrir = Callable[..., object]
 
 
+def es_local(url: str) -> bool:
+    """¿La dirección es esta computadora (127.0.0.1, localhost, ::1)? Ahí nunca se usa el proxy del sistema."""
+    import ipaddress
+
+    host = (urlsplit(url).hostname or "").lower()
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def _abrir_local(url: str, timeout: float):  # pragma: no cover — red real (127.0.0.1)
     """Sin proxy: 127.0.0.1 es esta computadora, aunque el sistema tenga un proxy puesto."""
     return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=timeout)
@@ -538,8 +562,53 @@ AVISO_SIN_CLOUDFLARED = ("la Página no recibirá comentarios hasta que haya int
                          "intentar. El perfil no lo necesita.")
 
 
+# La firma de cloudflared (revisión independiente, D7): sin ella no se instala.
+# Mac: el equipo de Apple (Team ID) de «Developer ID Application: Cloudflare Inc.», con el que Cloudflare firma y
+# notariza los binarios darwin de github.com/cloudflare/cloudflared. Sale de `codesign -dv` sobre un cloudflared
+# oficial (línea TeamIdentifier=…). Si Cloudflare cambiara de equipo, aquí es donde se cambia.
+EQUIPO_CLOUDFLARE_MAC = "68WVV388M8"
+# Windows: Authenticode válido y el certificado a nombre de la empresa (campo O= del sujeto).
+RE_SUJETO_CLOUDFLARE = re.compile(r'(?:^|,\s*)O="?Cloudflare,? Inc\.?"?\s*(?:,|$)')
+VAR_RUTA_FIRMA = "BOT_FB_FIRMA_RUTA"  # la ruta va a PowerShell por el entorno, nunca pegada en la orden
+ORDEN_FIRMA_WINDOWS = (f"$f = Get-AuthenticodeSignature -LiteralPath $env:{VAR_RUTA_FIRMA}; $f.Status.ToString(); "
+                       "if ($f.SignerCertificate) { $f.SignerCertificate.Subject }")
+
+
 class ErrorCloudflared(RuntimeError):
     pass
+
+
+_ejecutar_firma = subprocess.run  # los tests lo cambian por un codesign / PowerShell falso
+
+
+def verificar_firma(programa: Path, sistema: str | None = None, ejecutar: Callable | None = None) -> None:
+    """Comprueba que `programa` lo firmó Cloudflare. Si no se puede comprobar, ErrorCloudflared (no se instala)."""
+    sistema = _sistema(sistema)
+    ejecutar = ejecutar or _ejecutar_firma
+    no_es = ErrorCloudflared("La firma de lo descargado no es la de Cloudflare: no se instala cloudflared.")
+    try:
+        if sistema == "darwin":
+            r = ejecutar(["codesign", "--verify", "--strict", str(programa)], capture_output=True, text=True,
+                         timeout=120)
+            if r.returncode != 0:
+                raise no_es
+            r = ejecutar(["codesign", "-dv", "--verbose=2", str(programa)], capture_output=True, text=True,
+                         timeout=120)
+            equipo = re.search(r"^TeamIdentifier=(\S+)\s*$", f"{r.stdout or ''}\n{r.stderr or ''}", re.MULTILINE)
+            if r.returncode != 0 or not equipo or equipo.group(1) != EQUIPO_CLOUDFLARE_MAC:
+                raise no_es
+        elif sistema == "win32":
+            r = ejecutar(["powershell", "-NoProfile", "-NonInteractive", "-Command", ORDEN_FIRMA_WINDOWS],
+                         capture_output=True, text=True, timeout=120,
+                         env={**os.environ, VAR_RUTA_FIRMA: str(programa)}, **sin_ventana())
+            lineas = [x.strip() for x in (r.stdout or "").splitlines() if x.strip()]
+            if (r.returncode != 0 or len(lineas) < 2 or lineas[0] != "Valid"
+                    or not RE_SUJETO_CLOUDFLARE.search(lineas[1])):
+                raise no_es
+        else:
+            raise ErrorCloudflared("cloudflared solo se instala en Mac o Windows.")
+    except (OSError, subprocess.SubprocessError) as e:
+        raise ErrorCloudflared("No se pudo comprobar la firma de cloudflared: no se instala.") from e
 
 
 def archivo_cloudflared(sistema: str | None = None, maquina: str | None = None) -> str:
@@ -600,7 +669,8 @@ def _sacar_de_tgz(tgz: Path, destino: Path) -> None:
 
 def instalar_cloudflared(datos_servidor: Path, sistema: str | None = None, bajar: Bajar = _bajar,
                          maquina: str | None = None) -> Path:
-    """Descarga cloudflared a un temporal y, solo si es un programa de verdad, lo mueve a `<datos>/bin/`."""
+    """Descarga cloudflared a un temporal y, solo si es un programa de verdad y lo firmó Cloudflare, lo mueve a
+    `<datos>/bin/`."""
     sistema = _sistema(sistema)
     archivo = archivo_cloudflared(sistema, maquina)
     final = ruta_cloudflared(datos_servidor, sistema)
@@ -619,6 +689,7 @@ def instalar_cloudflared(datos_servidor: Path, sistema: str | None = None, bajar
         if not any(cabeza.startswith(m) for m in magia):
             raise ErrorCloudflared("Lo descargado no es el programa cloudflared.")
         programa.chmod(0o755)
+        verificar_firma(programa, sistema)
         os.replace(programa, final)
     return final
 
@@ -833,7 +904,7 @@ def _post_json(url: str, cuerpo: dict) -> tuple[int, dict]:  # pragma: no cover 
                                       headers={"Content-Type": "application/json", "Accept": "application/json",
                                                "User-Agent": f"bot-facebook-agente/{version_app()}"})
     # El panel local (127.0.0.1) sin proxy, aunque el sistema tenga uno puesto.
-    manejadores = [urllib.request.ProxyHandler({})] if urlsplit(url).hostname in ("127.0.0.1", "localhost") else []
+    manejadores = [urllib.request.ProxyHandler({})] if es_local(url) else []
     try:
         with urllib.request.build_opener(*manejadores).open(peticion, timeout=20) as r:
             estado, texto = r.status, r.read(65536)
@@ -1230,10 +1301,6 @@ def _instalar_todo(preguntar: Preguntar, enviar: Enviar, sistema: str, bajar: Ba
     print("3/8 Descargando cloudflared (para que Facebook avise de los comentarios de la Página)…")
     asegurar_cloudflared(servidor, sistema, bajar)
     print(f"4/8 Arrancando el panel en {URL_PANEL_LOCAL} …")
-    if anterior:  # reinstalación: que nada de la versión de antes trabaje con la base mientras se cambia
-        for nombre in orden_de_parada(MODO_TODO):
-            if nombre != "web":
-                parar(nombre, sistema)
     try:
         registrar(app, datos, sistema, ["web"])
     except (ErrorTareas, subprocess.CalledProcessError, OSError) as e:
@@ -1251,11 +1318,20 @@ def _instalar_todo(preguntar: Preguntar, enviar: Enviar, sistema: str, bajar: Ba
     else:
         print(f"    Más tarde: doble clic en «{ACCESO_SESION}» en el Escritorio.")
     print("8/8 Registrando el arranque automático de todo el bot…")
+    if anterior:
+        # Reinstalación: lo de la versión de antes se para justo ahora, no antes (revisión independiente, D5). Si la
+        # vinculación fallaba o la persona cerraba la ventana entre medias, el bot se quedaba parado (en Windows,
+        # con las tareas desactivadas) y nadie lo volvía a arrancar.
+        for nombre in orden_de_parada(MODO_TODO):
+            if nombre != "web":
+                parar(nombre, sistema)
     try:
         registrar(app, datos, sistema, [n for n in SERVICIOS_TODO if n != "web"])
     except (ErrorTareas, subprocess.CalledProcessError, OSError) as e:
         return _error_arranque(e)
-    guardar_versiones(datos, app, Path(anterior) if anterior else None)
+    # Como «anterior», solo una versión a la que se pueda volver en modo «todo» (D4).
+    volver = Path(anterior) if anterior and soporta_modo_todo(Path(anterior)) else None
+    guardar_versiones(datos, app, volver)
     print("\nListo. Todo el bot (panel, Página y perfil) trabaja en esta computadora y arranca solo al encenderla.")
     print(f"Abro el panel en el navegador: {URL_PANEL_LOCAL}")
     print(f"Más tarde: doble clic en «{ACCESO_PANEL}» en el Escritorio.")

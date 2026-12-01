@@ -369,18 +369,11 @@ def guardar_secretos(cambios: dict[str, str]) -> None:
 @contextmanager
 def _candado_env(ruta: Path):
     """Auditoría 1 dic (C4): leer, cambiar y escribir el .env de uno en uno (hilos del panel y otros procesos); si no,
-    dos guardados a la vez se pisaban y uno de los dos cambios se perdía."""
-    if os.name == "nt":
-        yield
-        return
-    import fcntl
+    dos guardados a la vez se pisaban y uno de los dos cambios se perdía. También en Windows (msvcrt)."""
+    from bot import candado
 
-    with open(ruta.with_name(".env.candado"), "a", encoding="utf-8") as candado:
-        fcntl.flock(candado, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(candado, fcntl.LOCK_UN)
+    with candado.exclusivo(ruta.with_name(".env.candado")):
+        yield
 
 
 def _escribir_env(ruta: Path, cambios: dict[str, str]) -> None:

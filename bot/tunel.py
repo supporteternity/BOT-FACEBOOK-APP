@@ -8,14 +8,17 @@
      la variable de entorno TUNNEL_TOKEN (nunca en la línea de órdenes ni en los logs). La dirección es
      `https://<PUBLICO_DOMINIO>`.
 3. Cada vez que la dirección cambia, avisa a Meta (POST /{app-id}/subscriptions, con META_APP_ID, META_APP_SECRET y
-   META_VERIFY_TOKEN) y vuelve a suscribir la Página (Meta la quita tras 1 h de avisos fallidos). Si falla, lo
-   apunta y lo reintenta con esperas crecientes. Nunca toca la cola ni los mensajes.
+   META_VERIFY_TOKEN) y vuelve a suscribir la Página (Meta la quita tras 1 h de avisos fallidos). Lo mismo, aunque la
+   dirección no cambie, cuando cloudflared vuelve a conectar tras perder la conexión o tras relanzarlo (como mucho
+   una vez cada 5 min) y, por si acaso, cada 6 h. Si falla, lo apunta y lo reintenta con esperas crecientes. Nunca
+   toca la cola ni los mensajes.
 4. Si cloudflared muere, lo vuelve a lanzar con esperas crecientes (hasta 5 min). Si no encuentra cloudflared o la
    Página no está conectada, no falla: lo dice en el log y vuelve a mirar cada pocos minutos.
 
 Estado en la tabla `telemetria` (lo lee el panel, Conexión, y la alerta `alertas.revisar_tunel`): `tunel_latido`,
 `tunel_url`, `tunel_url_desde`, `tunel_sin_url_desde`, `tunel_modo`, `tunel_aviso`, `tunel_meta_url`,
-`tunel_meta_en` y `tunel_meta_error`. Log propio: logs/tunel.log.
+`tunel_meta_en`, `tunel_meta_error` y `tunel_meta_desde` (desde cuándo se intenta darle a Meta la dirección
+actual, con META_APP_ID puesto: el plazo de la alerta cuenta desde ahí). Log propio: logs/tunel.log.
 """
 
 from __future__ import annotations
@@ -43,12 +46,17 @@ VAR_BINARIO = "BOT_FB_CLOUDFLARED"
 # La dirección del túnel rápido. «api.trycloudflare.com» sale en los errores de cloudflared: no es la del túnel.
 RE_URL_RAPIDA = re.compile(r"https://(?!api\.)[a-z0-9]+(?:-[a-z0-9]+)*\.trycloudflare\.com\b")
 RE_CONECTADO = re.compile(r"Registered tunnel connection", re.IGNORECASE)
+# cloudflared perdió (al menos una) conexión con Cloudflare. Si después vuelve «Registered…», es una reconexión.
+RE_PERDIDA = re.compile(r"Unregistered tunnel connection|Connection terminated|Serve tunnel error|"
+                        r"failed to serve tunnel connection|Retrying connection in|Lost connection", re.IGNORECASE)
 
 ESPERA_URL = 60.0  # segundos para que cloudflared diga la dirección del túnel rápido
 ESPERA_CONEXION = 20.0  # sin la línea «Registered tunnel connection», se da por conectado pasado este tiempo
 ESPERA_SIN_NADA = 180.0  # sin cloudflared o sin Página: se vuelve a mirar cada 3 min
 ESPERAS_REINICIO = (5.0, 15.0, 30.0, 60.0, 120.0, 300.0)  # cloudflared se cae: hasta 5 min entre intentos
 ESPERAS_META = (10.0, 30.0, 60.0, 120.0, 300.0)  # Meta no acepta la dirección (aún no la ve): hasta 5 min
+CADA_RESUSCRIBIR = 6 * 3600.0  # aunque todo vaya bien, se vuelve a suscribir cada 6 h (no hace daño)
+MIN_RESUSCRIBIR = 300.0  # tras una reconexión: como mucho una suscripción cada 5 min (cloudflared que va y viene)
 ESTABLE = 300.0  # cloudflared que aguantó 5 min: la siguiente caída vuelve a empezar por la espera corta
 CADA_LATIDO = 60.0
 PASO = 2.0
@@ -57,7 +65,8 @@ PASO = 2.0
 LATIDO, URL, URL_DESDE, SIN_URL_DESDE = "tunel_latido", "tunel_url", "tunel_url_desde", "tunel_sin_url_desde"
 MODO, AVISO = "tunel_modo", "tunel_aviso"
 META_URL, META_EN, META_ERROR = "tunel_meta_url", "tunel_meta_en", "tunel_meta_error"
-CLAVES = (LATIDO, URL, URL_DESDE, SIN_URL_DESDE, MODO, AVISO, META_URL, META_EN, META_ERROR)
+META_DESDE = "tunel_meta_desde"
+CLAVES = (LATIDO, URL, URL_DESDE, SIN_URL_DESDE, MODO, AVISO, META_URL, META_EN, META_ERROR, META_DESDE)
 
 
 # ---------------------------------------------------------------- dónde está cloudflared y cómo se lanza
@@ -163,6 +172,8 @@ class Cloudflared:
                                         errors="replace", bufsize=1, **extra)
         self.url: str | None = None
         self.conectado = False
+        self.reconexiones = 0  # veces que volvió a conectar tras perder la conexión
+        self._perdida = False
         self.ultimas: deque[str] = deque(maxlen=20)
         self._hilo = threading.Thread(target=self._leer, name="cloudflared-salida", daemon=True)
         self._hilo.start()
@@ -178,7 +189,12 @@ class Cloudflared:
                 self.ultimas.append(linea)
                 if self.url is None and (m := RE_URL_RAPIDA.search(linea)):
                     self.url = m.group(0)
-                if RE_CONECTADO.search(linea):
+                if RE_PERDIDA.search(linea):
+                    self._perdida = True
+                elif RE_CONECTADO.search(linea):
+                    if self._perdida:
+                        self.reconexiones += 1
+                        self._perdida = False
                     self.conectado = True
         except (OSError, ValueError):
             pass
@@ -236,7 +252,8 @@ class Puerta:
 
     def responde(self) -> bool:
         try:
-            r = httpx.get(f"http://{publico.HOST}:{self.puerto}/salud", timeout=5.0)
+            # Sin el proxy del sistema (trust_env=False): 127.0.0.1 es esta computadora.
+            r = httpx.get(f"http://{publico.HOST}:{self.puerto}/salud", timeout=5.0, trust_env=False)
         except httpx.HTTPError:
             return False
         return r.status_code == 200
@@ -279,6 +296,10 @@ class Tunel:
         self._fallos_meta = 0
         self._proximo_meta = 0.0
         self.meta_url: str | None = None  # la dirección que Meta ya tiene (en este arranque)
+        self._suscrito_en: float | None = None  # última suscripción buena (reloj de este proceso)
+        self._resuscribir = False  # cloudflared volvió a conectar: toca suscribir otra vez
+        self._reconexiones_vistas = 0
+        self._meta_desde_puesto = False
         self._ultimo_latido: float | None = None
         self._aviso: str | None = None
         self._dicho_sin_app = False
@@ -301,11 +322,12 @@ class Tunel:
 
     def _poner_url(self, url: str | None) -> None:
         self.url = url
+        self._meta_desde_puesto = False
         momento = iso(datetime.now(UTC))
         if url:
-            _poner({URL: url, URL_DESDE: momento, SIN_URL_DESDE: None})
+            _poner({URL: url, URL_DESDE: momento, SIN_URL_DESDE: None, META_DESDE: None})
         else:
-            _poner({URL: None, URL_DESDE: None, SIN_URL_DESDE: momento})
+            _poner({URL: None, URL_DESDE: None, SIN_URL_DESDE: momento, META_DESDE: None})
 
     # ---- cloudflared
 
@@ -333,6 +355,7 @@ class Tunel:
             self._programar_reinicio(ahora)
             return
         self._lanzado_en = ahora
+        self._reconexiones_vistas = 0
         _poner({MODO: "fijo" if self.fijo else "rapido"})
         log.info("cloudflared lanzado (túnel %s) hacia %s:%s", "fijo" if self.fijo else "rápido", publico.HOST,
                  self.puerta.puerto)
@@ -351,16 +374,31 @@ class Tunel:
             log.warning("%s (código %s). Últimas líneas: %s", motivo, cf.codigo(), ultimas or "(nada)")
         if ahora - self._lanzado_en >= ESTABLE:
             self._fallos = 0
+        if self.meta_url:  # al volver (aunque sea la misma dirección, túnel fijo), se suscribe otra vez
+            self._resuscribir = True
         if self.url:
             self._poner_url(None)
         self._programar_reinicio(ahora)
 
     # ---- Meta
 
+    def _toca_meta(self, ahora: float) -> str | None:
+        """Qué toca con Meta: «nueva» (dirección que Meta aún no tiene), «renovar» (misma dirección, tras una
+        reconexión o cada 6 h) o nada. Siempre respetando la espera de reintento."""
+        if not self.url or ahora < self._proximo_meta:
+            return None
+        if self.meta_url != self.url or self._suscrito_en is None:
+            return "nueva"
+        hace = ahora - self._suscrito_en
+        if (self._resuscribir and hace >= MIN_RESUSCRIBIR) or hace >= CADA_RESUSCRIBIR:
+            return "renovar"
+        return None
+
     def _avisar_meta(self, ahora: float) -> None:
         from bot import graph
 
-        if not self.url or self.meta_url == self.url or ahora < self._proximo_meta:
+        que = self._toca_meta(ahora)
+        if que is None:
             return
         secretos = config.cargar_secretos()
         app_id, app_secret = secretos.get("META_APP_ID"), secretos.get("META_APP_SECRET")
@@ -371,9 +409,15 @@ class Tunel:
                 log.warning("Falta META_APP_ID, META_APP_SECRET o META_VERIFY_TOKEN: el bot no puede decirle a Meta "
                             "la dirección nueva del túnel (%s/webhook). Ponla a mano en la app de Meta o completa "
                             "Conexión.", self.url)
+            if self._meta_desde_puesto:
+                self._meta_desde_puesto = False
+                _poner({META_DESDE: None})
             self._proximo_meta = ahora + ESPERA_SIN_NADA
             return
         self._dicho_sin_app = False
+        if que == "nueva" and not self._meta_desde_puesto:  # el plazo de la alerta cuenta desde el primer intento
+            self._meta_desde_puesto = True
+            _poner({META_DESDE: iso(datetime.now(UTC))})
         if not self.puerta.responde():  # Meta comprueba la dirección con un GET al webhook: tiene que contestar ya
             log.warning("La puerta pública no responde todavía: se espera para avisar a Meta")
             self._fallo_meta(ahora, "la puerta pública del bot no responde")
@@ -386,9 +430,14 @@ class Tunel:
             self._fallo_meta(ahora, _explicar(e))
             return
         self.meta_url, self._fallos_meta = self.url, 0
-        _poner({META_URL: self.url, META_EN: iso(datetime.now(UTC)), META_ERROR: None})
-        log.info("Meta ya tiene la dirección del webhook: %s", callback)
-        _evento("webhook_suscrito", f"Meta tiene la dirección nueva del túnel: {callback}")
+        self._suscrito_en, self._resuscribir = ahora, False
+        self._meta_desde_puesto = False
+        _poner({META_URL: self.url, META_EN: iso(datetime.now(UTC)), META_ERROR: None, META_DESDE: None})
+        if que == "nueva":
+            log.info("Meta ya tiene la dirección del webhook: %s", callback)
+            _evento("webhook_suscrito", f"Meta tiene la dirección nueva del túnel: {callback}")
+        else:
+            log.info("Suscripción a Meta renovada (misma dirección): %s", callback)
         # Tras 1 h de avisos fallidos Meta quita la suscripción de la Página: se vuelve a suscribir (no hace daño).
         try:
             g = graph.desde_entorno(transport=self._transport)
@@ -416,12 +465,19 @@ class Tunel:
         self._latido(ahora)
         if self.cf is not None and not self.cf.vivo():
             self._caido(ahora, "cloudflared se ha parado")
+        if self.cf is not None and (vistas := getattr(self.cf, "reconexiones", 0)) > self._reconexiones_vistas:
+            self._reconexiones_vistas = vistas
+            log.info("cloudflared volvió a conectar tras perder la conexión")
+            if self.meta_url:
+                self._resuscribir = True
         if self.cf is None:
             if ahora < self._proximo_arranque:
                 return min(PASO, self._proximo_arranque - ahora)
             motivo = self._motivo_para_no_arrancar()
             if motivo:
                 self._avisar(motivo)
+                if not pagina_conectada():  # sin Página no hay túnel que esperar: la alerta no cuenta este rato
+                    _poner({SIN_URL_DESDE: iso(datetime.now(UTC))})
                 self._proximo_arranque = ahora + ESPERA_SIN_NADA
                 return PASO
             self._avisar(None)

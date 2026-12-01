@@ -55,6 +55,7 @@ class CfFalso:
         self.orden, self.env, self.secreto = orden_, env, secreto
         self.url, self.conectado = url, conectado
         self.ultimas = ["INF arrancando"]
+        self.reconexiones = 0
         self.muerto = False
         self.parado = False
 
@@ -545,7 +546,8 @@ def test_alerta_sin_direccion(datos, correo):
 
 def test_alerta_meta_sin_la_direccion_nueva(datos, correo):
     _telemetria(datos, tunel_latido=iso(AHORA), tunel_url=URL2, tunel_url_desde=iso(AHORA - timedelta(minutes=20)),
-                tunel_meta_url=URL1, tunel_meta_error="Meta dijo que no")
+                tunel_meta_desde=iso(AHORA - timedelta(minutes=20)), tunel_meta_url=URL1,
+                tunel_meta_error="Meta dijo que no")
     assert alertas.revisar_tunel(datos, AHORA)
     assert "Meta todavía no tiene" in correo[0].get_content() and "Meta dijo que no" in correo[0].get_content()
 
@@ -610,3 +612,158 @@ def test_conexion_guarda_el_app_id(panel):
     assert r.status_code == 200 and config.cargar_secretos().get("META_APP_ID") == "555666777"
     assert 'value="555666777"' in panel.get("/conexion").text
 
+
+
+# ---------------------------------------------------------------- revisión independiente (D2, D3, D6)
+
+
+def test_cloudflared_cuenta_las_reconexiones(tmp_path):
+    """D2: las 4 conexiones del arranque no cuentan; volver a conectar tras perder la conexión, sí."""
+    salida = ("INF |  https://uno-dos-tres.trycloudflare.com  |\n"
+              + "".join(f"INF Registered tunnel connection connIndex={i}\n" for i in range(4))
+              + "ERR Serve tunnel error error=\"timeout: no recent network activity\" connIndex=0\n"
+              "INF Retrying connection in up to 1s connIndex=0\n"
+              "INF Registered tunnel connection connIndex=0\n")
+    cf = tunel.Cloudflared(_programa(tmp_path, salida), tunel.entorno(None))
+    try:
+        assert _esperar(lambda: cf.reconexiones == 1)
+        assert cf.conectado
+    finally:
+        cf.parar(espera=5)
+
+
+def test_tras_una_reconexion_vuelve_a_suscribir_sin_bucle(datos, meta):
+    """D2: Meta quita la suscripción de la Página tras 1 h de avisos fallidos. Si cloudflared perdió la conexión y
+    vuelve, se suscribe otra vez (app y Página) aunque la dirección sea la misma; como mucho una vez cada pocos min."""
+    lanzar = Lanzador(URL1)
+    t, reloj = nuevo(meta, lanzar)
+    t.paso()
+    assert len(meta.de("suscribir_app")) == 1 and len(meta.de("suscribir")) == 1
+    cf = lanzar.lanzados[0]
+    cf.reconexiones = 1
+    reloj.avanzar(10)
+    t.paso()
+    assert len(meta.de("suscribir_app")) == 1  # recién suscrita: espera un poco
+    reloj.avanzar(tunel.MIN_RESUSCRIBIR)
+    t.paso()
+    assert len(meta.de("suscribir_app")) == 2 and len(meta.de("suscribir")) == 2
+    assert meta.de("suscribir_app")[1]["cuerpo"]["callback_url"] == f"{URL1}/webhook"
+    for _ in range(5):  # sin reconexiones nuevas, nada más
+        reloj.avanzar(tunel.MIN_RESUSCRIBIR)
+        t.paso()
+    assert len(meta.de("suscribir_app")) == 2
+    cf.reconexiones = 3  # varias de golpe: una sola suscripción
+    reloj.avanzar(tunel.MIN_RESUSCRIBIR)
+    t.paso()
+    t.paso()
+    assert len(meta.de("suscribir_app")) == 3
+
+
+def test_cada_6_horas_vuelve_a_suscribir(datos, meta):
+    t, reloj = nuevo(meta, Lanzador(URL1))
+    t.paso()
+    reloj.avanzar(tunel.CADA_RESUSCRIBIR - 10)
+    t.paso()
+    assert len(meta.de("suscribir_app")) == 1
+    reloj.avanzar(10)
+    t.paso()
+    t.paso()
+    assert len(meta.de("suscribir_app")) == 2 and len(meta.de("suscribir")) == 2
+    reloj.avanzar(tunel.CADA_RESUSCRIBIR)
+    t.paso()
+    assert len(meta.de("suscribir_app")) == 3
+
+
+def test_si_falla_al_volver_a_suscribir_respeta_las_esperas(datos, meta):
+    t, reloj = nuevo(meta, Lanzador(URL1))
+    t.paso()
+    meta.poner("suscribir_app", error(2, status=500, mensaje="Meta caída"), error(2, status=500, mensaje="Meta caída"))
+    reloj.avanzar(tunel.CADA_RESUSCRIBIR)
+    t.paso()
+    assert len(meta.de("suscribir_app")) == 2
+    t.paso()
+    reloj.avanzar(tunel.ESPERAS_META[0] - 1)
+    t.paso()
+    assert len(meta.de("suscribir_app")) == 2  # no en bucle
+    reloj.avanzar(1)
+    t.paso()
+    assert len(meta.de("suscribir_app")) == 3
+
+
+def test_tunel_fijo_tras_caerse_vuelve_a_suscribir_la_misma_direccion(datos, meta):
+    config.guardar_secretos({"CLOUDFLARE_TUNEL_TOKEN": TOKEN_TUNEL, "PUBLICO_DOMINIO": "bot.salvaje-ejemplo.com"})
+    lanzar = Lanzador(None)
+    t, reloj = nuevo(meta, lanzar)
+    t.paso()
+    assert len(meta.de("suscribir_app")) == 1
+    lanzar.lanzados[0].muerto = True
+    t.paso()
+    reloj.avanzar(tunel.MIN_RESUSCRIBIR)
+    t.paso()
+    assert len(lanzar.lanzados) == 2
+    assert len(meta.de("suscribir_app")) == 2 and len(meta.de("suscribir")) == 2
+
+
+def test_la_puerta_no_usa_el_proxy_del_sistema(datos, monkeypatch):
+    """D3: con un proxy puesto en el sistema, el tráfico a 127.0.0.1 no tiene que pasar por él."""
+    for var in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(var, raising=False)
+    for var in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.setenv(var, "http://127.0.0.1:9")  # nadie escucha: si se usara, fallaría
+    puerta = tunel.Puerta(0)
+    puerta.abrir()
+    try:
+        assert puerta.responde()
+    finally:
+        puerta.cerrar()
+
+
+def test_sin_pagina_se_refresca_sin_url_desde(datos, meta, correo):
+    """D6: mientras la Página no está conectada, `tunel_sin_url_desde` se refresca; al conectarla no salta una
+    alerta falsa por un «sin dirección» de hace horas."""
+    (config.carpeta_datos() / ".env").write_text(
+        "SMTP_HOST=smtp.ejemplo.com\nSMTP_PUERTO=587\nSMTP_USUARIO=bot@ejemplo.com\nSMTP_CONTRASENA=x\n",
+        encoding="utf-8")
+    t, reloj = nuevo(meta, Lanzador(URL1))
+    t.paso()
+    viejo = iso(AHORA - timedelta(hours=5))
+    _telemetria(datos, tunel_sin_url_desde=viejo)
+    reloj.avanzar(tunel.ESPERA_SIN_NADA)
+    t.paso()
+    assert estado(datos)[tunel.SIN_URL_DESDE] > viejo
+    config.guardar_secretos({"META_PAGE_ID": PAGINA, "META_PAGE_TOKEN": TOKEN_PAGINA})
+    _telemetria(datos, tunel_latido=iso(AHORA), tunel_sin_url_desde=iso(AHORA - timedelta(minutes=2)))
+    assert not alertas.revisar_tunel(datos, AHORA) and correo == []
+
+
+def test_plazo_de_meta_cuenta_desde_que_hay_app_id(datos, meta):
+    """D6: el plazo de «Meta aún no tiene la dirección» empieza con el primer intento (hay META_APP_ID), no cuando
+    se abrió el túnel."""
+    (config.carpeta_datos() / ".env").write_text(
+        f"META_PAGE_ID={PAGINA}\nMETA_PAGE_TOKEN={TOKEN_PAGINA}\n", encoding="utf-8")
+    meta.poner("suscribir_app", error(2200, mensaje="Callback verification failed"),
+               error(2200, mensaje="Callback verification failed"), (200, {"success": True}))
+    t, reloj = nuevo(meta, Lanzador(URL1))
+    t.paso()
+    assert tunel.META_DESDE not in estado(datos)  # sin App ID no hay plazo
+    config.guardar_secretos({"META_APP_ID": APP_ID, "META_APP_SECRET": APP_SECRET, "META_VERIFY_TOKEN": VERIFICAR})
+    reloj.avanzar(tunel.ESPERA_SIN_NADA)
+    t.paso()
+    desde = estado(datos)[tunel.META_DESDE]
+    assert len(meta.de("suscribir_app")) == 1
+    reloj.avanzar(tunel.ESPERAS_META[0])
+    t.paso()  # el segundo intento no mueve el plazo
+    assert len(meta.de("suscribir_app")) == 2 and estado(datos)[tunel.META_DESDE] == desde
+    reloj.avanzar(tunel.ESPERAS_META[1])
+    t.paso()
+    e = estado(datos)
+    assert e[tunel.META_URL] == URL1 and tunel.META_DESDE not in e  # ya la tiene: sin plazo
+
+
+def test_alerta_meta_no_salta_si_el_app_id_es_nuevo(datos, correo):
+    _telemetria(datos, tunel_latido=iso(AHORA), tunel_url=URL1, tunel_url_desde=iso(AHORA - timedelta(hours=3)))
+    assert not alertas.revisar_tunel(datos, AHORA) and correo == []  # aún no se intentó con el App ID
+    _telemetria(datos, tunel_meta_desde=iso(AHORA - timedelta(minutes=5)))
+    assert not alertas.revisar_tunel(datos, AHORA)
+    _telemetria(datos, tunel_meta_desde=iso(AHORA - timedelta(minutes=16)))
+    assert alertas.revisar_tunel(datos, AHORA) and "Meta todavía no tiene" in correo[0].get_content()

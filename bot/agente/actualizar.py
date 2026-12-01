@@ -18,7 +18,8 @@ Los servicios que se paran y se vuelven a apuntar son los del modo instalado (`i
   BEGIN IMMEDIATE, así que da igual quién llegue primero). «web» arranca primero y se espera a que responda: si no
   responde, se vuelve a la versión que había. Si falta cloudflared, se vuelve a intentar bajarlo.
   Volver atrás a una versión con una base más vieja no es posible: esa versión no arranca («base más nueva») y se
-  queda la que había. Los leads nunca se tocan.
+  queda la que había. Tampoco a una versión de antes del modo «todo» (sin bot/tunel.py o sin la orden `copia`): se
+  explica y no se toca nada; y una versión así no se guarda como «anterior». Los leads nunca se tocan.
 
 A mano (soporte, zip por AnyDesk), como en TikTok: ACTUALIZAR desde la carpeta de la versión nueva
 (`actualizar.py cambiar`).
@@ -85,8 +86,16 @@ class _SinRedirecciones(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _abrir(peticion: urllib.request.Request, timeout: float):  # pragma: no cover — red real
-    return urllib.request.build_opener(_SinRedirecciones).open(peticion, timeout=timeout)
+def _manejadores(url: str) -> list:
+    """Sin redirecciones; y si el panel es esta computadora (modo «todo»), sin el proxy del sistema: la petición
+    lleva el token y 127.0.0.1 no tiene que pasar por ningún proxy."""
+    if instalador.es_local(url):
+        return [_SinRedirecciones, urllib.request.ProxyHandler({})]
+    return [_SinRedirecciones]
+
+
+def _abrir(peticion: urllib.request.Request, timeout: float):
+    return urllib.request.build_opener(*_manejadores(peticion.full_url)).open(peticion, timeout=timeout)
 
 
 Abrir = Callable[[urllib.request.Request, float], object]
@@ -275,6 +284,11 @@ def cambiar_a(nueva: Path, datos: Path, sistema: str | None = None,
         print(f"La carpeta {nueva} no está preparada (falta su Python). No se cambia nada.")
         return 1
     servidor = instalador.carpeta_servidor(datos) if instalador.modo_instalado(datos) == instalador.MODO_TODO else None
+    if servidor is not None and not instalador.soporta_modo_todo(nueva):
+        print(f"La versión de {nueva} no sabe trabajar con todo el bot en esta computadora (es de antes del modo sin "
+              "VPS: le falta el túnel de la Página o la copia diaria de la base). No se cambia nada: el bot sigue "
+              "con la versión que tenía.")
+        return 1
     print("Parando el bot…")
     _parar_todo(datos, sistema)
     if servidor is not None:
@@ -296,6 +310,8 @@ def cambiar_a(nueva: Path, datos: Path, sistema: str | None = None,
     if anterior == nueva:  # la misma carpeta otra vez: se conserva la anterior que hubiera
         guardada = instalador.leer_versiones(datos).get("anterior")
         anterior = Path(guardada) if guardada else None
+    if servidor is not None and anterior is not None and not instalador.soporta_modo_todo(anterior):
+        anterior = None  # en modo «todo» no se podría volver a ella: no se guarda como anterior
     instalador.guardar_versiones(datos, nueva, anterior)
     if servidor is not None:
         instalador.asegurar_cloudflared(servidor, sistema, bajar or instalador._bajar)

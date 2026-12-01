@@ -51,20 +51,34 @@ def _sin_prefijo_perfil(valor: str) -> str:
     return valor.removeprefix(PREFIJO_PERFIL).removeprefix(PREFIJO_ALIAS)
 
 
+def _id_de_perfil(entrada: str) -> str | None:
+    """La entrada de `cuentas_equipo` como número o alias del perfil, si tiene forma de id: con `perfil:`, `u:` o
+    `@` delante, solo dígitos o con un punto (los nombres visibles no llevan). Un nombre suelto («Salvaje») no:
+    si no, un desconocido con alias `salvaje` en el perfil se saltaría como equipo (revisión P5, D4)."""
+    e = " ".join(_normalizar(entrada.strip()).split())
+    if e.startswith(("@", PREFIJO_PERFIL, PREFIJO_ALIAS)):
+        return _sin_prefijo_perfil(e.lstrip("@")) or None
+    if " " not in e and (e.isdigit() or "." in e):
+        return e
+    return None
+
+
 def es_equipo(user_id: str | None, nombre: str | None, equipo: list[str]) -> bool:
     """¿Lo escribió alguien del equipo? `equipo` admite ids de Facebook o nombres visibles.
-    En el perfil (ids `perfil:<número>` o `perfil:u:<alias>`), la lista vale con el número o el alias, con o sin
-    `perfil:` (como `perfil_usuarios_prueba`, ver `procesar.es_usuario_prueba`)."""
-    lista = {_nombre(e) for e in equipo if e and e.strip()}
+    En el perfil (ids `perfil:<número>` o `perfil:u:<alias>`), la lista vale con el número, o con el alias con
+    `@`/`perfil:`/`u:` delante (o con un punto), como `perfil_usuarios_prueba` (ver `procesar.es_usuario_prueba`)."""
+    entradas = [e for e in equipo if e and e.strip()]
+    lista = {_nombre(e) for e in entradas}
     if not lista or not (user_id or nombre):
         return False
     uid = _nombre(user_id)
-    candidatos = {uid, _nombre(nombre)}
+    candidatos = {uid, _nombre(nombre)} - {""}
+    if candidatos & lista:
+        return True
     if uid.startswith(PREFIJO_PERFIL):
-        candidatos.add(_sin_prefijo_perfil(uid))
-        lista |= {_sin_prefijo_perfil(e) for e in lista if e.startswith((PREFIJO_PERFIL, PREFIJO_ALIAS))}
-    candidatos.discard("")
-    return bool(candidatos & lista)
+        ids = {i for i in (_id_de_perfil(e) for e in entradas) if i}
+        return _sin_prefijo_perfil(uid) in ids
+    return False
 
 
 def es_ofensivo(texto: str | None, palabras: list[str]) -> bool:

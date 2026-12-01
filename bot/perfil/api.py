@@ -332,9 +332,18 @@ def _comprobar_zip(ruta: Path) -> None:
             raise ZipNoValido("El .zip tiene rutas no permitidas.")
 
 
-def guardar_zip(fuente, nombre: str | None, momento) -> dict:
+def zip_en_uso(conn) -> bool:
+    """¿Puede el agente estar bajando el zip? Un `actualizar` pendiente o entregado, o «hecho» hace poco: «hecho»
+    solo dice que la descarga se lanzó en segundo plano (la misma ventana en la que se sirve el zip)."""
+    return conn.execute("SELECT 1 FROM trabajos_perfil WHERE tipo = 'actualizar' AND estado IN "
+                        "('pendiente', 'entregado', 'hecho') AND creado_en > ? LIMIT 1",
+                        (iso(trabajos.ahora() - trabajos.PLAZO_LECTURA * 12),)).fetchone() is not None
+
+
+def guardar_zip(fuente, nombre: str | None, momento, en_uso=None) -> dict:
     """Guarda el zip que sube Soporte en `<datos>/actualizacion/agente.zip` (nunca en el código) y apunta su nombre,
-    tamaño y SHA-256. Lanza ZipNoValido (y no toca el zip anterior) si no es .zip, pasa de MAX_ZIP o está mal."""
+    tamaño y SHA-256. Lanza ZipNoValido (y no toca el zip anterior) si no es .zip, pasa de MAX_ZIP, está mal o
+    `en_uso()` dice, justo antes de cambiarlo, que el agente puede estar bajando el anterior."""
     if not (nombre or "").lower().endswith(".zip"):
         raise ZipNoValido("Solo se admite un archivo .zip.")
     destino = ruta_zip()
@@ -351,6 +360,8 @@ def guardar_zip(fuente, nombre: str | None, momento) -> dict:
                 resumen.update(trozo)
                 f.write(trozo)
         _comprobar_zip(tmp)
+        if en_uso is not None and en_uso():  # revisión P5, D5: se pidió actualizar mientras subía
+            raise ZipNoValido("Mientras tanto se pidió una actualización: espera a que termine y vuelve a subirlo.")
         os.replace(tmp, destino)
     finally:
         tmp.unlink(missing_ok=True)
@@ -385,9 +396,7 @@ async def actualizacion(request: Request):
     _comprobar(request)
     conn = db.conectar(hilos=True)
     try:
-        en_curso = conn.execute("SELECT 1 FROM trabajos_perfil WHERE tipo = 'actualizar' AND estado IN "
-                                "('pendiente', 'entregado', 'hecho') AND creado_en > ? LIMIT 1",
-                                (iso(trabajos.ahora() - trabajos.PLAZO_LECTURA * 12),)).fetchone()
+        en_curso = zip_en_uso(conn)
     finally:
         conn.close()
     ruta = ruta_zip()

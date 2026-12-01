@@ -41,6 +41,13 @@ def equipo(conn, dueno):
     return c
 
 
+def vincular():
+    """Computadora vinculada: el token (solo su resumen) en el .env, como lo deja `vinculo` al dar de alta."""
+    from bot.perfil import vinculo
+
+    config.guardar_secretos({vinculo.CLAVE_TOKEN: "sha256$" + "0" * 64})
+
+
 def perfil(c):
     c.cookies.set(COOKIE_CANAL, "perfil")
     return c
@@ -216,8 +223,6 @@ def test_el_interruptor_no_toca_publicaciones_de_otro_canal(dueno, conn):
     meter(conn, "2", "pepe", plataforma="facebook_perfil", activa=0)
     r = dueno.post("/publicaciones/9001/activa", data={"activa": "0", "vista": "perfil"}, follow_redirects=False)
     assert r.status_code == 404
-    perfil(dueno)  # sin el campo del formulario manda el selector
-    assert dueno.post("/publicaciones/9001/activa", data={"activa": "0"}, follow_redirects=False).status_code == 404
     assert conn.execute("SELECT activa FROM publicaciones WHERE id = '9001'").fetchone()[0] == 1
     dueno.cookies.set(COOKIE_CANAL, "pagina")
     assert dueno.post("/publicaciones/perfil:9001/activa", data={"activa": "1"},
@@ -245,10 +250,11 @@ def test_pausar_la_pagina_no_toca_el_perfil(dueno, conn):
     assert config.leer(conn, "perfil_orden_pausa") is False
 
 
-def test_sin_campo_manda_el_selector(dueno, conn):
+def test_sin_campo_es_la_pagina_aunque_el_selector_diga_perfil(dueno, conn):
+    """Revisión P5, D1: la cookie es de todo el navegador; otra pestaña pudo cambiarla."""
     perfil(dueno)
     dueno.post("/pausar")
-    assert config.leer(conn, "perfil_orden_pausa") is True and config.leer(conn, "orden_pausa") is False
+    assert config.leer(conn, "orden_pausa") is True and config.leer(conn, "perfil_orden_pausa") is False
 
 
 def test_apagar_y_encender_el_perfil_no_tocan_la_pagina(dueno, conn):
@@ -326,6 +332,7 @@ def test_reanudar_la_pagina_no_toca_el_perfil(dueno, conn):
     ("sin_internet_pc", "La computadora no tiene internet"),
 ])
 def test_cabecera_e_inicio_con_el_estado_del_perfil(dueno, conn, valor, texto):
+    vincular()
     poner_modo(conn, 2, valor)
     poner_modo(conn, 1, "limite_meta", iso(ahora() + timedelta(hours=1)))
     latido_perfil(conn)
@@ -343,6 +350,7 @@ def test_pausado_no_tapa_una_sesion_cerrada(dueno, conn):
 
 
 def test_sin_latido_del_proceso_perfil_no_responde(dueno, conn):
+    vincular()  # sin computadora vinculada lo que se enseña es «Falta vincular la computadora»
     poner_modo(conn, 2, "activo")
     assert "El bot no responde" in perfil(dueno).get("/").text
 
@@ -531,3 +539,19 @@ def test_cambiar_de_canal_queda_en_la_auditoria(conn, dueno):
     dueno.post("/ver", data={"vista": "perfil"})
     fila = conn.execute("SELECT accion FROM auditoria WHERE ruta = '/ver'").fetchone()
     assert fila and "canal" in fila[0]
+
+
+# ---------------------------------------------------------------- capturas P5: sin computadora no es «no responde»
+
+def test_sin_computadora_vinculada_no_dice_que_el_bot_no_responde(conn, dueno):
+    """Sin computadora vinculada (y sin proceso perfil) el Inicio del perfil pedía «Avisa a soporte». Lo que falta
+    es vincular la computadora."""
+    r = perfil(dueno).get("/")
+    assert "Falta vincular la computadora" in r.text
+    assert "El bot no responde" not in r.text
+
+
+def test_perfil_apagado_sin_computadora_sigue_diciendo_apagado(conn, dueno):
+    config.guardar(conn, "perfil_apagado", True)
+    r = perfil(dueno).get("/")
+    assert "Falta vincular la computadora" not in r.text.split("Antes de que", 1)[-1].split("Hoy en el perfil", 1)[0]

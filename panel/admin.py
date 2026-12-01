@@ -313,12 +313,13 @@ def salud(conn: sqlite3.Connection, ahora: datetime) -> dict:
         "frenado_hasta": estado.get("frenado_hasta"), "nivel_ritmo": estado.get("nivel_ritmo"),
         "latido": latido, "sin_latido": segundos is None or segundos > 10 * 60,
         "latido_hace": "—" if segundos is None else (f"{int(segundos)} s" if segundos < 120 else f"{int(segundos // 60)} min"),
-        "cola": conn.execute("SELECT COUNT(*) FROM comentarios WHERE estado IN ('pendiente', 'reintentar')").fetchone()[0],
-        "acciones_24h": conn.execute("SELECT COUNT(*) FROM acciones WHERE hecho_en >= ?", (dia,)).fetchone()[0],
-        "dm_24h": conn.execute("SELECT COUNT(*) FROM acciones WHERE tipo = 'dm' AND resultado = 'ok' AND hecho_en >= ?",
+        "cola": conn.execute("SELECT COUNT(*) FROM comentarios WHERE estado IN ('pendiente', 'reintentar') AND plataforma = 'facebook'").fetchone()[0],
+        "acciones_24h": conn.execute("SELECT COUNT(*) FROM acciones WHERE hecho_en >= ? AND plataforma = 'facebook'", (dia,)).fetchone()[0],
+        "dm_24h": conn.execute("SELECT COUNT(*) FROM acciones WHERE tipo = 'dm' AND resultado = 'ok' AND hecho_en >= ? "
+                               "AND plataforma = 'facebook'",
                                (dia,)).fetchone()[0],
         "errores_24h": conn.execute(f"SELECT COUNT(*) FROM eventos WHERE tipo IN ({','.join('?' * len(ERRORES))}) "
-                                    f"AND creado_en >= ?", (*ERRORES, dia)).fetchone()[0],
+                                    f"AND creado_en >= ? AND plataforma = 'facebook'", (*ERRORES, dia)).fetchone()[0],
         "version": bot.__version__, "esquema": db.VERSION_ESQUEMA,
         "sistema": f"{platform.system()} {platform.release()} ({platform.machine()})",
         "python": sys.version.split()[0], "carpeta_datos": str(datos), "disco": libre, "poco_disco": poco_disco,
@@ -338,6 +339,8 @@ def _salud_perfil(conn: sqlite3.Connection, ahora: datetime) -> dict | None:
     e = dict(fila)
     latido = e.get("ultimo_latido")
     segundos = (ahora - _fecha(latido)).total_seconds() if latido else None
+    if config.leer(conn, "perfil_apagado"):  # revisión P5, D3: apagar no escribe en la fila 2
+        e["modo"], e["mensaje"] = "apagado", "Apagado desde el panel"
     return {"modo": e.get("modo", "—"), "mensaje": e.get("mensaje") or "", "frenado_hasta": e.get("frenado_hasta"),
             "latido": latido,
             "latido_hace": "—" if segundos is None else (f"{int(segundos)} s" if segundos < 120 else f"{int(segundos // 60)} min"),

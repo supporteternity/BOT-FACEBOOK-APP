@@ -420,9 +420,10 @@ def canal_de(request: Request) -> Canal:
 
 
 def canal_pedido(request: Request, valor: str) -> Canal:
-    """El canal de un botón: el que va en el formulario (así dos pestañas, una en cada canal, no se pisan) o, si el
-    formulario no lo dice, el del selector."""
-    return CANALES_PANEL.get(valor) or canal_de(request)
+    """El canal de un botón: el que va en el formulario (así dos pestañas, una en cada canal, no se pisan). Si el
+    formulario no lo dice, la Página, como antes de P5: nunca la cookie, que otra pestaña pudo cambiar (revisión P5,
+    D1: «Apagar el bot» en la Página apagaba el perfil)."""
+    return CANALES_PANEL.get(valor) or PAGINA
 
 
 def calentamiento(conn: sqlite3.Connection, momento: datetime) -> dict:
@@ -516,6 +517,10 @@ def crear_app() -> FastAPI:
         modo_bot = ("apagado" if config.leer(conn, clave_canal(canal, "apagado")) else fila[0]) if fila else None
         if modo_bot == "activo" and falta_configurar(conn, canal):
             modo_bot = "falta_configurar"  # «Trabajando» no: no puede escribir a nadie hasta completar los pasos
+        if sin_computadora(canal):  # no es «no responde»: falta vincularla (capturas P5)
+            sin_senal = False
+            if modo_bot in ("activo", "falta_configurar"):
+                modo_bot = "sin_computadora"
         cabecera = {"modo_bot": modo_bot, "pausado_bot": config.leer(conn, clave_canal(canal, "orden_pausa")),
                     "sin_senal_bot": sin_senal, "usuario": getattr(request.state, "usuario", None),
                     "canal": canal.nombre, "ruta_actual": request.url.path}
@@ -933,6 +938,12 @@ def crear_app() -> FastAPI:
                       "boton": "Ir a Ajustes", "opcional": True})
         return pasos
 
+    def sin_computadora(canal: Canal) -> bool:
+        """Perfil sin computadora vinculada: no hay latido que esperar, falta vincularla."""
+        from bot.perfil import vinculo
+
+        return canal is not PAGINA and not vinculo.vinculada()
+
     def falta_configurar(conn: sqlite3.Connection, canal: Canal = PAGINA) -> bool:
         return any(not p["hecho"] and not p["opcional"] for p in primeros_pasos(conn, canal))
 
@@ -948,6 +959,8 @@ def crear_app() -> FastAPI:
         pendientes = [p for p in pasos if not p["hecho"] and not p["opcional"]]
         if pendientes and datos["estado"]["modo"] == "activo":
             datos["estado"]["modo"] = "falta_configurar"
+        if sin_computadora(canal) and datos["estado"]["modo"] in ("activo", "falta_configurar"):
+            datos["estado"]["modo"] = "sin_computadora"
         return pagina(request, "inicio.html", conn, falta_correo=not alertas.correo_configurado(), pasos=pasos,
                       pasos_pendientes=pendientes, **datos)
 
@@ -1849,14 +1862,15 @@ def crear_app() -> FastAPI:
         conn = db.conectar(hilos=True)
         try:
             trabajos.cerrar_vencidos(conn, ("actualizar",), ahora())
-            if trabajos.hay_en_curso(conn, "actualizar"):
+            if api_perfil.zip_en_uso(conn):  # también «hecho» hace poco: el agente puede seguir bajándolo
                 return RedirectResponse("/admin/perfil?hecho=actualizar_ya", status_code=303)
             try:
                 async with request.form(max_files=1, max_fields=5) as formulario:
                     archivo = formulario.get("zip")
                     if archivo is None or isinstance(archivo, str) or not archivo.filename:
                         raise api_perfil.ZipNoValido("Elige el archivo .zip de la versión nueva.")
-                    await run_in_threadpool(api_perfil.guardar_zip, archivo.file, archivo.filename, ahora())
+                    await run_in_threadpool(api_perfil.guardar_zip, archivo.file, archivo.filename, ahora(),
+                                            lambda: api_perfil.zip_en_uso(conn))
             except api_perfil.ZipNoValido as e:
                 return _perfil_computadora(request, conn, status=400, error_zip=str(e))
             except Exception as e:  # noqa: BLE001 — formulario mal formado (multipart roto, demasiados campos…)

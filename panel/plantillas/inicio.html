@@ -98,15 +98,15 @@
       {% if modo_ef == 'apagado' and not (usuario and usuario.es_admin) %}
         <p class="estado-motivo">Para encenderlo, avisa al dueño de la cuenta.</p>
       {% elif modo_ef == 'apagado' %}
-        <form method="post" action="/encender"><button class="boton-claro boton-grande" data-ocupado="Encendiendo…">{{ c.icono('apagar') }}<span>Encender</span></button></form>
+        <form method="post" action="/encender"><input type="hidden" name="vista" value="pagina"><button class="boton-claro boton-grande" data-ocupado="Encendiendo…">{{ c.icono('apagar') }}<span>Encender</span></button></form>
       {% else %}
         {% if puede_reanudar %}
-        <form method="post" action="/reanudar"><button class="boton-claro boton-grande" data-ocupado="Reanudando…">{{ c.icono('play') }}<span>Reanudar</span></button></form>
+        <form method="post" action="/reanudar"><input type="hidden" name="vista" value="pagina"><button class="boton-claro boton-grande" data-ocupado="Reanudando…">{{ c.icono('play') }}<span>Reanudar</span></button></form>
         {% else %}
-        <form method="post" action="/pausar"><button class="boton-vidrio boton-grande" data-ocupado="Pausando…">{{ c.icono('pausa') }}<span>Pausar</span></button></form>
+        <form method="post" action="/pausar"><input type="hidden" name="vista" value="pagina"><button class="boton-vidrio boton-grande" data-ocupado="Pausando…">{{ c.icono('pausa') }}<span>Pausar</span></button></form>
         {% endif %}
         {% if usuario and usuario.es_admin %}
-        <form method="post" action="/apagar" data-confirmar="confirmar-apagar"><button class="boton-texto-claro" data-ocupado="Apagando…">{{ c.icono('apagar') }}<span>Apagar el bot</span></button></form>
+        <form method="post" action="/apagar" data-confirmar="confirmar-apagar"><input type="hidden" name="vista" value="pagina"><button class="boton-texto-claro" data-ocupado="Apagando…">{{ c.icono('apagar') }}<span>Apagar el bot</span></button></form>
         {% endif %}
       {% endif %}
       </div>

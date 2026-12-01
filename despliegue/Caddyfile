@@ -10,8 +10,14 @@ bot.tudominio.com {
 	encode gzip zstd
 
 	# Los avisos de Meta y los formularios del panel son pequeños. La app corta el webhook a 1 MB;
-	# esto frena antes los envíos absurdos.
-	request_body {
+	# esto frena antes los envíos absurdos. La única excepción es el zip de la versión nueva del
+	# agente que sube Soporte (Computadora del perfil): la app lo corta a 50 MB.
+	@zip_agente path /admin/perfil/actualizacion
+	@resto not path /admin/perfil/actualizacion
+	request_body @zip_agente {
+		max_size 51MB
+	}
+	request_body @resto {
 		max_size 2MB
 	}
 

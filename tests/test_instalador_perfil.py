@@ -1,0 +1,604 @@
+"""Instalador del agente del perfil (bot/agente/instalador.py). Adaptado de tests/test_instalador.py de TikTok.
+
+Nada toca el sistema de verdad: HOME, LOCALAPPDATA y la carpeta de datos van a carpetas temporales, y launchctl,
+schtasks y la red se sustituyen por falsos. El módulo se carga por su ruta (importlib): `bot/agente/__init__.py`
+es de otra fase y aquí no hace falta.
+"""
+
+import importlib.util
+import os
+import plistlib
+import stat
+import subprocess
+import sys
+from pathlib import Path
+from xml.dom import minidom
+
+import pytest
+
+APP = Path(__file__).resolve().parents[1]
+APP_CON_ESPACIOS = Path("/Users/cliente/Applications/Bot Facebook Perfil/BOT-FACEBOOK-APP-20261201-100000")
+TOKEN = "t" * 20 + "SECRETO-NO-SALE" + "x" * 20
+CODIGO = "ABCD-1234"
+
+
+def cargar(nombre: str):
+    clave = f"bot.agente.{nombre}"
+    if clave not in sys.modules:
+        spec = importlib.util.spec_from_file_location(clave, APP / "bot" / "agente" / f"{nombre}.py")
+        modulo = importlib.util.module_from_spec(spec)
+        sys.modules[clave] = modulo
+        spec.loader.exec_module(modulo)
+    return sys.modules[clave]
+
+
+inst = cargar("instalador")
+
+
+@pytest.fixture(autouse=True)
+def sistema_falso(tmp_path, monkeypatch):
+    """Casa, LOCALAPPDATA y datos en temporales; launchctl y schtasks apuntan lo que se les pide y no hacen nada."""
+    casa = tmp_path / "casa con espacios"
+    casa.mkdir()
+    monkeypatch.setenv("HOME", str(casa))
+    monkeypatch.setenv("LOCALAPPDATA", str(casa / "AppData" / "Local"))
+    monkeypatch.setenv(inst.VAR_CARPETA_DATOS, str(tmp_path / "datos"))
+    llamadas = []
+
+    def launchctl(*a):
+        llamadas.append(("launchctl", *a))
+        return subprocess.CompletedProcess(a, 0, "", "")
+
+    def schtasks(*a, comprobar=False):
+        llamadas.append(("schtasks", *a))
+        return subprocess.CompletedProcess(a, 0, "", "")
+
+    monkeypatch.setattr(inst, "_launchctl", launchctl)
+    monkeypatch.setattr(inst, "_schtasks", schtasks)
+    monkeypatch.setattr(inst, "_dominio_mac", lambda: "gui/501")
+    monkeypatch.setattr(inst.time, "sleep", lambda _s: None)
+    return llamadas
+
+
+@pytest.fixture
+def datos():
+    return inst.carpeta_datos(crear=True)
+
+
+def respuestas(*valores):
+    pendientes = list(valores)
+    preguntas = []
+
+    def preguntar(texto):
+        preguntas.append(texto)
+        return pendientes.pop(0)
+
+    preguntar.preguntas = preguntas
+    return preguntar
+
+
+def vps_falso(estado=200, cuerpo=None):
+    enviados = []
+
+    def enviar(url, datos):
+        enviados.append((url, datos))
+        return estado, cuerpo if cuerpo is not None else {"token": TOKEN}
+
+    enviar.enviados = enviados
+    return enviar
+
+
+# ---------------------------------------------------------------- servicios: Mac
+
+
+def test_plist_del_agente_arranca_al_iniciar_sesion_y_se_reinicia(tmp_path):
+    d = plistlib.loads(inst.plist_mac("agente", APP_CON_ESPACIOS, tmp_path / "logs"))
+    assert d["Label"] == "com.botfacebook.perfil.agente"
+    assert d["RunAtLoad"] is True and d["KeepAlive"] is True  # si el vigilante lo cierra por colgado, vuelve
+    assert d["ProgramArguments"] == [str(APP_CON_ESPACIOS / ".venv/bin/python"), "-m", "bot", "agente"]
+    assert d["WorkingDirectory"] == str(APP_CON_ESPACIOS)
+    assert d["StandardErrorPath"] == str(tmp_path / "logs" / "agente.errores.log")
+
+
+def test_plist_despierto_usa_caffeinate():
+    d = plistlib.loads(inst.plist_mac("despierto", APP_CON_ESPACIOS, Path("/tmp")))
+    assert d["Label"] == "com.botfacebook.perfil.despierto"
+    assert d["ProgramArguments"] == ["/usr/bin/caffeinate", "-i"] and d["KeepAlive"] is True
+
+
+def test_nombres_distintos_del_bot_de_tiktok():
+    """El cliente puede tener los dos bots en la misma computadora: nada se pisa."""
+    assert "bottiktok" not in inst.PREFIJO_MAC and "TikTok" not in inst.PREFIJO_WIN
+    assert inst.ACCESO_PANEL != "Panel del bot" and inst.ACCESO_SESION != "Iniciar sesión del bot"
+    assert inst.NOMBRE == "Bot Facebook Perfil"
+
+
+def test_mover_la_carpeta_regenera_las_rutas():
+    otra = Path("/Volumes/Otro disco/bot")
+    a = inst.plist_mac("agente", APP_CON_ESPACIOS, Path("/tmp"))
+    b = inst.plist_mac("agente", otra, Path("/tmp"))
+    assert str(otra).encode() in b and str(APP_CON_ESPACIOS).encode() not in b and a != b
+
+
+def test_registrar_mac_escribe_los_plists_y_usa_launchctl(sistema_falso, datos):
+    rutas = inst.registrar_mac(APP_CON_ESPACIOS, datos / "logs")
+    casa = Path(os.environ["HOME"])
+    assert rutas == [casa / "Library/LaunchAgents/com.botfacebook.perfil.agente.plist",
+                     casa / "Library/LaunchAgents/com.botfacebook.perfil.despierto.plist"]
+    assert all(r.is_file() for r in rutas)
+    assert [a[1] for a in sistema_falso] == ["bootout", "bootstrap", "bootout", "bootstrap"]
+    assert sistema_falso[0][2] == "gui/501/com.botfacebook.perfil.agente"
+
+
+def test_bootstrap_reintenta_si_launchd_aun_no_solto_el_servicio(monkeypatch):
+    codigos = iter([5, 5, 0])
+    llamadas = []
+
+    def falso(*a):
+        llamadas.append(a)
+        return subprocess.CompletedProcess(a, next(codigos))
+
+    monkeypatch.setattr(inst, "_launchctl", falso)
+    inst.arrancar("agente", "darwin")
+    assert len(llamadas) == 3
+
+
+def test_bootstrap_que_nunca_funciona_lanza_el_error(monkeypatch):
+    monkeypatch.setattr(inst, "_launchctl", lambda *a: subprocess.CompletedProcess(a, 5, "", "Input/output error"))
+    with pytest.raises(subprocess.CalledProcessError):
+        inst.arrancar("agente", "darwin")
+
+
+def test_quitar_servicios_mac_borra_los_plists(sistema_falso, datos):
+    inst.registrar_mac(APP_CON_ESPACIOS, datos / "logs")
+    sistema_falso.clear()
+    inst.quitar_servicios("darwin")
+    assert [a[1] for a in sistema_falso] == ["bootout", "bootout"]
+    assert not list((Path(os.environ["HOME"]) / "Library/LaunchAgents").iterdir())
+
+
+# ---------------------------------------------------------------- servicios: Windows
+
+
+def _xml_valido(xml: str) -> None:
+    minidom.parseString(xml.replace('encoding="UTF-16"', 'encoding="UTF-8"').encode())
+
+
+def test_xml_windows_del_agente():
+    app = Path("C:/Users/Begoña/AppData/Local/Programs/Bot Facebook Perfil/BOT-FACEBOOK-APP-1")
+    xml = inst.xml_windows("agente", app, usuario="EQUIPO\\Begoña")
+    _xml_valido(xml)
+    assert "<LogonTrigger>" in xml and "<Interval>PT1M</Interval>" in xml and "<ExecutionTimeLimit>PT0S" in xml
+    assert "<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>" in xml
+    assert xml.count("<UserId>EQUIPO\\Begoña</UserId>") == 2
+    assert "pythonw.exe&quot;" not in xml and 'pythonw.exe"</Command>' in xml  # ruta entre comillas
+    assert "<Arguments>-m bot agente</Arguments>" in xml
+
+
+def test_xml_windows_despierto_lleva_la_ruta_entre_comillas():
+    app = Path("C:/Users/Ana/Mis Cosas/BOT-FACEBOOK-APP-1")
+    xml = inst.xml_windows("despierto", app, usuario="Ana")
+    _xml_valido(xml)
+    ruta = str(app / "bot" / "agente" / "instalador.py")
+    assert f"<Arguments>&quot;{ruta}&quot; despierto</Arguments>" in xml or f'<Arguments>"{ruta}" despierto' in xml
+
+
+def test_registrar_windows_crea_y_arranca_las_dos_tareas(sistema_falso, datos):
+    rutas = inst.registrar_windows(Path("C:/bot"), datos)
+    assert [r.name for r in rutas] == ["tarea-agente.xml", "tarea-despierto.xml"]
+    assert rutas[0].read_bytes()[:2] in (b"\xff\xfe", b"\xfe\xff")  # UTF-16, como pide schtasks
+    hechas = [a[1:] for a in sistema_falso]
+    assert ("/Create", "/F", "/TN", "BotFacebookPerfil-agente", "/XML", str(rutas[0])) in hechas
+    assert ("/Run", "/TN", "BotFacebookPerfil-despierto") in hechas
+
+
+def test_windows_parar_desactiva_y_arrancar_reactiva(sistema_falso):
+    inst.parar("agente", "win32")
+    inst.arrancar("agente", "win32")
+    assert [a[1:] for a in sistema_falso] == [
+        ("/Change", "/TN", "BotFacebookPerfil-agente", "/DISABLE"), ("/End", "/TN", "BotFacebookPerfil-agente"),
+        ("/Change", "/TN", "BotFacebookPerfil-agente", "/ENABLE"), ("/Run", "/TN", "BotFacebookPerfil-agente")]
+
+
+def test_quitar_servicios_windows_borra_las_tareas(sistema_falso):
+    inst.quitar_servicios("win32")
+    hechas = [a[1:] for a in sistema_falso]
+    assert ("/Delete", "/TN", "BotFacebookPerfil-agente", "/F") in hechas
+    assert ("/Delete", "/TN", "BotFacebookPerfil-despierto", "/F") in hechas
+
+
+def test_error_de_schtasks_se_explica(monkeypatch):
+    # El fixture sustituye `_schtasks`: aquí se usa la función del archivo, con un `subprocess.run` falso.
+    spec = importlib.util.spec_from_file_location("instalador_suelto", APP / "bot" / "agente" / "instalador.py")
+    suelto = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(suelto)
+    monkeypatch.setattr(suelto.subprocess, "run",
+                        lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "ERROR: Acceso denegado."))
+    with pytest.raises(suelto.ErrorTareas, match="Acceso denegado"):
+        suelto._schtasks("/Create", comprobar=True)
+
+
+def test_registrar_en_otro_sistema_se_explica(datos):
+    with pytest.raises(inst.ErrorTareas, match="Mac o Windows"):
+        inst.registrar(Path("/srv/bot"), datos, "linux")
+
+
+def test_con_otra_carpeta_de_datos_nunca_toca_el_servicio_de_verdad(sistema_falso):
+    assert inst.servicio_instalado("agente", "darwin") is False
+    assert inst.servicio_instalado("agente", "win32") is False
+    assert sistema_falso == []
+
+
+# ---------------------------------------------------------------- carpetas
+
+
+def test_carpeta_de_datos_por_sistema(monkeypatch):
+    monkeypatch.delenv(inst.VAR_CARPETA_DATOS)
+    casa = Path(os.environ["HOME"])
+    assert inst.carpeta_datos(sistema="darwin") == casa / "Library/Application Support/Bot Facebook Perfil"
+    assert inst.carpeta_datos(sistema="win32") == casa / "AppData/Local/Bot Facebook Perfil"
+    assert inst.carpeta_programas("darwin") == casa / "Applications/Bot Facebook Perfil"
+    assert inst.carpeta_programas("win32") == casa / "AppData/Local/Programs/Bot Facebook Perfil"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="permisos de Unix")
+def test_carpeta_de_datos_solo_para_el_usuario(tmp_path, monkeypatch):
+    monkeypatch.setenv(inst.VAR_CARPETA_DATOS, str(tmp_path / "nueva"))
+    ruta = inst.carpeta_datos(crear=True)
+    assert stat.S_IMODE(ruta.stat().st_mode) == 0o700 and (ruta / "logs").is_dir()
+
+
+def test_versiones_se_guardan_y_se_leen(datos, tmp_path):
+    inst.guardar_versiones(datos, tmp_path / "nueva", tmp_path / "vieja")
+    assert inst.leer_versiones(datos) == {"actual": str(tmp_path / "nueva"), "anterior": str(tmp_path / "vieja")}
+    (datos / "versiones.json").write_text("{roto")
+    assert inst.leer_versiones(datos) == {}
+    assert inst.app_instalada(datos) == inst.APP
+
+
+def test_version_de_una_carpeta(tmp_path):
+    (tmp_path / "bot").mkdir()
+    (tmp_path / "bot" / "__init__.py").write_text('__version__ = "0.4.2"\n')
+    assert inst.version_app(tmp_path) == "0.4.2"
+    assert inst.version_app(tmp_path / "no") == "desconocida"
+
+
+# ---------------------------------------------------------------- vinculación
+
+
+@pytest.mark.parametrize(("escrito", "esperado"), [
+    ("bot.salvaje.com", "https://bot.salvaje.com"),
+    ("  https://Bot.Salvaje.com/panel/inicio  ", "https://bot.salvaje.com"),
+    ("https://abc.trycloudflare.com:8443/", "https://abc.trycloudflare.com:8443"),
+    ("http://127.0.0.1:8766", "http://127.0.0.1:8766"),
+])
+def test_direccion_del_panel_se_normaliza(escrito, esperado):
+    assert inst.normalizar_url(escrito) == esperado
+
+
+@pytest.mark.parametrize("escrito", ["", "http://bot.salvaje.com", "ftp://x.com", "https://ana:clave@x.com",
+                                     "https://x .com", "https://x.com:99999"])
+def test_direccion_del_panel_mala_se_rechaza(escrito):
+    with pytest.raises(inst.ErrorVinculo):
+        inst.normalizar_url(escrito)
+
+
+def test_vincular_guarda_el_token_solo_en_la_carpeta_de_datos(datos, capsys):
+    enviar = vps_falso()
+    assert inst.vincular("bot.salvaje.com", f" {CODIGO} ", datos, enviar) == "https://bot.salvaje.com"
+    url, cuerpo = enviar.enviados[0]
+    assert url == "https://bot.salvaje.com/api/perfil/alta"
+    assert cuerpo["codigo"] == CODIGO and cuerpo["protocolo"] == 1 and "version" in cuerpo
+    assert inst.leer_vinculo(datos) == ("https://bot.salvaje.com", TOKEN)
+    env = datos / "agente.env"
+    if sys.platform != "win32":
+        assert stat.S_IMODE(env.stat().st_mode) == 0o600
+    assert not (datos / "agente.env.tmp").exists()
+    assert TOKEN not in capsys.readouterr().out
+    # Nada del token en los servicios ni en la carpeta del programa.
+    assert TOKEN.encode() not in inst.plist_mac("agente", APP, datos / "logs")
+    assert TOKEN not in inst.xml_windows("agente", APP, usuario="x")
+    assert not str(env).startswith(str(APP))
+
+
+@pytest.mark.parametrize("estado", [400, 401, 404, 410])
+def test_codigo_malo_o_caducado(datos, estado):
+    with pytest.raises(inst.ErrorVinculo, match="caducó") as error:
+        inst.vincular("bot.salvaje.com", CODIGO, datos, vps_falso(estado, {}))
+    assert CODIGO not in str(error.value)
+    assert inst.leer_vinculo(datos) is None
+
+
+def test_sin_conexion_se_explica(datos):
+    def sin_red(url, cuerpo):
+        raise OSError("Network is unreachable")
+
+    with pytest.raises(inst.ErrorVinculo, match="No se pudo conectar"):
+        inst.vincular("bot.salvaje.com", CODIGO, datos, sin_red)
+
+
+@pytest.mark.parametrize("cuerpo", [{}, {"token": "corto"}, {"token": 123}, {"token": "a b" * 20}])
+def test_token_raro_no_se_guarda(datos, cuerpo):
+    with pytest.raises(inst.ErrorVinculo, match="token válido"):
+        inst.vincular("bot.salvaje.com", CODIGO, datos, vps_falso(200, cuerpo))
+    assert not (datos / "agente.env").exists()
+
+
+def test_demasiados_intentos(datos):
+    with pytest.raises(inst.ErrorVinculo, match="Demasiados"):
+        inst.vincular("bot.salvaje.com", CODIGO, datos, vps_falso(429, {}))
+
+
+def test_codigo_con_formato_raro_no_se_envia(datos):
+    enviar = vps_falso()
+    with pytest.raises(inst.ErrorVinculo, match="formato"):
+        inst.vincular("bot.salvaje.com", "a;rm -rf", datos, enviar)
+    assert enviar.enviados == []
+
+
+def test_pedir_vinculo_reintenta_tras_un_codigo_malo(datos, capsys):
+    llamadas = iter([(410, {}), (200, {"token": TOKEN})])
+    preguntar = respuestas("bot.salvaje.com", "VIEJO-111", "bot.salvaje.com", CODIGO)
+    url = inst.pedir_vinculo(datos, preguntar, lambda u, c: next(llamadas))
+    assert url == "https://bot.salvaje.com"
+    assert "caducó" in capsys.readouterr().out
+
+
+def test_pedir_vinculo_ya_vinculada_no_pide_codigo(datos):
+    inst.guardar_vinculo(datos, "https://bot.salvaje.com", TOKEN)
+    enviar = vps_falso()
+    assert inst.pedir_vinculo(datos, respuestas("n"), enviar) == "https://bot.salvaje.com"
+    assert enviar.enviados == []
+
+
+def test_pedir_vinculo_se_rinde_tras_tres_intentos(datos):
+    preguntar = respuestas(*["x.com", "MALO-1"] * 3)
+    assert inst.pedir_vinculo(datos, preguntar, vps_falso(410, {})) is None
+
+
+# ---------------------------------------------------------------- accesos directos
+
+
+def test_accesos_directos_mac(tmp_path):
+    creados = inst.accesos_directos(APP_CON_ESPACIOS, "https://bot.salvaje.com", "darwin")
+    escritorio = Path(os.environ["HOME"]) / "Desktop"
+    assert {c.name for c in creados} == {"Iniciar sesión de Facebook del bot.command", "Panel del bot de Facebook.webloc"}
+    assert plistlib.loads((escritorio / "Panel del bot de Facebook.webloc").read_bytes())["URL"] == "https://bot.salvaje.com"
+    sesion = escritorio / "Iniciar sesión de Facebook del bot.command"
+    assert f"exec /bin/bash '{APP_CON_ESPACIOS}/MAC/INICIAR-SESION.command'" in sesion.read_text()
+    assert os.access(sesion, os.X_OK)
+
+
+def test_accesos_directos_windows():
+    app = Path("C:/Users/Begoña/100% real/BOT-FACEBOOK-APP-1")
+    inst.accesos_directos(app, "https://bot.salvaje.com", "win32")
+    escritorio = Path(os.environ["HOME"]) / "Desktop"
+    assert b"URL=https://bot.salvaje.com\r\n" in (escritorio / "Panel del bot de Facebook.url").read_bytes()
+    lineas = (escritorio / "Iniciar sesión de Facebook del bot.bat").read_bytes().split(b"\r\n")
+    assert lineas[0] == b"@echo off" and lineas[1] == b"chcp 65001 >nul"
+    script = str(app / "WINDOWS" / "INICIAR-SESION.bat")
+    assert lineas[2].decode("utf-8") == '"' + script.replace("%", "%%") + '"'
+
+
+def test_sin_direccion_no_hay_acceso_al_panel():
+    creados = inst.accesos_directos(APP_CON_ESPACIOS, None, "darwin")
+    assert [c.name for c in creados] == ["Iniciar sesión de Facebook del bot.command"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="acceso directo de Mac")
+@pytest.mark.parametrize("nombre", ["AGENCY MAESTRIA /BOT FACEBOOK", "Begoña & Cía/Bot 'FB'", "precio $HOME/bot",
+                                    "tilde `whoami`/bot", 'comillas "x"/bot'])
+def test_acceso_directo_mac_con_rutas_raras_se_ejecuta_de_verdad(tmp_path, nombre):
+    app = tmp_path / "apps" / nombre / "BOT-FACEBOOK-APP"
+    (app / "MAC").mkdir(parents=True)
+    falso = app / "MAC" / "INICIAR-SESION.command"
+    falso.write_text('echo "OK desde $0"\n', encoding="utf-8")
+    inst.accesos_directos(app, None, "darwin")
+    acceso = Path(os.environ["HOME"]) / "Desktop" / "Iniciar sesión de Facebook del bot.command"
+    r = subprocess.run(["/bin/sh", str(acceso)], check=False, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == f"OK desde {falso}"
+
+
+def test_quitar_accesos_directos_solo_los_nuestros():
+    inst.accesos_directos(APP_CON_ESPACIOS, "https://bot.salvaje.com", "darwin")
+    escritorio = Path(os.environ["HOME"]) / "Desktop"
+    (escritorio / "foto.png").write_text("del cliente")
+    (escritorio / "Panel del bot.webloc").write_text("del bot de TikTok")
+    assert len(inst.quitar_accesos_directos()) == 2
+    assert sorted(p.name for p in escritorio.iterdir()) == ["Panel del bot.webloc", "foto.png"]
+    assert inst.quitar_accesos_directos() == []
+
+
+# ---------------------------------------------------------------- navegador e inicio de sesión
+
+
+def test_chrome_en_windows(tmp_path, monkeypatch):
+    for v in ("PROGRAMFILES", "PROGRAMFILES(X86)"):
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setenv("PROGRAMFILES", str(tmp_path / "pf"))
+    assert inst.ruta_chrome(sistema="win32") is None
+    chrome = tmp_path / "pf/Google/Chrome/Application/chrome.exe"
+    chrome.parent.mkdir(parents=True)
+    chrome.write_text("")
+    assert inst.ruta_chrome(sistema="win32") == chrome
+
+
+def test_chrome_en_mac_sin_venv_es_que_falta(tmp_path):
+    assert inst.ruta_chrome(tmp_path, "darwin") is None
+
+
+def test_instalar_chrome_mac_es_chrome_for_testing(monkeypatch, tmp_path):
+    ordenes = []
+    monkeypatch.setattr(inst.subprocess, "run", lambda a, **k: ordenes.append(a))
+    inst.instalar_chrome(tmp_path, "darwin")
+    inst.instalar_chrome(tmp_path, "win32")
+    assert ordenes[0][1:] == ["-m", "playwright", "install", "chromium"]
+    assert ordenes[1][1:] == ["-m", "playwright", "install", "chrome"]
+
+
+def test_cerrar_chrome_del_bot_solo_el_de_su_perfil(monkeypatch):
+    ordenes = []
+    monkeypatch.setattr(inst.subprocess, "run", lambda a, **k: ordenes.append(a))
+    inst.cerrar_chrome_del_bot(Path("/Users/c/Library/Application Support/Bot Facebook Perfil/perfil"), "darwin")
+    assert ordenes == [["pkill", "-f", "--", "--user-data-dir=/Users/c/Library/Application Support/Bot Facebook Perfil/perfil"]]
+
+
+class ChromeFalso:
+    def __init__(self, orden, **_k):
+        self.orden, self.pid, self.vivo = orden, 4242, True
+        ChromeFalso.ultimo = self
+
+    def poll(self):
+        return None if self.vivo else 0
+
+    def terminate(self):
+        self.vivo = False
+
+    def wait(self, timeout=None):
+        return 0
+
+    def kill(self):
+        self.vivo = False
+
+
+def test_iniciar_sesion_para_el_agente_abre_chrome_y_lo_vuelve_a_arrancar(monkeypatch, datos, tmp_path):
+    hechos = []
+    monkeypatch.setattr(inst, "ruta_chrome", lambda app=None, sistema=None: tmp_path / "Chrome for Testing")
+    monkeypatch.setattr(inst, "servicio_instalado", lambda n, s=None: True)
+    monkeypatch.setattr(inst, "parar", lambda n, s=None: hechos.append(("parar", n)))
+    monkeypatch.setattr(inst, "arrancar", lambda n, s=None: hechos.append(("arrancar", n)))
+    monkeypatch.setattr(inst, "cerrar_chrome_del_bot", lambda p, s=None: hechos.append(("cerrar", p)))
+    monkeypatch.setattr(inst.subprocess, "Popen", ChromeFalso)
+    assert inst.iniciar_sesion(datos, respuestas("")) == 0
+    orden = ChromeFalso.ultimo.orden
+    assert orden[1] == f"--user-data-dir={datos / 'perfil'}" and orden[-1] == "https://www.facebook.com/"
+    assert hechos == [("parar", "agente"), ("cerrar", datos / "perfil"), ("arrancar", "agente")]
+    assert ChromeFalso.ultimo.vivo is False  # se cierra con un cierre normal (guarda las cookies)
+    assert not (datos / "sesion_chrome.pid").exists()
+
+
+def test_iniciar_sesion_sin_navegador(monkeypatch, datos, capsys):
+    monkeypatch.setattr(inst, "ruta_chrome", lambda app=None, sistema=None: None)
+    assert inst.iniciar_sesion(datos, respuestas()) == 1
+    assert "INSTALAR" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- instalar
+
+
+@pytest.fixture
+def instalacion(monkeypatch):
+    hechos = []
+    monkeypatch.setattr(inst, "ruta_chrome", lambda app=None, sistema=None: Path("/chrome"))
+    monkeypatch.setattr(inst, "registrar", lambda app, datos, sistema=None: hechos.append(("registrar", app)))
+    monkeypatch.setattr(inst, "iniciar_sesion", lambda datos, preguntar=None: hechos.append(("sesion",)) or 0)
+    return hechos
+
+
+def test_instalar_mac_completo(instalacion, datos, capsys):
+    preguntar = respuestas("https://bot.salvaje.com", CODIGO, "s")
+    assert inst.instalar(preguntar, vps_falso(), "darwin") == 0
+    assert instalacion == [("sesion",), ("registrar", inst.APP)]
+    assert inst.leer_vinculo(datos) == ("https://bot.salvaje.com", TOKEN)
+    assert inst.leer_versiones(datos)["actual"] == str(inst.APP)
+    assert (Path(os.environ["HOME"]) / "Desktop" / "Panel del bot de Facebook.webloc").is_file()
+    salida = capsys.readouterr().out
+    assert TOKEN not in salida and CODIGO not in salida
+    assert "Iniciar sesión automáticamente" in salida
+
+
+def test_instalar_sin_abrir_la_ventana_de_facebook(instalacion, datos):
+    assert inst.instalar(respuestas("bot.salvaje.com", CODIGO, "n"), vps_falso(), "win32") == 0
+    assert instalacion == [("registrar", inst.APP)]
+
+
+def test_instalar_sin_vincular_no_registra_nada(instalacion, datos, capsys):
+    preguntar = respuestas(*["bot.salvaje.com", "MALO-1"] * 3)
+    assert inst.instalar(preguntar, vps_falso(410, {}), "darwin") == 1
+    assert instalacion == []
+    assert "código nuevo" in capsys.readouterr().out
+
+
+def test_instalar_sin_poder_descargar_chrome(monkeypatch, instalacion, datos, capsys):
+    monkeypatch.setattr(inst, "ruta_chrome", lambda app=None, sistema=None: None)
+
+    def sin_red(app=None, sistema=None):
+        raise subprocess.CalledProcessError(1, ["playwright"])
+
+    monkeypatch.setattr(inst, "instalar_chrome", sin_red)
+    preguntar = respuestas()
+    assert inst.instalar(preguntar, vps_falso(), "win32") == 1
+    assert instalacion == [] and preguntar.preguntas == []
+    assert "google.com/chrome" in capsys.readouterr().out
+
+
+def test_instalar_si_falla_el_arranque_automatico(monkeypatch, instalacion, datos, capsys):
+    def falla(app, datos, sistema=None):
+        raise inst.ErrorTareas("El Programador de tareas de Windows no dejó registrar el bot: Acceso denegado")
+
+    monkeypatch.setattr(inst, "registrar", falla)
+    assert inst.instalar(respuestas("bot.salvaje.com", CODIGO, "n"), vps_falso(), "win32") == 1
+    assert "Acceso denegado" in capsys.readouterr().out
+    assert inst.leer_versiones(datos) == {}
+
+
+def test_instalar_en_linux_no(capsys):
+    assert inst.instalar(respuestas(), vps_falso(), "linux") == 1
+
+
+def test_mostrar_no_toca_nada(sistema_falso, capsys):
+    assert inst.mostrar("darwin") == 0
+    assert inst.mostrar("win32") == 0
+    salida = capsys.readouterr().out
+    assert "com.botfacebook.perfil.agente" in salida and "BotFacebookPerfil-agente" in salida
+    assert sistema_falso == []
+
+
+# ---------------------------------------------------------------- desinstalar
+
+
+def _instalado(datos):
+    raiz = inst.carpeta_programas("darwin")
+    for nombre in ("BOT-FACEBOOK-APP-0.1.0-a", "BOT-FACEBOOK-APP-0.2.0-b"):
+        (raiz / nombre / "bot").mkdir(parents=True)
+    (datos / "perfil").mkdir()
+    (datos / "perfil" / "Cookies").write_text("sesión")
+    inst.guardar_vinculo(datos, "https://bot.salvaje.com", TOKEN)
+    inst.accesos_directos(raiz / "BOT-FACEBOOK-APP-0.2.0-b", "https://bot.salvaje.com", "darwin")
+    return raiz
+
+
+def test_desinstalar_sin_borrar_la_sesion(monkeypatch, sistema_falso, datos, capsys):
+    monkeypatch.setattr(inst, "cerrar_chrome_del_bot", lambda p, s=None: None)
+    raiz = _instalado(datos)
+    preguntar = respuestas("n")
+    assert inst.desinstalar(preguntar, "darwin") == 0
+    assert "sesión de Facebook" in preguntar.preguntas[0]
+    assert [a[1] for a in sistema_falso] == ["bootout", "bootout"]
+    assert not raiz.exists()  # el programa, fuera
+    assert (datos / "perfil" / "Cookies").is_file()  # la sesión se queda
+    assert not (datos / "agente.env").exists()  # el token, siempre fuera
+    assert not list((Path(os.environ["HOME"]) / "Desktop").iterdir())
+    assert TOKEN not in capsys.readouterr().out
+
+
+def test_desinstalar_borrando_la_sesion(monkeypatch, datos):
+    monkeypatch.setattr(inst, "cerrar_chrome_del_bot", lambda p, s=None: None)
+    _instalado(datos)
+    assert inst.desinstalar(respuestas("sí"), "darwin") == 0
+    assert not datos.exists()
+
+
+def test_borrar_programa_solo_la_carpeta_segura(tmp_path):
+    assert inst.borrar_programa("darwin") is None  # no hay nada que borrar
+    otra = tmp_path / "Descargas" / "BOT-FACEBOOK-APP"
+    otra.mkdir(parents=True)
+    raiz = inst.carpeta_programas("darwin")
+    raiz.mkdir(parents=True)
+    assert inst.borrar_programa("darwin") == raiz and not raiz.exists() and otra.is_dir()
+
+
+def test_main_rechaza_ordenes_desconocidas():
+    with pytest.raises(SystemExit):
+        inst.main(["borrar-todo"])

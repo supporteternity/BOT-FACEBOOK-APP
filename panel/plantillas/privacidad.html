@@ -1,0 +1,51 @@
+{% extends "base_publica.html" %}
+{% import "_legal.html" as l %}
+{% block titulo %}Privacidad{% endblock %}
+{% block contenido %}
+<h1>Política de privacidad</h1>
+<p class="legal-entradilla">Cómo usa {{ nombre_legal }} tus datos cuando comentas en nuestra Página de Facebook o nos escribes por Messenger.</p>
+
+<h2>Quién es responsable</h2>
+<p>{{ nombre_legal }} es el responsable de la Página de Facebook y de un asistente automático (un «bot») que contesta a los comentarios de sus publicaciones y reels. Para cualquier duda sobre tus datos, escríbenos a {{ l.contacto_html(contacto) }}.</p>
+
+<h2>Qué datos guardamos</h2>
+<ul>
+  <li><strong>Cuando comentas</strong> en una publicación o un reel: tu nombre de Facebook, el identificador que Meta nos da para ti en esta Página (un número), el texto del comentario, en qué publicación comentaste y la fecha y hora.</li>
+  <li><strong>Lo que el bot hizo</strong>: si te mandó el mensaje privado y si contestó a tu comentario, con la fecha y hora.</li>
+  <li><strong>Si nos escribes por Messenger</strong>: los mensajes que nos mandas.</li>
+  <li><strong>Si nos das tu número de teléfono</strong> por Messenger: el número, para que una persona del equipo te contacte.</li>
+</ul>
+<p>No guardamos tu contraseña, tu correo, tus fotos, tu lista de amigos ni nada más de tu perfil. Solo recibimos lo que Meta nos envía cuando comentas o nos escribes.</p>
+
+<h2>Para qué los usamos</h2>
+<ul>
+  <li>Mandarte por Messenger la información que pediste al comentar, <strong>una sola vez por publicación</strong>, y responder a tu comentario.</li>
+  <li>No escribirte dos veces por la misma publicación.</li>
+  <li>Si nos das tu teléfono: que una persona del equipo de {{ nombre_legal }} se ponga en contacto contigo.</li>
+  <li>Saber si el bot funciona bien (cuántos mensajes salen, si hay errores).</li>
+</ul>
+<p>No vendemos tus datos ni los usamos para publicidad de otras empresas.</p>
+
+<h2>Con quién los compartimos</h2>
+<ul>
+  <li><strong>Meta</strong> (Facebook y Messenger): la conversación ocurre en su plataforma y se rige también por su política de privacidad.</li>
+  <li><strong>El equipo de {{ nombre_legal }}</strong> que atiende a las personas interesadas, y nuestro sistema de gestión de clientes cuando nos das tu teléfono (nombre y número).</li>
+  <li><strong>El proveedor del servidor</strong> donde funciona el bot, que solo lo guarda por nosotros.</li>
+</ul>
+
+<h2>Cuánto tiempo los guardamos</h2>
+<ul>
+  <li><strong>Mensajes de Messenger y registros técnicos</strong>: se borran solos a los {{ dias_registros }} días.</li>
+  <li><strong>Tu comentario, tu nombre y tu identificador</strong>: los conservamos mientras el servicio esté activo, para no volver a escribirte por la misma publicación, salvo que nos pidas borrarlos.</li>
+  <li><strong>Tu teléfono</strong>, si nos lo diste: hasta que nos pidas borrarlo.</li>
+</ul>
+
+<h2>Tus derechos</h2>
+<p>Puedes pedirnos en cualquier momento ver qué datos tenemos de ti, corregirlos o borrarlos. Cómo hacerlo: <a href="/borrado-datos">Borrado de datos</a>.</p>
+
+<h2>Seguridad</h2>
+<p>Los datos se guardan en un servidor con conexión cifrada (HTTPS). Solo entran las personas del equipo autorizadas, cada una con su usuario y contraseña, y queda registrado quién hace cada cambio.</p>
+
+<h2>Contacto</h2>
+<p>{{ nombre_legal }}: {{ l.contacto_html(contacto) }}.</p>
+{% endblock %}

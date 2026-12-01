@@ -1,7 +1,8 @@
 """Registro de quién hizo qué en el panel (copiado del bot de TikTok; PLAN-PANEL-ADMIN A2, 29 nov).
 
 Lo apunta el middleware del panel en CADA petición que cambia algo (todo lo que no es GET), y además las
-descargas de CSV (llevan teléfonos) y las entradas al panel. Así ningún botón nuevo se queda sin registrar.
+descargas de CSV (llevan teléfonos) y las entradas al panel. Así ningún botón nuevo se queda sin registrar. Lo que
+llega de Meta al webhook (/webhook) no es del panel y no se apunta aquí (va a `avisos_meta`).
 
 Por cada una se guarda: quién (usuario y rol), qué (nombre de la acción), sobre qué (id de la ruta), lo que se
 envió en el formulario (con las contraseñas enmascaradas), qué cambió en los ajustes y en los textos (antes y
@@ -42,6 +43,11 @@ ACCIONES: list[tuple[re.Pattern, str]] = [(re.compile(p), n) for p, n in (
     (r"^/correo$", "Guardar el correo de alertas"),
     (r"^/correo/probar$", "Enviar correo de prueba"),
     (r"^/registro\.csv$", "Descargar el Registro (CSV)"),
+    (r"^/registro/(.+)/reintentar$", "Reintentar un comentario fallido"),
+    (r"^/conexion$", "Guardar la conexión con la Página"),
+    (r"^/conexion/comprobar$", "Comprobar el token de la Página"),
+    (r"^/conexion/suscribir$", "Suscribir la Página al webhook"),
+    (r"^/publicaciones/(.+)/activa$", "Activar o desactivar una publicación"),
     (r"^/leads/persona/(.+)/devolver$", "Lead: que la atienda el bot"),
     (r"^/leads/persona/(.+)/atendida$", "Lead: ya le contesté"),
     (r"^/leads/(\d+)/hablado$", "Lead: ya hablé con la persona"),

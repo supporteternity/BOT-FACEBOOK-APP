@@ -20,7 +20,7 @@
   <link rel="apple-touch-icon" href="/estaticos/marca/icono-180.png?v={{ version_estaticos }}">
   <link rel="preload" href="/estaticos/fuentes/montserrat.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/estaticos/estilo.css?v={{ version_estaticos }}">
-  <script>/* Modo elegido con el botón (claro u oscuro); si no se eligió nada, el de la computadora. Va aquí para que no parpadee. */
+  <script nonce="{{ request.state.csp_nonce }}">/* Modo elegido con el botón (claro u oscuro); si no se eligió nada, el de la computadora. Va aquí para que no parpadee. */
     try { var t = localStorage.getItem('tema-panel'); if (t === 'claro' || t === 'oscuro') document.documentElement.dataset.tema = t; } catch (e) {}</script>
   <script src="/estaticos/panel.js?v={{ version_estaticos }}" defer></script>
 </head>

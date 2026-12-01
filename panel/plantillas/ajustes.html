@@ -16,6 +16,9 @@
 {% if guardado %}
 <div class="aviso aviso-verde" role="status">{{ c.icono('check') }}<div><h2>Guardado</h2><p>El bot lo usará en su siguiente vuelta.</p></div></div>
 {% endif %}
+{% if aviso %}
+<div class="aviso aviso-ambar" role="status">{{ c.icono('alerta') }}<div><h2>Ojo con el enlace</h2><p>{{ aviso }}</p></div></div>
+{% endif %}
 
 <form method="post" action="/ajustes" class="ajustes" data-vigilar>
   <section class="tarjeta" aria-labelledby="t-responder">
@@ -24,6 +27,15 @@
       <label for="landing-url">Enlace de tu página (landing)</label>
       <input id="landing-url" type="url" name="landing" value="{{ cfg.landing }}" placeholder="https://academia.com/clase-gratis" inputmode="url">
       <p class="ayuda">La página a la que el bot manda a cada persona. Va dentro del mensaje privado, en el lugar de <code>{landing}</code>. No uses acortadores de enlaces: Meta los marca rápido.</p>
+    </div>
+    <div class="campo">
+      <label for="utm-campaign">Campaña (para medir las visitas, opcional)</label>
+      <input id="utm-campaign" class="corto" name="utm_campaign" value="{{ (cfg.utm or {}).get('utm_campaign', '') }}" placeholder="bot" maxlength="60" autocomplete="off">
+      <p class="ayuda">Se añade al enlace como <code>utm_campaign</code>, junto a <code>utm_source</code> (abajo), <code>utm_medium=dm</code> y la publicación (<code>utm_content</code>), para ver en tus estadísticas cuántas visitas trae el bot. Ejemplo: <code class="pequena">{{ ejemplo_utm }}</code></p>
+    </div>
+    <div class="campo">
+      <label for="utm-source">Origen (utm_source)</label>
+      <input id="utm-source" class="corto" name="utm_source" value="{{ (cfg.utm or {}).get('utm_source', 'facebook') }}" placeholder="facebook" maxlength="60" autocomplete="off">
     </div>
     <div class="campo">
       <label for="tope">Máximo de mensajes privados al día</label>
@@ -75,9 +87,9 @@
         <span>Modo de prueba<span class="ayuda">El bot solo escribe a los usuarios de prueba de abajo. Al resto le apunta en el Registro lo que habría enviado, sin escribirle.</span></span></label>
     </div>
     <div class="campo">
-      <label for="usuarios-prueba">Usuarios de prueba</label>
-      <textarea id="usuarios-prueba" name="usuarios_prueba" rows="3" placeholder="Nombre Apellido">{{ cfg.usuarios_prueba | join('\n') }}</textarea>
-      <p class="ayuda">Uno por línea: el nombre de Facebook o su número de usuario.</p>
+      <label for="usuarios-prueba">Usuarios de prueba (id de Facebook)</label>
+      <textarea id="usuarios-prueba" name="usuarios_prueba" rows="3" placeholder="7712345678901234" inputmode="numeric" spellcheck="false">{{ cfg.usuarios_prueba | join('\n') }}</textarea>
+      <p class="ayuda">Uno por línea: el <strong>id de Facebook</strong> de cada cuenta de prueba (un número largo), no su nombre: dos personas pueden llamarse igual. Para saberlo, comenta una vez con esa cuenta en una publicación de la Página y míralo en el <a href="/registro">Registro</a> («id de Facebook», en el detalle del comentario). Cópialo aquí y guarda.</p>
     </div>
   </section>
 

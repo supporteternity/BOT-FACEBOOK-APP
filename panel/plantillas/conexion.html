@@ -2,26 +2,100 @@
 {% import "_comun.html" as c with context %}
 {% block titulo %}Conexión{% endblock %}
 {% block contenido %}
-{#- Esqueleto de la fase 1: la fase 3 la rehace (comprobar token, suscribir webhook, guardar token). -#}
 <div class="estrecho-ajustes">
 <div class="encabezado">
   <div>
     <h1>Conexión con la Página</h1>
-    <p>La Página de Facebook con la que el bot contesta a los comentarios. La conecta soporte.</p>
+    <p>La Página de Facebook con la que el bot contesta a los comentarios, y los datos de la app de Meta. Lo configura soporte.</p>
   </div>
 </div>
 
-<section class="tarjeta cuenta-tarjeta" aria-labelledby="t-pagina">
+{% if error %}
+<div class="aviso aviso-rojo" role="alert">{{ c.icono('alerta') }}<div><h2>Algo no funciona</h2><p>{{ error }}</p></div></div>
+{% endif %}
+{% if resultado %}
+<div class="aviso aviso-verde" role="status">{{ c.icono('check') }}<div><h2>Hecho</h2><p>{{ resultado }}</p></div></div>
+{% endif %}
+{% if modo == 'token_invalido' %}
+<div class="aviso aviso-rojo">{{ c.icono('alerta') }}<div><h2>El bot está parado: Meta dice que el token no vale</h2>
+  <p>Genera un token nuevo de la Página en la app de Meta y pégalo abajo, en «Token de la Página». Al guardarlo se comprueba y, si funciona, el bot sigue solo.</p></div></div>
+{% endif %}
+
+<section class="tarjeta" aria-labelledby="t-pagina">
+  <h2 id="t-pagina">
+    {% if conectada %}<span class="etiqueta tono-verde">Conectada</span> <span>Página {{ page_id }}</span>
+    {% else %}<span class="etiqueta tono-ambar">Sin conectar</span>{% endif %}
+  </h2>
   {% if conectada %}
-  <h2 id="t-pagina"><span class="etiqueta tono-verde">Conectada</span> <span>Página {{ page_id }}</span></h2>
+  <dl class="salud" style="margin-top: 12px">
+    <div><dt>Page ID</dt><dd>{{ page_id }}</dd></div>
+    <div><dt>Token de la Página</dt><dd>{% if token_fin %}Guardado, termina en …{{ token_fin }}{% else %}Guardado{% endif %}</dd></div>
+    <div class="{{ 'mal' if token and not token.ok }}"><dt>Última comprobación</dt><dd>{% if not token %}Sin comprobar{% elif token.ok %}Funciona · hace {{ token.hace }}{% else %}No funciona · hace {{ token.hace }}{% endif %}</dd></div>
+    <div><dt>Versión de la API de Meta</dt><dd>{{ graph_version }}</dd></div>
+  </dl>
+  {% if token and not token.ok %}<p class="texto-error pequena" style="margin-top: 8px">{{ c.icono('alerta') }}<span>{{ token.detalle }}</span></p>{% endif %}
+  {% if token and token.ok %}<p class="tenue pequena" style="margin-top: 8px">{{ token.detalle }}</p>{% endif %}
+  <div class="conexion-botones">
+    <form method="post" action="/conexion/comprobar"><button class="secundario" data-ocupado="Comprobando…">{{ c.icono('check') }}<span>Comprobar token</span></button></form>
+    <form method="post" action="/conexion/suscribir"><button class="secundario" data-ocupado="Suscribiendo…">{{ c.icono('conexion') }}<span>Suscribir la Página al webhook</span></button></form>
+  </div>
   {% else %}
-  <h2 id="t-pagina"><span class="etiqueta tono-ambar">Sin conectar</span></h2>
-  <p class="tenue">El bot todavía no tiene ninguna Página. No hace nada hasta que soporte la conecte.</p>
+  <p class="tenue">El bot todavía no tiene ninguna Página. No hace nada hasta que se guarden abajo el Page ID y el token de la Página.</p>
   {% endif %}
 </section>
 
+<section class="tarjeta" aria-labelledby="t-webhook">
+  <h2 id="t-webhook">Datos para la app de Meta</h2>
+  <p class="tenue">En la app de Meta: Webhooks › Página › «Editar suscripción». Copia estos dos datos y suscribe los campos <code>feed</code> y <code>messages</code>.</p>
+  <div class="campo">
+    <p class="etiqueta-campo"><strong>URL de devolución de llamada (callback)</strong></p>
+    {% if callback %}
+    <div class="copiar-campo"><code>{{ callback }}</code></div>
+    {% else %}
+    <p class="texto-error pequena">{{ c.icono('alerta') }}<span>Falta el dominio del panel (PANEL_DOMINIO en el archivo .env del servidor). Sin él, Meta no sabe adónde mandar los avisos.</span></p>
+    {% endif %}
+  </div>
+  <div class="campo">
+    <p class="etiqueta-campo"><strong>Token de verificación (verify token)</strong></p>
+    {% if verify_token %}
+    <div class="copiar-campo"><code>{{ verify_token }}</code></div>
+    <p class="ayuda">Solo sirve para que Meta compruebe que la URL es vuestra. Se cambia abajo.</p>
+    {% else %}
+    <p class="ayuda">Todavía no hay. Al pulsar «Guardar» abajo se crea uno al azar (o escribe el tuyo).</p>
+    {% endif %}
+  </div>
+</section>
+
+<form method="post" action="/conexion" class="tarjeta ajustes" aria-labelledby="t-datos" autocomplete="off" data-vigilar>
+  <h2 id="t-datos">{{ 'Cambiar los datos de la Página' if conectada else 'Conectar la Página' }}</h2>
+  <p class="tenue">Lo que dejes vacío no se cambia. Los tokens y la clave secreta nunca se enseñan enteros.</p>
+  <div class="campo">
+    <label for="page-id">Page ID</label>
+    <input id="page-id" name="page_id" value="{{ page_id }}" inputmode="numeric" placeholder="123456789012345" autocomplete="off">
+    <p class="ayuda">El número de la Página (Página › Información › Transparencia, o en la app de Meta).</p>
+  </div>
+  <div class="campo">
+    <label for="page-token">Token de la Página</label>
+    <input id="page-token" name="page_token" type="password" autocomplete="new-password" spellcheck="false" placeholder="{{ 'Guardado (…' ~ token_fin ~ '). Pega uno nuevo para cambiarlo' if token_fin else 'Pega aquí el token de la Página' }}">
+    <p class="ayuda">El de la Página, que no caduca (se saca de un token de usuario de larga duración). Al guardarlo se comprueba con Meta{% if modo == 'token_invalido' %} y, si funciona, el bot sigue trabajando{% endif %}.</p>
+  </div>
+  <div class="campo">
+    <label for="app-secret">Clave secreta de la app (App Secret)</label>
+    <input id="app-secret" name="app_secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="{{ 'Guardada (…' ~ secreto_fin ~ ')' if secreto_fin else 'App › Configuración › Básica' }}">
+    <p class="ayuda">Con ella el bot comprueba que cada aviso viene de verdad de Meta (la firma).</p>
+  </div>
+  <div class="campo">
+    <label for="verify-token">Token de verificación (opcional)</label>
+    <input id="verify-token" name="verify_token" autocomplete="off" spellcheck="false" placeholder="{{ 'Dejar el actual' if verify_token else 'Vacío = se crea uno al azar' }}">
+  </div>
+  <div class="barra-guardar">
+    <span class="estado-cambios" aria-live="polite"><span class="sin-cambios">Sin cambios pendientes</span><span class="hay-cambios">Tienes cambios sin guardar</span></span>
+    <button data-ocupado="Guardando…">{{ c.icono('check') }}<span>Guardar</span></button>
+  </div>
+</form>
+
 <div class="tarjeta tarjeta-tabla">
-  <div class="tabla-cabeza"><h2>Últimos avisos de Meta</h2></div>
+  <div class="tabla-cabeza"><h2>Últimos avisos de Meta</h2><p class="tenue pequena">Los 20 últimos que llegaron al webhook (se guardan 7 días).</p></div>
   {% if avisos %}
   <table role="table">
     <thead role="rowgroup"><tr role="row"><th scope="col">Cuándo</th><th scope="col">Campo</th><th scope="col">Resumen</th><th scope="col">Firma</th></tr></thead>
@@ -32,7 +106,7 @@
       <td role="cell" data-titulo="Firma">{% if a.firma_ok %}<span class="etiqueta tono-verde">Bien</span>{% else %}<span class="etiqueta tono-rojo">Mal</span>{% endif %}</td></tr>
     {% endfor %}</tbody>
   </table>
-  {% else %}<p class="vacio">Todavía no ha llegado ningún aviso de Meta.</p>{% endif %}
+  {% else %}<p class="vacio">Todavía no ha llegado ningún aviso de Meta. Llegan cuando alguien comenta o escribe a la Página (con la Página suscrita).</p>{% endif %}
 </div>
 </div>
 {% endblock %}

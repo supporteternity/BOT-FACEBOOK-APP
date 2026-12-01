@@ -4,9 +4,16 @@ Lo llama el hilo vigilante del panel cada minuto (el panel sigue vivo aunque el 
 aparte, se lleva un cursor por tabla en `telemetria` (último `eventos.id` y `auditoria.id` enviados): sin internet
 el cursor no avanza y se reenvía después; el servidor descarta los repetidos (instalación + origen + id_local).
 
-Qué sale: los eventos del bot, la auditoría del panel, un latido cada 5 minutos y el resumen diario. Antes de salir se
-quitan los teléfonos y los @usuario de quien comenta pasan a un código (`@#` + 8 caracteres). Nunca salen mensajes,
-comentarios, contraseñas, cookies ni capturas.
+Qué sale: los eventos del bot, la auditoría del panel, un latido cada 5 minutos y el resumen diario. Antes de salir,
+todo el texto pasa por `Anonimizador` (fase 5):
+- los nombres de Facebook («Nombre Apellido», con espacios) y los identificadores (PSID, from.id, comment_id, post_id)
+  que el bot conoce pasan a un código estable `@#` + 8 caracteres (HMAC con una sal propia de la instalación, que
+  nunca sale: el central puede contar sin saber quién es, ni probar nombres o teléfonos para adivinarlo);
+- cualquier otro número largo (6 cifras o más: ids que el bot aún no conocía) también pasa a código;
+- los comentarios y los mensajes que el bot tiene guardados se cambian por «[texto]»;
+- los teléfonos, por «[número]», y los @usuario, por su código.
+Los códigos de error de Meta (code=…, subcode=…, «(100/33)») se dejan a la vista: hacen falta para el diagnóstico.
+Nunca salen mensajes, comentarios, nombres, ids de Facebook, teléfonos, contraseñas ni cookies.
 
 Se activa desde Administración › Salud con la dirección del servidor y un código de alta de un solo uso. La clave que
 devuelve el servidor se guarda en el `.env` (nunca en la base ni en git). Interruptor `telemetria` en la config.
@@ -15,9 +22,11 @@ devuelve el servidor se guarda en el `.env` (nunca en la base ni en git). Interr
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import logging
 import re
+import secrets
 import sqlite3
 import urllib.error
 import urllib.request
@@ -38,6 +47,18 @@ HORA_RESUMEN = time(9, 0)  # como el correo de resumen (hora de Utah)
 TIEMPO = 15  # segundos de espera por petición
 PRODUCTO = "facebook"  # para distinguir en el central las instalaciones de Facebook de las de TikTok
 _USUARIO = re.compile(r"@([\w.]+)")
+# Modos del latido (CONTRATOS §5). Lo que no sea uno de estos se traduce (TikTok, «apagado» del panel…).
+MODOS = ("activo", "pausado", "parado_revision", "token_invalido", "limite_meta")
+_MODO_EQUIVALENTE = {"apagado": "pausado", "frenado": "limite_meta", "sesion_cerrada": "token_invalido"}
+# Códigos de error de Meta que se dejan a la vista (si no, el subcódigo de 7 cifras parecería un teléfono).
+_CODIGOS_META = re.compile(r"\b(?:status|code|subcode)=\d+|\(\d{1,6}/\d{1,8}\)")
+# Palabras de un nombre: letras, números, guion, apóstrofo y puntos internos («J.R.», «ana.lopez»).
+_PALABRA = re.compile(r"[\w'’-]+(?:\.[\w'’-]+)*")
+# Identificadores de Facebook: 6 cifras o más, o «123_456» (post_id, comment_id).
+_ID = re.compile(r"(?<![\w])\d+_\d+(?:_\d+)*(?![\w])|(?<![\w#])\d{6,}(?![\w])")
+MAX_PALABRAS_NOMBRE = 5
+MIN_TEXTO = 6  # comentarios y mensajes más cortos no se buscan (serían palabras sueltas como «info»)
+DIAS_TEXTOS = 30  # comentarios y mensajes que se buscan en lo que sale (los eventos que salen son de estos días)
 
 
 class ErrorCentral(RuntimeError):
@@ -146,39 +167,150 @@ def desconectar(conn: sqlite3.Connection) -> None:
 # ---------------------------------------------------------------- qué se envía
 
 
-def anonimo(texto: str | None, cuenta: str) -> str:
-    """Sin teléfonos y con los @usuario de quien comenta cambiados por un código estable (la cuenta propia se ve)."""
-    propia = cuenta.strip().lstrip("@").lower()
-
-    def cambiar(m: re.Match) -> str:
-        nombre = m.group(1).rstrip(".").lower()
-        if nombre == propia:
-            return m.group(0)
-        return "@#" + hashlib.sha256(nombre.encode()).hexdigest()[:8]
-    return _USUARIO.sub(cambiar, alertas.sin_telefonos(texto or ""))
+def _normal(nombre: str) -> str:
+    """«  Ana  López » → «ana lópez» (las mismas palabras que se buscan en el texto)."""
+    return " ".join(_PALABRA.findall(str(nombre).lstrip("@"))).lower()
 
 
-def _anon_datos(valor, cuenta: str):
-    if isinstance(valor, str):
-        return anonimo(valor, cuenta)
-    if isinstance(valor, list):
-        return [_anon_datos(v, cuenta) for v in valor]
-    if isinstance(valor, dict):
-        return {k: _anon_datos(v, cuenta) for k, v in valor.items()}
-    return valor
+class Anonimizador:
+    """Quita de un texto lo que identifica a una persona (ver la cabecera del módulo). `nombres`: nombres de Facebook e
+    identificadores que el bot conoce; `textos`: comentarios y mensajes guardados; `sal`: secreta de la instalación."""
+
+    def __init__(self, sal: str = "", nombres=(), textos=()):
+        self.sal = sal.encode()
+        self.nombres = {n for n in (_normal(x) for x in nombres if x) if len(n) >= 3}
+        self.textos = sorted({t.strip() for t in textos if t and len(t.strip()) >= MIN_TEXTO}, key=len, reverse=True)
+
+    def codigo(self, valor: str) -> str:
+        valor = valor.lower()
+        if self.sal:
+            return "@#" + hmac.new(self.sal, valor.encode(), hashlib.sha256).hexdigest()[:8]
+        return "@#" + hashlib.sha256(valor.encode()).hexdigest()[:8]
+
+    def _sin_textos(self, texto: str) -> str:
+        for t in self.textos:
+            if t in texto:
+                texto = texto.replace(t, "[texto]")
+                continue
+            if len(t) > 30 and (pos := texto.find(t[:30])) >= 0:  # el comentario recortado: hasta donde coincida
+                fin = pos + 30
+                while fin < len(texto) and fin - pos < len(t) and texto[fin] == t[fin - pos]:
+                    fin += 1
+                texto = texto[:pos] + "[texto]" + texto[fin:]
+        return texto
+
+    def _sin_nombres(self, texto: str) -> str:
+        if not self.nombres:
+            return texto
+        fichas = list(_PALABRA.finditer(texto))
+        trozos, ultimo, i = [], 0, 0
+        while i < len(fichas):
+            for n in range(min(MAX_PALABRAS_NOMBRE, len(fichas) - i), 0, -1):
+                candidato = " ".join(f.group(0) for f in fichas[i:i + n]).lower()
+                if candidato in self.nombres:
+                    trozos += [texto[ultimo:fichas[i].start()], self.codigo(candidato)]
+                    ultimo, i = fichas[i + n - 1].end(), i + n
+                    break
+            else:
+                i += 1
+        return "".join(trozos) + texto[ultimo:]
+
+    def __call__(self, texto: str | None, cuenta: str = "") -> str:
+        texto = texto or ""
+        guardados: list[str] = []
+
+        def apartar(m: re.Match) -> str:
+            guardados.append(m.group(0))
+            return f"\x00{len(guardados) - 1}\x00"
+
+        texto = _CODIGOS_META.sub(apartar, texto)
+        texto = self._sin_textos(texto)
+        texto = self._sin_nombres(texto)
+        texto = _ID.sub(lambda m: self.codigo(m.group(0)), texto)
+        texto = alertas.sin_telefonos(texto)
+        propia = cuenta.strip().lstrip("@").lower()
+
+        def cambiar(m: re.Match) -> str:
+            nombre = m.group(1).rstrip(".").lower()
+            if nombre == propia or m.group(0).startswith("@#"):
+                return m.group(0)
+            return self.codigo(nombre)
+        texto = _USUARIO.sub(cambiar, texto)
+        return re.sub("\x00(\\d+)\x00", lambda m: guardados[int(m.group(1))], texto)
+
+    def datos(self, valor):
+        if isinstance(valor, str):
+            return self(valor)
+        if isinstance(valor, list):
+            return [self.datos(v) for v in valor]
+        if isinstance(valor, dict):
+            return {k: self.datos(v) for k, v in valor.items()}
+        return valor
+
+
+def _sal(conn: sqlite3.Connection) -> str:
+    """Sal secreta de esta instalación para los códigos (se crea una vez; nunca sale de aquí)."""
+    sal = _leer(conn, "sal")
+    if not sal:
+        sal = secrets.token_hex(16)
+        _guardar(conn, {"sal": sal})
+    return sal
+
+
+def anonimizador(conn: sqlite3.Connection, ahora: datetime | None = None) -> Anonimizador:
+    """Con lo que el bot sabe de las personas: nombres e ids (contactos, comentarios, leads, mensajes, usuarios de
+    prueba y cuentas del equipo) y los comentarios y mensajes de los últimos DIAS_TEXTOS días."""
+    nombres: set[str] = set()
+    consultas = ("SELECT user_id, usuario, nombre FROM contactos",
+                 "SELECT id, user_id, nombre FROM comentarios",
+                 "SELECT user_id, usuario, nombre FROM leads",
+                 "SELECT DISTINCT user_id, NULL, NULL FROM mensajes",
+                 "SELECT id, NULL, NULL FROM publicaciones")
+    for sql in consultas:
+        for fila in conn.execute(sql):
+            nombres.update(str(v) for v in fila if v)
+    for clave in ("usuarios_prueba", "cuentas_equipo"):
+        nombres.update(str(v) for v in (config.leer(conn, clave) or []))
+    desde = iso((ahora or datetime.now(ZONA)) - timedelta(days=DIAS_TEXTOS))
+    textos = [f[0] for f in conn.execute("SELECT texto FROM comentarios WHERE recibido_en >= ?", (desde,))]
+    textos += [f[0] for f in conn.execute("SELECT texto FROM mensajes WHERE creado_en >= ?", (desde,))]
+    textos += [f[0] for f in conn.execute("SELECT telefono FROM leads WHERE telefono IS NOT NULL")]
+    return Anonimizador(_sal(conn), nombres, textos)
+
+
+_POR_DEFECTO = Anonimizador()
+
+
+def anonimo(texto: str | None, cuenta: str, an: Anonimizador | None = None) -> str:
+    """Sin teléfonos ni números largos, y con los @usuario (y, con `an`, los nombres e ids conocidos) cambiados por un
+    código estable (la cuenta propia se ve)."""
+    return (an or _POR_DEFECTO)(texto, cuenta)
+
+
+def _anon_datos(valor, cuenta: str, an: Anonimizador | None = None):
+    return (an or _POR_DEFECTO).datos(valor)
+
+
+def modo_latido(modo: str | None, apagado: bool = False) -> str:
+    """El modo que entiende el central (CONTRATOS §5): activo, pausado, parado_revision, token_invalido o limite_meta.
+    Uno desconocido sale como parado_revision (mejor que alguien lo mire que darlo por bueno)."""
+    if apagado:
+        return "pausado"
+    modo = _MODO_EQUIVALENTE.get(modo or "", modo or "")
+    return modo if modo in MODOS else "parado_revision"
 
 
 def _datos_evento(e: sqlite3.Row) -> dict:
     return {"nombre": admin.nombre_evento(e["tipo"]), "con_captura": bool(e["captura"])}
 
 
-def _del_bot(conn: sqlite3.Connection, desde: int, cuenta: str) -> list[dict]:
+def _del_bot(conn: sqlite3.Connection, desde: int, cuenta: str, an: Anonimizador | None = None) -> list[dict]:
     return [{"origen": "bot", "id_local": e["id"], "tipo": e["tipo"], "nivel": admin.nivel_evento(e["tipo"]),
-             "detalle": anonimo(e["detalle"], cuenta)[:1000], "creado_en": e["creado_en"], "datos": _datos_evento(e)}
+             "detalle": anonimo(e["detalle"], cuenta, an)[:1000], "creado_en": e["creado_en"], "datos": _datos_evento(e)}
             for e in conn.execute("SELECT * FROM eventos WHERE id > ? ORDER BY id LIMIT ?", (desde, LOTE))]
 
 
-def _del_panel(conn: sqlite3.Connection, desde: int, cuenta: str) -> list[dict]:
+def _del_panel(conn: sqlite3.Connection, desde: int, cuenta: str, an: Anonimizador | None = None) -> list[dict]:
     filas = []
     for a in conn.execute("SELECT * FROM auditoria WHERE id > ? ORDER BY id LIMIT ?", (desde, LOTE)):
         try:
@@ -188,18 +320,22 @@ def _del_panel(conn: sqlite3.Connection, desde: int, cuenta: str) -> list[dict]:
         filas.append({
             "origen": "panel", "id_local": a["id"], "tipo": a["accion"],
             "nivel": "aviso" if admin._PANEL_AVISO.match(a["accion"]) else "info",
-            "detalle": anonimo(admin._datos_legibles(a["datos"]), cuenta)[:1000], "creado_en": a["creado_en"],
-            "datos": {"usuario": a["usuario"], "rol": a["rol"], "ruta": anonimo(a["ruta"], cuenta),
-                      "objeto": anonimo(a["objeto"], cuenta) if a["objeto"] else None,
-                      "cambios": _anon_datos(cambios, cuenta)}})
+            "detalle": anonimo(admin._datos_legibles(a["datos"]), cuenta, an)[:1000], "creado_en": a["creado_en"],
+            "datos": {"usuario": a["usuario"], "rol": a["rol"], "ruta": anonimo(a["ruta"], cuenta, an),
+                      "objeto": anonimo(a["objeto"], cuenta, an) if a["objeto"] else None,
+                      "cambios": _anon_datos(cambios, cuenta, an)}})
     return filas
 
 
-def _latido(conn: sqlite3.Connection, ahora: datetime) -> dict:
+def _latido(conn: sqlite3.Connection, ahora: datetime, an: Anonimizador | None = None) -> dict:
     s = admin.salud(conn, ahora)
+    mensaje = anonimo(s["mensaje"], "", an)[:300]
+    apagado = bool(config.leer(conn, "apagado"))
     return {"origen": "latido", "id_local": int(ahora.timestamp() // 60), "tipo": "latido", "nivel": "info",
-            "detalle": s["mensaje"][:300], "creado_en": iso(ahora),
-            "datos": {"modo": s["modo"], "mensaje": s["mensaje"][:300], "ultimo_latido_bot": s["latido"],
+            "detalle": mensaje, "creado_en": iso(ahora),
+            "datos": {"modo": modo_latido(s["modo"], apagado), "apagado": apagado,
+                      "pausa_pedida": bool(config.leer(conn, "orden_pausa")),
+                      "mensaje": mensaje, "ultimo_latido_bot": s["latido"],
                       "sin_latido_bot": s["sin_latido"], "frenado_hasta": s["frenado_hasta"],
                       "nivel_ritmo": s["nivel_ritmo"], "cola": s["cola"], "dm_24h": s["dm_24h"],
                       "acciones_24h": s["acciones_24h"], "errores_24h": s["errores_24h"],
@@ -208,14 +344,14 @@ def _latido(conn: sqlite3.Connection, ahora: datetime) -> dict:
                       "poco_disco": s["poco_disco"]}}
 
 
-def _resumen(conn: sqlite3.Connection, ahora: datetime, cuenta: str) -> dict | None:
+def _resumen(conn: sqlite3.Connection, ahora: datetime, cuenta: str, an: Anonimizador | None = None) -> dict | None:
     local = ahora.astimezone(ZONA)
     dia = local.date().isoformat()
     if local.time() < HORA_RESUMEN or _leer(conn, "resumen_dia") == dia:
         return None
     asunto, cuerpo = alertas.texto_resumen(conn, ahora)
     return {"origen": "resumen", "id_local": int(local.date().strftime("%Y%m%d")), "tipo": "resumen", "nivel": "info",
-            "detalle": anonimo(asunto, cuenta), "creado_en": iso(ahora), "datos": {"texto": anonimo(cuerpo, cuenta)}}
+            "detalle": anonimo(asunto, cuenta, an), "creado_en": iso(ahora), "datos": {"texto": anonimo(cuerpo, cuenta, an)}}
 
 
 # ---------------------------------------------------------------- envío
@@ -229,11 +365,12 @@ def enviar_si_toca(conn: sqlite3.Connection, ahora: datetime) -> dict | None:
     url, clave, instalacion = datos
     cuenta = ""  # en Facebook no hay @cuenta propia que dejar a la vista
     cur_eventos, cur_auditoria = int(_leer(conn, "eventos", "0")), int(_leer(conn, "auditoria", "0"))
-    lote = _del_bot(conn, cur_eventos, cuenta) + _del_panel(conn, cur_auditoria, cuenta)
+    an = anonimizador(conn, ahora)  # fase 5: nombres e ids de Facebook, comentarios y mensajes fuera
+    lote = _del_bot(conn, cur_eventos, cuenta, an) + _del_panel(conn, cur_auditoria, cuenta, an)
     ultimo_latido = _leer(conn, "ultimo_latido")
     if not ultimo_latido or ahora - datetime.fromisoformat(ultimo_latido) >= CADA_LATIDO:
-        lote.append(_latido(conn, ahora))
-    resumen = _resumen(conn, ahora, cuenta)
+        lote.append(_latido(conn, ahora, an))
+    resumen = _resumen(conn, ahora, cuenta, an)
     if resumen:
         lote.append(resumen)
     if not lote:

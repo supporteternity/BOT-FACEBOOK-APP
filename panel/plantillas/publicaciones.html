@@ -2,27 +2,44 @@
 {% import "_comun.html" as c with context %}
 {% block titulo %}Publicaciones{% endblock %}
 {% block contenido %}
-{#- Esqueleto de la fase 1: la fase 3 la rehace (DMs, fallos e interruptor «activa»). -#}
 <div class="encabezado">
   <div>
     <h1>Publicaciones</h1>
-    <p>Las publicaciones y reels de la Página donde alguien ha comentado.</p>
+    <p>Las publicaciones y reels de la Página donde alguien ha comentado, con lo que hizo el bot en cada una. Si desactivas una, el bot deja de atender sus comentarios nuevos.</p>
   </div>
 </div>
+
+{% if hecho %}
+<p class="aviso aviso-verde" role="status">{{ c.icono('check') }}<span>{% if hecho == 'activada' %}Publicación activada: el bot vuelve a atender sus comentarios nuevos.{% else %}Publicación desactivada: el bot no atenderá sus comentarios nuevos.{% endif %}</span></p>
+{% endif %}
 
 <div class="tarjeta tarjeta-tabla">
   {% if filas %}
   <table role="table" class="tabla-publicaciones">
     <thead role="rowgroup">
-      <tr role="row"><th role="columnheader" scope="col">Publicación</th><th role="columnheader" scope="col">Activa</th><th role="columnheader" scope="col">Comentarios</th></tr>
+      <tr role="row"><th role="columnheader" scope="col">Publicación</th><th role="columnheader" scope="col">Comentarios</th><th role="columnheader" scope="col">Qué hizo el bot</th><th role="columnheader" scope="col">Activa</th></tr>
     </thead>
     <tbody role="rowgroup">
     {% for p in filas %}
     <tr role="row">
-      <td role="cell" class="col-usuario" data-titulo="Publicación"><a href="{{ p.enlace or 'https://www.facebook.com/' ~ p.id }}" target="_blank" rel="noopener">{{ c.icono('publicaciones') }}<span>{{ 'Reel' if p.tipo == 'reel' else 'Publicación' }} …{{ p.id[-6:] }}</span></a>
+      <td role="cell" class="col-usuario" data-titulo="Publicación"><a href="{{ p.enlace or 'https://www.facebook.com/' ~ p.id }}" target="_blank" rel="noopener noreferrer">{{ c.icono('publicaciones') }}<span>{{ 'Reel' if p.tipo == 'reel' else 'Publicación' }} …{{ p.id[-6:] }}</span></a>
         <br><span class="tenue pequena">Primer comentario: {{ p.primera_vez | local }}</span></td>
-      <td role="cell" data-titulo="Activa">{% if p.activa %}<span class="etiqueta tono-verde">Activa</span>{% else %}<span class="etiqueta tono-gris">El bot no la atiende</span>{% endif %}</td>
       <td role="cell" data-titulo="Comentarios" class="col-numero"><strong>{{ p.comentarios }}</strong> <span class="tenue">{{ 'comentario' if p.comentarios == 1 else 'comentarios' }}</span></td>
+      <td role="cell" data-titulo="Qué hizo el bot"><span class="cifras-publicacion">
+        <span class="etiqueta tono-verde" title="Mensaje privado y respuesta pública">{{ p.completados }} {{ 'hecho' if p.completados == 1 else 'hechos' }}</span>
+        {% if p.alternativos %}<span class="etiqueta tono-ambar" title="No se le pudo escribir por privado: se contestó en público">{{ p.alternativos }} sin privado</span>{% endif %}
+        {% if p.fallidos %}<a class="etiqueta tono-rojo" href="/registro?estado=fallido">{{ p.fallidos }} {{ 'fallido' if p.fallidos == 1 else 'fallidos' }}</a>{% endif %}
+        {% if p.en_cola %}<span class="etiqueta tono-azul">{{ p.en_cola }} en curso</span>{% endif %}
+      </span></td>
+      <td role="cell" data-titulo="Activa">
+        <form method="post" action="/publicaciones/{{ p.id | urlencode }}/activa" class="form-interruptor">
+          <input type="hidden" name="activa" value="{{ '0' if p.activa else '1' }}">
+          {% if p.activa %}<span class="etiqueta tono-verde">Activa</span>
+          <button class="secundario" data-ocupado="Guardando…" aria-label="Desactivar la publicación …{{ p.id[-6:] }}">{{ c.icono('pausa') }}<span>Desactivar</span></button>
+          {% else %}<span class="etiqueta tono-gris">El bot no la atiende</span>
+          <button class="secundario" data-ocupado="Guardando…" aria-label="Activar la publicación …{{ p.id[-6:] }}">{{ c.icono('play') }}<span>Activar</span></button>{% endif %}
+        </form>
+      </td>
     </tr>
     {% endfor %}
     </tbody>

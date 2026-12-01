@@ -1,0 +1,29 @@
+{% extends "base_publica.html" %}
+{% import "_legal.html" as l %}
+{% block titulo %}Términos{% endblock %}
+{% block contenido %}
+<h1>Términos del servicio</h1>
+<p class="legal-entradilla">Las condiciones del asistente automático de la Página de Facebook de {{ nombre_legal }}.</p>
+
+<h2>Qué hace el asistente</h2>
+<p>Cuando comentas en una publicación o un reel de nuestra Página, un asistente automático puede mandarte por Messenger la información que pediste (con un enlace a nuestra página web) y contestar a tu comentario. Lo hace una sola vez por persona y publicación.</p>
+
+<h2>Lo que no hace</h2>
+<ul>
+  <li>No es una persona: si necesitas hablar con alguien, escríbenos por Messenger o deja tu teléfono y te contactará el equipo.</li>
+  <li>No garantiza una respuesta: Meta puede no dejar enviar el mensaje (por ejemplo, si no aceptas mensajes de Páginas o si pasaron más de 7 días desde tu comentario).</li>
+  <li>La información que manda es orientativa. Las condiciones de cualquier programa o servicio son las que figuren en nuestra página web y en lo que firmes con nosotros.</li>
+</ul>
+
+<h2>Uso de Facebook y Messenger</h2>
+<p>El uso de Facebook y Messenger se rige por las condiciones de Meta. Puedes dejar de recibir mensajes de nuestra Página en cualquier momento desde Messenger (bloquear o silenciar la conversación).</p>
+
+<h2>Tus datos</h2>
+<p>Lo que guardamos y para qué está en la <a href="/privacidad">Política de privacidad</a>. Para pedir que lo borremos: <a href="/borrado-datos">Borrado de datos</a>.</p>
+
+<h2>Cambios</h2>
+<p>Podemos actualizar estos términos. La fecha de la última versión está al final de esta página.</p>
+
+<h2>Contacto</h2>
+<p>{{ nombre_legal }}: {{ l.contacto_html(contacto) }}.</p>
+{% endblock %}

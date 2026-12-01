@@ -333,7 +333,8 @@ def test_sin_senal_del_bot_en_10_min_avisa_que_no_responde(cliente, conn):
     with conn:
         conn.execute("UPDATE estado_bot SET ultimo_latido = ? WHERE id = 1", (iso(ahora - timedelta(minutes=2)),))
     html = cliente.get("/").text
-    assert "El bot no responde" not in html and "Trabajando" in html
+    # sin la Página ni el correo no dice «Trabajando» sino que le falta configurar (fase 3)
+    assert "El bot no responde" not in html and "Le falta algo para trabajar" in html
 
 
 def test_tras_reanudar_no_dice_en_pausa_aunque_el_bot_aun_no_haya_dado_la_vuelta(cliente, conn):
@@ -433,12 +434,13 @@ def test_ajustes_cambiar_el_modo_de_prueba_queda_apuntado(cliente, conn):
 
 def test_conexion_y_publicaciones_esqueleto(cliente, conn):
     assert "Sin conectar" in cliente.get("/conexion").text
-    config.guardar_secretos({"META_PAGE_ID": "111222333", "META_PAGE_TOKEN": "tok"})
+    config.guardar_secretos({"META_PAGE_ID": "111222333", "META_PAGE_TOKEN": "EAAGsecretodelapagina9876"})
     with conn:
         conn.execute("INSERT INTO avisos_meta (recibido_en, campo, resumen, firma_ok) VALUES (?, 'feed', 'comentario', 1)",
                      (iso(AHORA),))
     html = cliente.get("/conexion").text
-    assert "Conectada" in html and "111222333" in html and "comentario" in html and "tok" not in html
+    assert "Conectada" in html and "111222333" in html and "comentario" in html
+    assert "EAAGsecreto" not in html and "…9876" in html  # del token solo los 4 últimos
     html = cliente.get("/publicaciones").text
     assert "Publicación …" in html and "<strong>2</strong>" in html
 

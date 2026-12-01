@@ -4,8 +4,16 @@ resumen, PANEL_CONTRASENA en .env).
 El panel y el bot son procesos separados que solo comparten bot.db: lo que se cambia aquí
 (textos, ajustes, pausar/reanudar) lo usa el bot en su siguiente vuelta.
 
-Fase 1 (esqueleto): sigue aceptando solo peticiones locales, como el de TikTok. La seguridad para internet
-(dominio, https, límite por IP), el webhook y las páginas legales llegan en la fase 3 (CONTRATOS.md §7).
+Fase 3: el panel vive en internet, en un VPS detrás de Caddy (HTTPS). Lo que eso cambia (PLAN.md «Seguridad en
+internet», CONTRATOS.md §7):
+- Solo se atienden peticiones dirigidas a PANEL_DOMINIO o a este ordenador (localhost): ni la IP pública ni otro nombre.
+- Un formulario solo vale si sale del propio panel (Origin/Referer https://PANEL_DOMINIO, o http local).
+- Cookie de sesión `secure` con PANEL_HTTPS=1 (además de httponly y samesite=strict).
+- Límite de contraseñas falsas por usuario y también por IP (la IP real la da Caddy en X-Forwarded-For; esa cabecera
+  solo se cree si la petición llega desde 127.0.0.1).
+- Rutas públicas, sin login ni comprobación de origen: /webhook (lo protege su firma), /privacidad, /terminos,
+  /borrado-datos y /salud.
+- Cabeceras de seguridad en todas las respuestas (CSP con nonce para los scripts en línea, X-Frame-Options…).
 """
 
 from __future__ import annotations
@@ -14,7 +22,9 @@ import csv
 import hashlib
 import hmac
 import io
+import ipaddress
 import logging
+import os
 import secrets
 import sqlite3
 import threading
@@ -24,15 +34,16 @@ from time import monotonic
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 import re
 
-from bot import alertas, config, db, textos, usuarios
+from bot import alertas, config, db, textos, usuarios, webhook
 from panel import admin, auditoria, telemetria
 from bot.freno import MODOS_PARADO, MODOS_PERSONA, Freno
+from bot import ritmo
 from bot.ritmo import ZONA, _fecha, iso
 
 log = logging.getLogger("panel")
@@ -44,17 +55,33 @@ plantillas = Jinja2Templates(directory=str(AQUI / "plantillas"))
 plantillas.env.globals["version_estaticos"] = str(max(int(f.stat().st_mtime) for f in (AQUI / "estaticos").rglob("*.*")))
 COOKIE = "panel_bot"
 HOST, PUERTO = config.PANEL_HOST_POR_DEFECTO, config.PANEL_PUERTO_POR_DEFECTO
-# Auditoría 26 nov (hallazgos 10 y 13). El panel solo atiende peticiones dirigidas a este ordenador por su nombre
-# local: una web que haga que su dominio apunte a 127.0.0.1 («DNS rebinding») llega con su nombre y se rechaza.
+# Auditoría 26 nov (hallazgos 10 y 13). El panel solo atiende peticiones dirigidas a su dominio (PANEL_DOMINIO) o a
+# este ordenador por su nombre local: una web que haga que su dominio apunte aquí («DNS rebinding»), o quien llegue
+# por la IP pública, trae otro nombre y se rechaza.
 NOMBRES_LOCALES = {"127.0.0.1", "localhost", "::1"}
+# Quien puede poner X-Forwarded-For: Caddy, en este mismo ordenador.
+PROXIES_CONFIABLES = {"127.0.0.1", "::1"}
 METODOS_SIN_CAMBIOS = {"GET", "HEAD", "OPTIONS"}
-FALLOS_ANTES_DE_ESPERAR = 5  # contraseñas falsas seguidas antes de hacer esperar
+# Rutas públicas (CONTRATOS §7): sin login ni comprobación de origen. /webhook tampoco se apunta en la auditoría.
+RUTAS_PUBLICAS = ("/webhook", "/privacidad", "/terminos", "/borrado-datos", "/salud")
+FALLOS_ANTES_DE_ESPERAR = 5  # contraseñas falsas seguidas (de un usuario) antes de hacer esperar
+# Desde una misma IP: más margen (una oficina con varias personas sale por la misma IP), pero con tope.
+FALLOS_IP_ANTES_DE_ESPERAR = 20
 ESPERA_FALLOS_SEG, ESPERA_FALLOS_MAX_SEG = 60, 900  # 1 min, y se dobla con cada fallo más (máximo 15 min)
 _reloj = monotonic
 # Auditoría 26 nov (hallazgo 19): la sesión del navegador caduca; pasado este tiempo el panel vuelve a pedir la contraseña.
 DIAS_SESION = 30
 
-# Estados de `comentarios.estado` (CONTRATOS.md §2).
+# Estados de `comentarios.estado` (CONTRATOS.md §2), en el orden en que se enseñan en el Registro.
+ESTADOS_COMENTARIO = ("pendiente", "reintentar", "dm_enviado", "completado", "completado_alt", "saltado", "simulado",
+                      "fallido")
+# Eventos con lo último que se sabe del token de la Página (Inicio y Conexión).
+EVENTOS_TOKEN = ("token_ok", "token_error", "meta_token")
+RE_VERIFY = re.compile(r"[A-Za-z0-9_-]{8,100}")
+RE_UTM = re.compile(r"[\w.-]{0,60}")
+# Acortadores de enlaces: Meta los marca rápido (PLAN: el editor los desaconseja).
+ACORTADORES = {"bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "cutt.ly", "is.gd", "rebrand.ly", "shorturl.at",
+               "rb.gy", "t.ly", "tiny.cc", "buff.ly", "s.id", "v.gd", "shorte.st", "bl.ink", "lnkd.in"}
 ESTADOS_FINALES = ("completado", "completado_alt", "saltado", "simulado", "fallido")
 # Comentarios cuya persona aún no ha recibido su mensaje (Inicio: «N personas esperando su mensaje»).
 SIN_MENSAJE = ("pendiente", "reintentar")
@@ -101,6 +128,9 @@ def puede(rol: str, ruta: str) -> bool:
 GMAIL = {"SMTP_HOST": "smtp.gmail.com", "SMTP_PUERTO": "587"}
 RE_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MIN_CONTRASENA = 6
+# Páginas legales: lo que se borra solo a los 180 días (bot/limpieza.py: mensajes, eventos y auditoría).
+DIAS_REGISTROS = 180
+FECHA_TEXTOS_LEGALES = "30 de noviembre de 2026"
 # El bot apunta su latido al empezar cada vuelta (nunca espera más de 60 s entre vueltas, pero una vuelta
 # atendiendo a alguien puede tardar minutos). Más de 10 min sin latido = el bot no está funcionando.
 MIN_SIN_SENAL = 10
@@ -171,34 +201,142 @@ def _celda(valor):
     return texto
 
 
+def _ajuste_web(clave: str) -> str:
+    """PANEL_DOMINIO, PANEL_HTTPS…: del entorno (systemd) o, si no, del .env de la carpeta de datos."""
+    return (os.environ.get(clave) or config.cargar_secretos().get(clave) or "").strip()
+
+
+def dominio() -> str:
+    """El nombre con el que se abre el panel en internet (PANEL_DOMINIO), sin «https://», puerto ni barra."""
+    valor = _ajuste_web("PANEL_DOMINIO").lower()
+    if "//" not in valor:
+        valor = "//" + valor
+    try:
+        return (urlsplit(valor).hostname or "").rstrip(".")
+    except ValueError:
+        return ""
+
+
+def con_https() -> bool:
+    return _ajuste_web("PANEL_HTTPS").lower() in ("1", "true", "si", "sí", "yes")
+
+
+def _nombre_host(host: str) -> str | None:
+    try:
+        return urlsplit(f"//{host}").hostname
+    except ValueError:
+        return None
+
+
 def _host_local(host: str) -> bool:
     """¿La cabecera Host nombra a este ordenador? («127.0.0.1:8766», «localhost», «[::1]:8766»…)"""
-    try:
-        nombre = urlsplit(f"//{host}").hostname
-    except ValueError:
-        return False
-    return nombre in NOMBRES_LOCALES
+    return _nombre_host(host) in NOMBRES_LOCALES
 
 
-def _origen_valido(request: Request) -> bool:
+def _host_permitido(host: str, dominio_: str | None = None) -> bool:
+    """¿La cabecera Host es el dominio del panel (PANEL_DOMINIO) o este ordenador?"""
+    nombre = _nombre_host(host)
+    if nombre in NOMBRES_LOCALES:
+        return True
+    dominio_ = dominio() if dominio_ is None else dominio_
+    return bool(dominio_) and nombre is not None and nombre.rstrip(".") == dominio_
+
+
+def _origen_valido(request: Request, dominio_: str | None = None) -> bool:
     """Un formulario (POST) solo vale si lo envía el propio panel. El navegador dice desde qué página sale
-    (Origin, o si no Referer): tiene que ser esta misma dirección y puerto. Así otra web, o el panel de prueba de
-    otro puerto (para el navegador, «el mismo sitio»), no pueden pulsar botones con la sesión del cliente.
-    Sin ninguna de las dos no es un navegador engañado (los navegadores las mandan en los POST): se deja pasar."""
+    (Origin, o si no Referer). Vale:
+    - https://PANEL_DOMINIO (el panel en internet, detrás de Caddy), o
+    - http:// con la misma dirección y puerto que la petición, y solo si es este ordenador (127.0.0.1, localhost).
+    Así otra web, o el panel de prueba de otro puerto (para el navegador, «el mismo sitio»), no pueden pulsar botones
+    con la sesión del cliente. Sin ninguna de las dos no es un navegador engañado (los navegadores las mandan en los
+    POST): se deja pasar."""
     origen = request.headers.get("origin") or request.headers.get("referer")
     if not origen:
         return True
     try:
         partes = urlsplit(origen)
+        puerto = partes.port
     except ValueError:
         return False
-    return partes.scheme == "http" and partes.netloc.lower() == request.headers.get("host", "").lower()
+    dominio_ = dominio() if dominio_ is None else dominio_
+    if partes.scheme == "https" and dominio_ and (partes.hostname or "") == dominio_ and puerto in (None, 443):
+        return True
+    host = request.headers.get("host", "").lower()
+    return partes.scheme == "http" and partes.netloc.lower() == host and _host_local(host)
+
+
+def _es_proxy_confiable(ip: str | None) -> bool:
+    return ip in PROXIES_CONFIABLES
+
+
+def ip_cliente(request: Request) -> str | None:
+    """La IP de quien hace la petición. Detrás de Caddy (la petición llega desde 127.0.0.1) es la de X-Forwarded-For:
+    la más a la derecha que no sea de un proxy confiable (las de la izquierda las puede inventar cualquiera). Si la
+    petición no llega de 127.0.0.1, esa cabecera no se cree: la escribe quien quiere."""
+    directa = request.client.host if request.client else None
+    reenviada = request.headers.get("x-forwarded-for")
+    if not reenviada or not _es_proxy_confiable(directa):
+        return directa
+    for trozo in reversed([t.strip() for t in reenviada.split(",")]):
+        if not trozo:
+            continue
+        try:
+            ip = str(ipaddress.ip_address(trozo))
+        except ValueError:
+            return directa  # cabecera rara: mejor la dirección real de la conexión
+        if not _es_proxy_confiable(ip):
+            return ip
+    return directa
+
+
+def _es_publica(ruta: str) -> bool:
+    return ruta in RUTAS_PUBLICAS or ruta.startswith("/webhook/")
+
+
+def _csp(nonce: str) -> str:
+    """Solo lo propio del panel. Los scripts en línea (el del modo claro/oscuro, que va en <head> para no parpadear,
+    y el del correo) llevan el nonce de esta respuesta. Los estilos en línea se permiten (atributos style=…)."""
+    return ("default-src 'self'; "
+            f"script-src 'self' 'nonce-{nonce}'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; "
+            "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
 
 def _iguales(a: str, b: str) -> bool:
     """Comparación en tiempo constante que acepta ñ y tildes (con texto, compare_digest solo admite ASCII y daba
     error 500: el cliente se quedaba fuera del panel; auditoría 26 nov)."""
     return hmac.compare_digest(a.encode("utf-8", "surrogatepass"), b.encode("utf-8", "surrogatepass"))
+
+
+def _ultimos4(valor: str | None) -> str:
+    """De un secreto solo se enseñan los 4 últimos caracteres (y solo si es largo: si no, nada)."""
+    return valor[-4:] if valor and len(valor) >= 12 else ""
+
+
+def _explicar_error_graph(e: Exception) -> str:
+    """Texto para la persona a partir de un error al hablar con Meta (GraphError, ErrorRed u otro)."""
+    from bot import graph
+
+    if isinstance(e, getattr(graph, "GraphError", ())):
+        try:
+            detalle = e.detalle
+        except Exception:  # noqa: BLE001 — el núcleo aún sin terminar: lo que haya
+            detalle = str(e)
+        try:
+            pista = ("el token no vale o caducó: genera uno nuevo de la Página" if e.token_invalido else
+                     "faltan permisos en la app de Meta (pages_messaging, pages_manage_metadata…)" if e.permisos else "")
+        except Exception:  # noqa: BLE001
+            pista = ""
+        return f"Meta respondió con un error ({detalle})" + (f": {pista}." if pista else ".")
+    if isinstance(e, getattr(graph, "ErrorRed", ())):
+        return f"No se pudo hablar con Meta (sin conexión o no responde): {e}"
+    if isinstance(e, getattr(graph, "SinSecretos", ())):
+        return f"Faltan datos de la Página: {e}. Guárdalos abajo."
+    if isinstance(e, NotImplementedError):
+        return "Esta parte del bot aún no está lista en esta versión."
+    if isinstance(e, (ValueError, KeyError)):
+        return f"Faltan datos de la Página: {e}"
+    return f"No se pudo comprobar ({type(e).__name__}: {e})"
 
 
 def _lineas(texto: str) -> list[str]:
@@ -223,6 +361,8 @@ def _local(iso_texto: str | None) -> str:
 def crear_app() -> FastAPI:
     app = FastAPI(title="Panel Bot Facebook", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/estaticos", StaticFiles(directory=str(AQUI / "estaticos")), name="estaticos")
+    # CONTRATOS §7: el webhook de Meta vive en la misma web (GET de verificación y POST con firma).
+    app.include_router(webhook.router)
     plantillas.env.filters["local"] = _local
 
     def conexion():
@@ -258,7 +398,7 @@ def crear_app() -> FastAPI:
 
     def abrir_sesion(respuesta: Response, u: usuarios.Usuario) -> Response:
         respuesta.set_cookie(COOKIE, _token(clave_sesion(), u.id, u.clave, ahora()), max_age=DIAS_SESION * 86400,
-                             httponly=True, samesite="strict")
+                             httponly=True, samesite="strict", secure=con_https())
         return respuesta
 
     def usuario_de(request: Request, conn: sqlite3.Connection) -> usuarios.Usuario | None:
@@ -271,13 +411,16 @@ def crear_app() -> FastAPI:
         return None
 
     def _ip(request: Request) -> str | None:
-        return request.client.host if request.client else None
+        return ip_cliente(request)
 
     def pagina(request: Request, nombre: str, conn: sqlite3.Connection, codigo: int = 200, **datos) -> HTMLResponse:
         modo_prueba = config.leer(conn, "modo_prueba")
         fila = conn.execute("SELECT modo, ultimo_latido FROM estado_bot WHERE id = 1").fetchone()
         sin_senal = bool(fila) and (not fila[1] or (ahora() - _fecha(fila[1])).total_seconds() > MIN_SIN_SENAL * 60)
-        cabecera = {"modo_bot": ("apagado" if config.leer(conn, "apagado") else fila[0]) if fila else None, "pausado_bot": config.leer(conn, "orden_pausa"),
+        modo_bot = ("apagado" if config.leer(conn, "apagado") else fila[0]) if fila else None
+        if modo_bot == "activo" and falta_configurar(conn):
+            modo_bot = "falta_configurar"  # «Trabajando» no: no puede escribir a nadie hasta completar los pasos
+        cabecera = {"modo_bot": modo_bot, "pausado_bot": config.leer(conn, "orden_pausa"),
                     "sin_senal_bot": sin_senal, "usuario": getattr(request.state, "usuario", None)}
         return plantillas.TemplateResponse(
             request, nombre, {"modo_prueba": modo_prueba, "seccion": nombre.split(".")[0], **cabecera, **datos},
@@ -307,17 +450,23 @@ def crear_app() -> FastAPI:
 
     @app.middleware("http")
     async def exigir_login(request: Request, siguiente):
-        # Antes que nada (también en /entrar y /entrar/crear): dirección local y formularios del propio panel.
-        if not _host_local(request.headers.get("host", "")):
-            apuntar_rechazo(request, 400, "dirección no permitida", "host")
-            return Response(f"Dirección no permitida: abre el panel en http://{HOST}:{PUERTO}", status_code=400,
+        ruta = request.url.path
+        dominio_ = dominio()
+        # Antes que nada (también en /entrar, /entrar/crear y las rutas públicas): el panel solo atiende a su dominio
+        # y a este ordenador. Meta llega al webhook con Host = PANEL_DOMINIO.
+        if not _host_permitido(request.headers.get("host", ""), dominio_):
+            if not ruta.startswith("/webhook"):  # lo que llega al webhook no va a la auditoría
+                apuntar_rechazo(request, 400, "dirección no permitida", "host")
+            donde = f"https://{dominio_}" if dominio_ else f"http://{HOST}:{PUERTO}"
+            return Response(f"Dirección no permitida: abre el panel en {donde}", status_code=400,
                             media_type="text/plain; charset=utf-8")
-        if request.method not in METODOS_SIN_CAMBIOS and not _origen_valido(request):
+        if _es_publica(ruta):  # sin login ni comprobación de origen (CONTRATOS §7); el webhook lo protege su firma
+            return await siguiente(request)
+        if request.method not in METODOS_SIN_CAMBIOS and not _origen_valido(request, dominio_):
             apuntar_rechazo(request, 403, "formulario de otra web",
                             "origin" if request.headers.get("origin") else "referer")
             return Response("Este formulario no viene del panel del bot: no se ha hecho nada.", status_code=403,
                             media_type="text/plain; charset=utf-8")
-        ruta = request.url.path
         if ruta.startswith(("/entrar", "/estaticos")):
             return await siguiente(request)
         conn = db.conectar(hilos=True)
@@ -357,14 +506,34 @@ def crear_app() -> FastAPI:
         finally:
             conn.close()
 
+    @app.middleware("http")
+    async def cabeceras_seguridad(request: Request, siguiente):
+        """Va por fuera de todo (se añade la última): también las respuestas 400/403 llevan estas cabeceras."""
+        nonce = secrets.token_urlsafe(16)
+        request.state.csp_nonce = nonce
+        respuesta = await siguiente(request)
+        h = respuesta.headers
+        h.setdefault("Content-Security-Policy", _csp(nonce))
+        h.setdefault("X-Frame-Options", "DENY")
+        h.setdefault("X-Content-Type-Options", "nosniff")
+        h.setdefault("Referrer-Policy", "same-origin")
+        h.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
+        if not request.url.path.startswith("/estaticos"):
+            h.setdefault("Cache-Control", "no-store")  # páginas con datos de personas: que no se guarden
+        if con_https():
+            h.setdefault("Strict-Transport-Security", "max-age=31536000")
+        return respuesta
+
     # ------------------------------------------------------------ login
 
-    # Contraseñas falsas seguidas (en memoria: el panel es uno y solo escucha en este ordenador). Auditoría 29 nov
-    # (#21): se cuentan por usuario (así los fallos de otro, o de un nombre inventado, no dejan fuera a la dueña) y
-    # con cerrojo, porque /entrar corre en varios hilos a la vez. Por dirección IP no: todo llega desde 127.0.0.1.
-    intentos: dict[str, dict[str, float]] = {}
+    # Contraseñas falsas seguidas (en memoria: el panel es un solo proceso). Auditoría 29 nov (#21): se cuentan por
+    # usuario (así los fallos de otro, o de un nombre inventado, no dejan fuera a la dueña) y con cerrojo, porque
+    # /entrar corre en varios hilos a la vez. Fase 3 (en internet): también por IP, con más margen
+    # (FALLOS_IP_ANTES_DE_ESPERAR), para que nadie pruebe contraseñas de muchos usuarios desde la misma dirección.
+    intentos: dict[tuple[str, str], dict[str, float]] = {}
     cerrojo_intentos = threading.Lock()
-    MAX_CONTADORES = 500  # nombres distintos que se recuerdan (los inventados no pueden llenar la memoria)
+    MAX_CONTADORES = 2000  # contadores que se recuerdan (los nombres inventados no pueden llenar la memoria)
+    UMBRAL = {"usuario": FALLOS_ANTES_DE_ESPERAR, "ip": FALLOS_IP_ANTES_DE_ESPERAR}
 
     def clave_intentos(conn: sqlite3.Connection, usuario: str) -> str:
         """De quién son los intentos: el nombre escrito (sin mayúsculas ni espacios de más). Sin nombre y con un
@@ -375,21 +544,35 @@ def crear_app() -> FastAPI:
             nombre = filas[0]["nombre"] if len(filas) == 1 else ""
         return nombre.casefold()
 
-    def reservar_intento(clave: str, momento: float) -> float:
+    def reservar_intento(claves: list[tuple[str, str]], momento: float) -> float:
         """Apunta el intento ANTES de comprobar la contraseña (como si fuera a fallar), así varios a la vez no se
-        cuelan mientras se comprueba. Devuelve los segundos que quedan de espera (0 = se puede comprobar)."""
+        cuelan mientras se comprueba. `claves`: («usuario», nombre) y («ip», dirección). Devuelve los segundos que
+        quedan de espera (0 = se puede comprobar). Si cualquiera de las dos está esperando, no se comprueba."""
         with cerrojo_intentos:
-            if clave not in intentos and len(intentos) >= MAX_CONTADORES:
+            if any(k not in intentos for k in claves) and len(intentos) >= MAX_CONTADORES:
                 for k in [k for k, v in intentos.items() if v["hasta"] <= momento]:
                     del intentos[k]
-            cuenta_ = intentos.setdefault(clave, {"fallos": 0, "hasta": 0.0})
-            if momento < cuenta_["hasta"]:  # mientras dura la espera no se comprueba ninguna, ni la buena
-                return cuenta_["hasta"] - momento
-            cuenta_["fallos"] += 1
-            if cuenta_["fallos"] >= FALLOS_ANTES_DE_ESPERAR:
-                extra = cuenta_["fallos"] - FALLOS_ANTES_DE_ESPERAR
-                cuenta_["hasta"] = momento + min(ESPERA_FALLOS_SEG * 2 ** min(extra, 10), ESPERA_FALLOS_MAX_SEG)
+            cuentas = [(k, intentos.setdefault(k, {"fallos": 0, "hasta": 0.0})) for k in claves]
+            espera = max((c["hasta"] - momento for _, c in cuentas), default=0.0)
+            if espera > 0:  # mientras dura la espera no se comprueba ninguna, ni la buena
+                return espera
+            for (tipo, _), cuenta_ in cuentas:
+                cuenta_["fallos"] += 1
+                umbral = UMBRAL[tipo]
+                if cuenta_["fallos"] >= umbral:
+                    extra = cuenta_["fallos"] - umbral
+                    cuenta_["hasta"] = momento + min(ESPERA_FALLOS_SEG * 2 ** min(extra, 10), ESPERA_FALLOS_MAX_SEG)
             return 0.0
+
+    def intento_bueno(claves: list[tuple[str, str]]) -> None:
+        """Entró: su usuario vuelve a cero; a la IP solo se le descuenta este intento (entrar bien con un usuario no
+        borra los fallos de esa IP con otros)."""
+        with cerrojo_intentos:
+            for tipo, valor in claves:
+                if tipo == "usuario":
+                    intentos.pop((tipo, valor), None)
+                elif (tipo, valor) in intentos:
+                    intentos[(tipo, valor)]["fallos"] = max(0, intentos[(tipo, valor)]["fallos"] - 1)
 
     @app.get("/entrar", response_class=HTMLResponse)
     def entrar_form(request: Request):
@@ -407,8 +590,11 @@ def crear_app() -> FastAPI:
     def entrar(request: Request, contrasena_form: str = Form(alias="contrasena"), usuario: str = Form(""),
                conn=Depends(conexion)):
         crear = not hay_usuarios()
-        clave = clave_intentos(conn, usuario)
-        espera = reservar_intento(clave, _reloj())
+        claves = [("usuario", clave_intentos(conn, usuario))]
+        ip = _ip(request)
+        if ip:
+            claves.append(("ip", ip))
+        espera = reservar_intento(claves, _reloj())
         if espera:
             segundos = int(espera) + 1
             return plantillas.TemplateResponse(
@@ -423,8 +609,7 @@ def crear_app() -> FastAPI:
             return plantillas.TemplateResponse(request, "entrar.html", {"error": motivo, "crear": crear,
                                                                         "con_usuario": varios_usuarios()},
                                                status_code=401)
-        with cerrojo_intentos:  # entró: su contador vuelve a cero
-            intentos.pop(clave, None)
+        intento_bueno(claves)  # entró: su contador vuelve a cero
         usuarios.apuntar_acceso(conn, u.id, ahora())
         auditoria.registrar(conn, ahora(), usuario=u.nombre, usuario_id=u.id, rol=u.rol, accion_="Entrar al panel",
                             ruta="/entrar", ip=_ip(request))
@@ -436,7 +621,7 @@ def crear_app() -> FastAPI:
         la clave de las sesiones, que es una para todos, y echaba del panel a todos los usuarios. Para cerrarlo en
         todos los navegadores está «Cerrar todas las sesiones» en Usuarios (solo el dueño)."""
         r = RedirectResponse("/entrar", status_code=303)
-        r.delete_cookie(COOKIE, httponly=True, samesite="strict")
+        r.delete_cookie(COOKIE, httponly=True, samesite="strict", secure=con_https())
         return r
 
     @app.post("/entrar/crear")
@@ -459,6 +644,45 @@ def crear_app() -> FastAPI:
         # Inicio: la lista de lo que falta (cuenta, correo, landing, textos)
         return abrir_sesion(RedirectResponse("/", status_code=303), u)
 
+    # ------------------------------------------------------------ páginas públicas (Meta las exige para el modo Live)
+
+    def datos_legales() -> dict:
+        secretos = config.cargar_secretos()
+        return {"nombre_legal": (secretos.get("NOMBRE_LEGAL") or "SALVAJE").strip(),
+                "contacto": (secretos.get("CONTACTO_EMAIL") or "").strip(), "dominio": dominio(),
+                "dias_registros": DIAS_REGISTROS, "actualizado": FECHA_TEXTOS_LEGALES}
+
+    @app.get("/privacidad", response_class=HTMLResponse)
+    def privacidad(request: Request):
+        return plantillas.TemplateResponse(request, "privacidad.html", {**datos_legales(), "seccion": "privacidad"})
+
+    @app.get("/terminos", response_class=HTMLResponse)
+    def terminos(request: Request):
+        return plantillas.TemplateResponse(request, "terminos.html", {**datos_legales(), "seccion": "terminos"})
+
+    @app.get("/borrado-datos", response_class=HTMLResponse)
+    def borrado_datos(request: Request):
+        return plantillas.TemplateResponse(request, "borrado_datos.html", {**datos_legales(), "seccion": "borrado"})
+
+    @app.get("/salud")
+    def salud_publica():
+        """Para vigilar desde fuera (como el /health de hushreply). Sin datos de personas: solo el modo del bot, su
+        último latido y cuándo llegó el último aviso de Meta con firma buena."""
+        try:
+            conn = db.conectar(hilos=True)
+            try:
+                fila = conn.execute("SELECT modo, ultimo_latido FROM estado_bot WHERE id = 1").fetchone()
+                aviso = conn.execute("SELECT MAX(recibido_en) FROM avisos_meta WHERE firma_ok = 1").fetchone()[0]
+                apagado = config.leer(conn, "apagado")
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            log.exception("/salud: no se pudo leer la base")
+            return JSONResponse({"ok": False, "modo": None, "ultimo_latido": None, "ultimo_aviso": None},
+                                status_code=503)
+        return {"ok": True, "modo": "apagado" if apagado else (fila["modo"] if fila else None),
+                "ultimo_latido": fila["ultimo_latido"] if fila else None, "ultimo_aviso": aviso}
+
     # ------------------------------------------------------------ inicio
 
     def resumen(conn: sqlite3.Connection, momento: datetime) -> dict:
@@ -474,10 +698,24 @@ def crear_app() -> FastAPI:
         def contar(sql: str) -> int:
             return conn.execute(sql, (medianoche,)).fetchone()[0]
 
+        por_estado = {e: n for e, n in conn.execute(
+            "SELECT estado, COUNT(*) FROM comentarios WHERE estado IN ('pendiente', 'reintentar', 'dm_enviado') "
+            "GROUP BY estado")}
+        aviso = conn.execute("SELECT recibido_en, campo, firma_ok FROM avisos_meta ORDER BY id DESC LIMIT 1").fetchone()
         return {
             "estado": estado, "nombre_modo": NOMBRES_MODO.get(estado["modo"], estado["modo"]),
             "pausado": cfg["orden_pausa"], "cola": cola, "mas_viejo": _hace(mas_viejo, momento),
-            "enviados": contar("SELECT COUNT(*) FROM acciones WHERE tipo='dm' AND resultado IN ('ok','simulado') AND hecho_en >= ?"),
+            "cola_estados": {e: por_estado.get(e, 0) for e in ("pendiente", "reintentar", "dm_enviado")},
+            # El tope del bot es por las últimas 24 h (ritmo.cupo_dm): la barra usa exactamente la misma cuenta.
+            "dms_24h": len(ritmo.dm_ultimas_24h(conn, momento)),
+            "fallidos_hoy": contar("SELECT COUNT(*) FROM comentarios WHERE estado = 'fallido' AND actualizado_en >= ?"),
+            "ultimo_aviso": dict(aviso) if aviso else None,
+            "ultimo_aviso_hace": _hace(aviso["recibido_en"], momento) if aviso else None,
+            "token": ultimo_token(conn, momento),
+            # «Hoy» = desde la medianoche de Utah, igual para todas las cifras. Mensajes: solo los que salieron de
+            # verdad (los mismos resultados que cuenta el tope); los del modo de prueba, aparte.
+            "enviados": contar("SELECT COUNT(*) FROM acciones WHERE tipo='dm' AND resultado = 'ok' AND hecho_en >= ?"),
+            "simulados": contar("SELECT COUNT(*) FROM acciones WHERE tipo='dm' AND resultado = 'simulado' AND hecho_en >= ?"),
             "publicas": contar("SELECT COUNT(*) FROM acciones WHERE tipo IN ('respuesta','respuesta_alt') AND resultado IN ('ok','simulado') AND hecho_en >= ?"),
             "errores": contar("SELECT COUNT(*) FROM eventos WHERE tipo='error' AND creado_en >= ?"),
             "leads_hoy": contar("SELECT COUNT(*) FROM leads WHERE creado_en >= ?"),
@@ -504,6 +742,16 @@ def crear_app() -> FastAPI:
         motivo = fallo[0] or ""
         return motivo.split("): ", 1)[1] if "): " in motivo else motivo  # «email no enviado (asunto): motivo»
 
+    def ultimo_token(conn: sqlite3.Connection, momento: datetime) -> dict | None:
+        """Lo último que se sabe del token de la Página: «Comprobar token» en Conexión (token_ok / token_error) o el
+        bot, que apunta meta_token cuando Meta dice que no vale. None si nunca se ha comprobado."""
+        fila = conn.execute(f"SELECT tipo, detalle, creado_en FROM eventos WHERE tipo IN {EVENTOS_TOKEN} "
+                            "ORDER BY id DESC LIMIT 1").fetchone()
+        if not fila:
+            return None
+        return {"ok": fila["tipo"] == "token_ok", "detalle": fila["detalle"] or "", "cuando": fila["creado_en"],
+                "hace": _hace(fila["creado_en"], momento)}
+
     def pagina_conectada() -> bool:
         secretos = config.cargar_secretos()
         return bool(secretos.get("META_PAGE_ID") and secretos.get("META_PAGE_TOKEN"))
@@ -527,13 +775,29 @@ def crear_app() -> FastAPI:
             hay = activos.get(tipo, 0) > 0
             pasos.append({"hecho": hay, "texto": f"{TIPOS_TEXTO[tipo]}: {'listo' if hay else 'escribe al menos una versión'}",
                           "enlace": f"/textos#grupo-{tipo}", "boton": "Escribir", "opcional": False})
+        real = not cfg["modo_prueba"]
+        pasos.append({"hecho": real, "texto": "Modo de prueba quitado: el bot escribe a todos" if real else
+                      "Quitar el modo de prueba (ahora solo escribe a los usuarios de prueba)",
+                      "nota": "cuando las pruebas salgan bien", "enlace": "/ajustes#modo-prueba",
+                      "boton": "Ir a Ajustes", "opcional": True})
         return pasos
+
+    def falta_configurar(conn: sqlite3.Connection) -> bool:
+        return any(not p["hecho"] and not p["opcional"] for p in primeros_pasos(conn))
 
     @app.get("/", response_class=HTMLResponse)
     def inicio(request: Request, conn=Depends(conexion)):
         pasos = primeros_pasos(conn)
+        u = request.state.usuario
+        for paso in pasos:  # el equipo no puede abrir Conexión, Ajustes ni Correo: sin botón que da «sin permiso»
+            if paso["enlace"] and not puede(u.rol, paso["enlace"].split("#")[0]):
+                paso["enlace"] = None
+        datos = resumen(conn, ahora())
+        pendientes = [p for p in pasos if not p["hecho"] and not p["opcional"]]
+        if pendientes and datos["estado"]["modo"] == "activo":
+            datos["estado"]["modo"] = "falta_configurar"
         return pagina(request, "inicio.html", conn, falta_correo=not alertas.correo_configurado(), pasos=pasos,
-                      pasos_pendientes=[p for p in pasos if not p["hecho"] and not p["opcional"]], **resumen(conn, ahora()))
+                      pasos_pendientes=pendientes, **datos)
 
     @app.post("/pausar")
     def pausar(conn=Depends(conexion)):
@@ -571,14 +835,124 @@ def crear_app() -> FastAPI:
             Freno(conn).reanudar_manual(ahora())
         return RedirectResponse("/", status_code=303)
 
-    # ------------------------------------------------------------ conexión con la Página (la rehace la fase 3)
+    # ------------------------------------------------------------ conexión con la Página (dueño y soporte)
+
+    def ver_conexion_(request: Request, conn: sqlite3.Connection, codigo: int = 200, **extra) -> HTMLResponse:
+        secretos = config.cargar_secretos()
+        avisos = conn.execute("SELECT * FROM avisos_meta ORDER BY id DESC LIMIT 20").fetchall()
+        dominio_ = dominio()
+        modo = (conn.execute("SELECT modo FROM estado_bot WHERE id = 1").fetchone() or [""])[0]
+        datos = {"conectada": pagina_conectada(), "page_id": secretos.get("META_PAGE_ID") or "",
+                 "token_fin": _ultimos4(secretos.get("META_PAGE_TOKEN")),
+                 "secreto_fin": _ultimos4(secretos.get("META_APP_SECRET")),
+                 "verify_token": secretos.get("META_VERIFY_TOKEN") or "",
+                 "graph_version": secretos.get("GRAPH_VERSION") or config.GRAPH_VERSION_POR_DEFECTO,
+                 "callback": f"https://{dominio_}/webhook" if dominio_ else "", "dominio": dominio_,
+                 "avisos": avisos, "token": ultimo_token(conn, ahora()), "modo": modo,
+                 "resultado": None, "error": None, **extra}
+        return pagina(request, "conexion.html", conn, codigo=codigo, **datos)
 
     @app.get("/conexion", response_class=HTMLResponse)
     def ver_conexion(request: Request, conn=Depends(conexion)):
-        secretos = config.cargar_secretos()
-        avisos = conn.execute("SELECT * FROM avisos_meta ORDER BY id DESC LIMIT 20").fetchall()
-        return pagina(request, "conexion.html", conn, conectada=pagina_conectada(),
-                      page_id=secretos.get("META_PAGE_ID") or "", avisos=avisos)
+        return ver_conexion_(request, conn)
+
+    def _evento(conn: sqlite3.Connection, tipo: str, detalle: str) -> None:
+        with conn:
+            conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES (?, ?, ?)",
+                         (tipo, detalle[:500], iso(ahora())))
+
+    def comprobar_token_(conn: sqlite3.Connection) -> tuple[bool, str]:
+        """Pregunta a Meta de quién es el token (GET /me). (bueno, texto para la persona). Lo apunta en eventos
+        (token_ok / token_error): Inicio enseña el último resultado."""
+        from bot import graph
+
+        page_id = config.cargar_secretos().get("META_PAGE_ID") or ""
+        try:
+            yo = graph.desde_entorno().comprobar_token()
+        except Exception as e:  # noqa: BLE001 — GraphError, ErrorRed o lo que sea: se explica, nunca un 500
+            texto = _explicar_error_graph(e)
+            _evento(conn, "token_error", texto)
+            return False, texto
+        nombre, ident = str(yo.get("name") or "").strip(), str(yo.get("id") or "").strip()
+        if page_id and ident and ident != page_id:
+            texto = (f"El token es de «{nombre or ident}» ({ident}), no de la Página {page_id}. "
+                     "Pega el token de la Página (no el de tu usuario) o corrige el Page ID.")
+            _evento(conn, "token_error", texto)
+            return False, texto
+        texto = f"Token correcto: Página «{nombre or '(sin nombre)'}»" + (f" ({ident})" if ident else "") + "."
+        _evento(conn, "token_ok", texto)
+        return True, texto
+
+    @app.post("/conexion", response_class=HTMLResponse)
+    def guardar_conexion(request: Request, page_id: str = Form(""), page_token: str = Form(""),
+                         app_secret: str = Form(""), verify_token: str = Form(""), conn=Depends(conexion)):
+        """Guarda los datos de Meta en el .env. Un campo secreto vacío = se deja el que había (nunca se enseñan).
+        Si se pega un token nuevo, se comprueba; si es bueno y el bot estaba parado por el token, sigue (CONTRATOS §5)."""
+        page_id, page_token = page_id.strip(), "".join(page_token.split())
+        app_secret, verify_token = app_secret.strip(), verify_token.strip()
+        actuales = config.cargar_secretos()
+        if page_id and not page_id.isdigit():
+            return ver_conexion_(request, conn, codigo=400, error="El Page ID son solo números (lo ves en la "
+                                 "Página › Información, o en la app de Meta).")
+        if verify_token and not RE_VERIFY.fullmatch(verify_token):
+            return ver_conexion_(request, conn, codigo=400, error="El verify token solo puede llevar letras, números, "
+                                 "guion y guion bajo (de 8 a 100).")
+        cambios = {}
+        if page_id and page_id != actuales.get("META_PAGE_ID"):
+            cambios["META_PAGE_ID"] = page_id
+        if page_token:
+            cambios["META_PAGE_TOKEN"] = page_token
+        if app_secret:
+            cambios["META_APP_SECRET"] = app_secret
+        if verify_token:
+            cambios["META_VERIFY_TOKEN"] = verify_token
+        elif not actuales.get("META_VERIFY_TOKEN"):
+            cambios["META_VERIFY_TOKEN"] = secrets.token_urlsafe(24)  # uno al azar, para copiarlo en Meta
+        if not cambios:
+            return ver_conexion_(request, conn, resultado="No había nada nuevo que guardar.")
+        try:
+            config.guardar_secretos(cambios)
+        except ValueError as e:
+            return ver_conexion_(request, conn, codigo=400, error=f"No se ha guardado: {e}")
+        _evento(conn, "conexion_guardada", "datos de la Página guardados: " + ", ".join(sorted(cambios)))
+        resultado = "Guardado."
+        if "META_PAGE_TOKEN" in cambios or "META_PAGE_ID" in cambios:
+            bueno, texto = comprobar_token_(conn)
+            if not bueno:
+                return ver_conexion_(request, conn, codigo=400, error=f"Guardado, pero el token no funciona: {texto}")
+            resultado = f"Guardado. {texto}"
+            modo = (conn.execute("SELECT modo FROM estado_bot WHERE id = 1").fetchone() or [""])[0]
+            if modo == "token_invalido":
+                config.guardar(conn, "orden_pausa", False)
+                Freno(conn).reanudar_manual(ahora())
+                resultado += " El bot estaba parado por el token y ya sigue trabajando."
+        return ver_conexion_(request, conn, resultado=resultado)
+
+    @app.post("/conexion/comprobar", response_class=HTMLResponse)
+    def comprobar_conexion(request: Request, conn=Depends(conexion)):
+        bueno, texto = comprobar_token_(conn)
+        if bueno:
+            return ver_conexion_(request, conn, resultado=texto)
+        return ver_conexion_(request, conn, codigo=400, error=texto)
+
+    @app.post("/conexion/suscribir", response_class=HTMLResponse)
+    def suscribir_conexion(request: Request, conn=Depends(conexion)):
+        """Pide a Meta que mande a este webhook los avisos de la Página (comentarios y mensajes)."""
+        from bot import graph
+
+        try:
+            respuesta = graph.desde_entorno().suscribir_pagina()
+        except Exception as e:  # noqa: BLE001
+            texto = _explicar_error_graph(e)
+            _evento(conn, "webhook_error", "no se pudo suscribir la Página: " + texto)
+            return ver_conexion_(request, conn, codigo=400, error=f"No se pudo suscribir la Página: {texto}")
+        if isinstance(respuesta, dict) and respuesta.get("success") is False:
+            _evento(conn, "webhook_error", "Meta no confirmó la suscripción")
+            return ver_conexion_(request, conn, codigo=400, error="Meta no confirmó la suscripción. Revisa que el "
+                                 "token sea de la Página y tenga el permiso pages_manage_metadata.")
+        _evento(conn, "webhook_suscrito", "Página suscrita al webhook (comentarios y mensajes)")
+        return ver_conexion_(request, conn, resultado="Página suscrita: Meta mandará aquí los comentarios y los "
+                             "mensajes. Comenta en una publicación de prueba y mira «Últimos avisos de Meta».")
 
     # ------------------------------------------------------------ textos
 
@@ -635,17 +1009,30 @@ def crear_app() -> FastAPI:
 
     # ------------------------------------------------------------ ajustes
 
+    def ver_ajustes_(request: Request, conn: sqlite3.Connection, cfg: dict, codigo: int = 200, **extra) -> HTMLResponse:
+        landing = cfg.get("landing") or "https://tu-landing.com"
+        try:
+            ejemplo = textos.landing_con_utm(landing, cfg.get("utm") or {}, post_id="123456789_987654321", medio="dm")
+        except (ValueError, TypeError):
+            ejemplo = landing
+        datos = {"error": None, "guardado": False, "aviso": None, **extra}
+        return pagina(request, "ajustes.html", conn, codigo=codigo, cfg=cfg, ejemplo_utm=ejemplo, **datos)
+
     @app.get("/ajustes", response_class=HTMLResponse)
     def ver_ajustes(request: Request, conn=Depends(conexion)):
-        return pagina(request, "ajustes.html", conn, cfg=config.leer_todo(conn), error=None, guardado=False)
+        return ver_ajustes_(request, conn, config.leer_todo(conn))
 
     @app.post("/ajustes", response_class=HTMLResponse)
     async def guardar_ajustes(request: Request, conn=Depends(conexion)):
         form = await request.form()
         cfg = config.leer_todo(conn)
         # Lo que escribió la persona, tal cual: si algo no vale, se le vuelve a enseñar sin perder sus cambios.
+        utm = dict(cfg.get("utm") or {})
+        utm["utm_source"] = form.get("utm_source", utm.get("utm_source", "facebook")).strip() or "facebook"
+        utm["utm_campaign"] = form.get("utm_campaign", utm.get("utm_campaign", "")).strip()
         escrito = {
             "landing": form.get("landing", cfg["landing"]).strip(),
+            "utm": utm,
             "tope_diario_dm": form.get("tope_diario_dm", str(cfg["tope_diario_dm"])).strip(),
             "palabras_ofensivas": _lineas(form.get("palabras_ofensivas", "\n".join(cfg["palabras_ofensivas"]))),
             "cuentas_equipo": _lineas(form.get("cuentas_equipo", "\n".join(cfg["cuentas_equipo"]))),
@@ -672,13 +1059,19 @@ def crear_app() -> FastAPI:
 
             nuevos = {**escrito,
                       "tope_diario_dm": numero("tope_diario_dm", "«Máximo de mensajes privados al día»")}
+            if nuevos["landing"] and not re.match(r"^https?://[^\s/]+\.[^\s]+$", nuevos["landing"]):
+                raise ValueError("el enlace de tu página tiene que ser completo, por ejemplo https://academia.com/clase.")
+            for clave in ("utm_source", "utm_campaign"):
+                if not RE_UTM.fullmatch(utm[clave]):
+                    raise ValueError(f"«{utm[clave]}» no vale para {clave}: solo letras, números, guion, guion bajo y "
+                                     "punto (sin espacios), hasta 60.")
             for correo in nuevos["emails_leads"]:
                 if not RE_EMAIL.match(correo):
                     raise ValueError(f"«{correo}» no parece un correo válido (correos para los leads).")
             for clave, valor in nuevos.items():
                 config.validar(clave, valor)
         except (ValueError, config.ErrorConfig) as e:
-            return pagina(request, "ajustes.html", conn, codigo=400, cfg={**cfg, **escrito}, error=str(e), guardado=False)
+            return ver_ajustes_(request, conn, {**cfg, **escrito}, codigo=400, error=str(e))
         for clave, valor in nuevos.items():
             config.guardar(conn, clave, valor)
         if cfg["modo_prueba"] != nuevos["modo_prueba"]:
@@ -686,7 +1079,12 @@ def crear_app() -> FastAPI:
             with conn:
                 conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('modo_prueba', ?, ?)",
                              ("modo de prueba " + ("puesto" if nuevos["modo_prueba"] else "quitado"), iso(ahora())))
-        return pagina(request, "ajustes.html", conn, cfg=config.leer_todo(conn), error=None, guardado=True)
+        aviso = None
+        host = (urlsplit(nuevos["landing"]).hostname or "").lower() if nuevos["landing"] else ""
+        if host.removeprefix("www.") in ACORTADORES:
+            aviso = (f"Tu enlace usa un acortador ({host}). Meta suele marcar estos enlaces como sospechosos y puede "
+                     "bloquear los mensajes: mejor pon el enlace completo de tu página.")
+        return ver_ajustes_(request, conn, config.leer_todo(conn), guardado=True, aviso=aviso)
 
     # ------------------------------------------------------------ correo de alertas
 
@@ -764,42 +1162,81 @@ def crear_app() -> FastAPI:
     COLUMNAS_REGISTRO = ("id", "post_id", "nombre", "texto", "estado", "motivo", "intentos", "codigo_error",
                          "ultimo_error", "recibido_en", "actualizado_en")
 
-    def filas_registro(conn: sqlite3.Connection, estado: str | None, limite: int | None = 500) -> list:
-        """Filas del Registro (comentarios), lo más reciente arriba."""
-        sql = f"SELECT {', '.join('c.' + k for k in COLUMNAS_REGISTRO)}, c.user_id FROM comentarios c"
+    def filas_registro(conn: sqlite3.Connection, estado: str | None, limite: int | None = 500,
+                       buscar: str = "") -> list:
+        """Filas del Registro (comentarios), lo más reciente arriba. `buscar`: en el nombre, el comentario o el id."""
+        sql = (f"SELECT {', '.join('c.' + k for k in COLUMNAS_REGISTRO)}, c.user_id, c.dm_en, p.enlace AS enlace "
+               "FROM comentarios c LEFT JOIN publicaciones p ON p.id = c.post_id")
         params: list = []
+        filtro_buscar = ""
+        if buscar:
+            filtro_buscar = " AND (c.nombre LIKE ? ESCAPE '\\' OR c.texto LIKE ? ESCAPE '\\' OR c.id = ? OR c.user_id = ?)"
+            patron = "%" + buscar.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+            params_buscar = [patron, patron, buscar, buscar]
+        else:
+            params_buscar = []
         if estado == PENDIENTES:  # quien aún no ha recibido su mensaje, en el orden en que llegó
-            sql += f" WHERE c.estado IN {SIN_MENSAJE} ORDER BY c.recibido_en ASC"
+            sql += f" WHERE c.estado IN {SIN_MENSAJE}{filtro_buscar} ORDER BY c.recibido_en ASC"
+            params += params_buscar
         elif estado == ATENDER:  # a quien el bot no pudo escribir: lo más reciente arriba
             # Los mismos 7 días que cuenta Inicio («N personas necesitan atención (últimos 7 días)»).
-            sql += f" WHERE {SQL_ATENDER_UNO} AND c.recibido_en >= ? ORDER BY c.recibido_en DESC"
+            sql += f" WHERE {SQL_ATENDER_UNO} AND c.recibido_en >= ?{filtro_buscar} ORDER BY c.recibido_en DESC"
             params.append((ahora() - timedelta(days=7)).isoformat(timespec="seconds"))
+            params += params_buscar
         else:
+            sql += " WHERE 1=1"
             if estado:
-                sql += " WHERE c.estado = ?"
+                sql += " AND c.estado = ?"
                 params.append(estado)
-            sql += " ORDER BY c.recibido_en DESC"
+            sql += filtro_buscar + " ORDER BY c.recibido_en DESC"
+            params += params_buscar
         if limite:
             sql += f" LIMIT {int(limite)}"
         return conn.execute(sql, params).fetchall()
 
     @app.get("/registro", response_class=HTMLResponse)
-    def registro(request: Request, estado: str | None = None, conn=Depends(conexion)):
-        estados = [f[0] for f in conn.execute("SELECT DISTINCT estado FROM comentarios ORDER BY estado")]
+    def registro(request: Request, estado: str | None = None, buscar: str = "", conn=Depends(conexion)):
+        buscar = buscar.strip()[:100]
+        cuentas = {e: n for e, n in conn.execute("SELECT estado, COUNT(*) FROM comentarios GROUP BY estado")}
+        # Todos los estados de CONTRATOS §2, en orden, aunque aún no haya ninguno (y los raros que hubiera, al final).
+        estados = [(e, cuentas.get(e, 0)) for e in ESTADOS_COMENTARIO] + \
+                  [(e, n) for e, n in sorted(cuentas.items()) if e not in ESTADOS_COMENTARIO]
         cfg = config.leer_todo(conn)
         modo = (conn.execute("SELECT modo FROM estado_bot WHERE id = 1").fetchone() or [""])[0]
         espera = ("El bot está en pausa: seguirá cuando pulses «Reanudar»." if cfg["orden_pausa"] or modo == "pausado" else
                   "El bot está apagado: seguirá cuando lo enciendas." if cfg["apagado"] else
                   "El bot está parado o esperando: seguirá cuando vuelva a trabajar." if modo in MODOS_PARADO else "")
-        return pagina(request, "registro.html", conn, filas=filas_registro(conn, estado or None), estados=estados,
-                      filtro=estado or "", espera_bot=espera)
+        q = request.query_params
+        return pagina(request, "registro.html", conn, filas=filas_registro(conn, estado or None, buscar=buscar),
+                      estados=estados, filtro=estado or "", buscar=buscar, espera_bot=espera,
+                      hecho=q.get("hecho", ""), fallo=q.get("fallo", ""))
+
+    @app.post("/registro/{comment_id}/reintentar")
+    def reintentar_comentario(comment_id: str, conn=Depends(conexion)):
+        """Solo para «fallido» (CONTRATOS, decisiones tras la fase 1): lo hace el núcleo, procesar.reintentar. Si ya
+        tenía el mensaje privado, solo se rehace la respuesta pública: el DM nunca se manda dos veces."""
+        from bot import procesar
+
+        fila = conn.execute("SELECT estado FROM comentarios WHERE id = ?", (comment_id,)).fetchone()
+        if not fila:
+            return Response("Ese comentario no existe.", status_code=404, media_type="text/plain; charset=utf-8")
+        if fila["estado"] != "fallido":
+            return RedirectResponse("/registro?fallo=no-fallido", status_code=303)
+        try:
+            hecho = procesar.reintentar(conn, comment_id, ahora())
+        except (AttributeError, NotImplementedError):
+            log.warning("procesar.reintentar aún no está disponible")
+            return RedirectResponse("/registro?estado=fallido&fallo=no-disponible", status_code=303)
+        if hecho is False:
+            return RedirectResponse("/registro?estado=fallido&fallo=no-se-pudo", status_code=303)
+        return RedirectResponse("/registro?estado=fallido&hecho=reintentar", status_code=303)
 
     @app.get("/registro.csv")
-    def registro_csv(estado: str | None = None, conn=Depends(conexion)):
+    def registro_csv(estado: str | None = None, buscar: str = "", conn=Depends(conexion)):
         salida = io.StringIO()
         w = csv.writer(salida, quoting=csv.QUOTE_ALL)  # #31: el «;» no parte celdas
         w.writerow(COLUMNAS_REGISTRO)
-        for f in filas_registro(conn, estado or None, limite=None):
+        for f in filas_registro(conn, estado or None, limite=None, buscar=buscar.strip()[:100]):
             w.writerow([_celda(f[k]) for k in COLUMNAS_REGISTRO])
         return Response("\ufeff" + salida.getvalue(), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="registro-bot.csv"'})
@@ -864,15 +1301,32 @@ def crear_app() -> FastAPI:
         return Response("\ufeff" + salida.getvalue(), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": 'attachment; filename="leads-bot.csv"'})
 
-    # ------------------------------------------------------------ publicaciones (la rehace la fase 3)
+    # ------------------------------------------------------------ publicaciones
 
     @app.get("/publicaciones", response_class=HTMLResponse)
     def publicaciones(request: Request, conn=Depends(conexion)):
         filas = conn.execute(
-            "SELECT p.*, (SELECT COUNT(*) FROM comentarios c WHERE c.post_id = p.id) AS comentarios "
-            "FROM publicaciones p ORDER BY p.primera_vez DESC, p.id DESC LIMIT 500"
+            "SELECT p.*, COUNT(c.id) AS comentarios, "
+            "COALESCE(SUM(c.estado = 'completado'), 0) AS completados, "
+            "COALESCE(SUM(c.estado = 'completado_alt'), 0) AS alternativos, "
+            "COALESCE(SUM(c.estado = 'fallido'), 0) AS fallidos, "
+            "COALESCE(SUM(c.estado IN ('pendiente', 'reintentar', 'dm_enviado')), 0) AS en_cola "
+            "FROM publicaciones p LEFT JOIN comentarios c ON c.post_id = p.id "
+            "GROUP BY p.id ORDER BY p.primera_vez DESC, p.id DESC LIMIT 500"
         ).fetchall()
-        return pagina(request, "publicaciones.html", conn, filas=filas)
+        return pagina(request, "publicaciones.html", conn, filas=filas,
+                      hecho=request.query_params.get("hecho", ""))
+
+    @app.post("/publicaciones/{post_id}/activa")
+    def publicacion_activa(post_id: str, activa: str = Form("1"), conn=Depends(conexion)):
+        """Interruptor: con la publicación desactivada, el bot no atiende sus comentarios nuevos."""
+        with conn:
+            n = conn.execute("UPDATE publicaciones SET activa = ? WHERE id = ?",
+                             (1 if activa == "1" else 0, post_id)).rowcount
+        if not n:
+            return Response("Esa publicación no existe.", status_code=404, media_type="text/plain; charset=utf-8")
+        return RedirectResponse("/publicaciones?hecho=" + ("activada" if activa == "1" else "desactivada"),
+                                status_code=303)
 
     # ------------------------------------------------------------ usuarios (PLAN-PANEL-ADMIN A1)
 
@@ -1054,9 +1508,24 @@ def _vigilante() -> None:
     threading.Thread(target=bucle, name="vigilante", daemon=True).start()
 
 
-def arrancar(host: str = HOST, puerto: int = PUERTO) -> None:
+def direccion() -> tuple[str, int]:
+    """(host, puerto) donde escucha la web: PANEL_HOST / PANEL_PUERTO del entorno o del .env (por defecto
+    127.0.0.1:8766, detrás de Caddy)."""
+    host = _ajuste_web("PANEL_HOST") or HOST
+    try:
+        puerto = int(_ajuste_web("PANEL_PUERTO") or PUERTO)
+    except ValueError:
+        puerto = PUERTO
+    return host, puerto
+
+
+def arrancar(host: str | None = None, puerto: int | None = None) -> None:
     import uvicorn
 
+    global HOST, PUERTO
+    por_defecto = direccion()
+    HOST, PUERTO = host or por_defecto[0], puerto or por_defecto[1]
     db.preparar().close()
     _vigilante()
-    uvicorn.run(crear_app(), host=host, port=puerto, log_level="warning")
+    # proxy_headers=False: la IP real de quien entra la saca el panel de X-Forwarded-For, y solo si llega de Caddy.
+    uvicorn.run(crear_app(), host=HOST, port=PUERTO, log_level="warning", proxy_headers=False)

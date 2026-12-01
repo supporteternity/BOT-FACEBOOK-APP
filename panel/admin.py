@@ -5,7 +5,7 @@ Pestañas:
            (`eventos`), con su nivel (info, aviso, error, crítico).
 - errores: errores y fallos agrupados (los de `eventos` y los de los logs del bot), con cuántas veces, la primera y
            la última, y el final de los archivos de errores del sistema.
-- meta:    avisos de Meta: permisos, token, límite de envíos y paradas.
+- meta:    avisos de Meta: todos los eventos meta_* (permisos, token, límite, caída), lo de Conexión y reanudar.
 - salud:   estado del bot, latido, cola, versión, sistema, disco y tamaños.
 - accesos: usuarios, entradas al panel, contraseñas incorrectas e intentos sin permiso.
 """
@@ -42,9 +42,20 @@ EVENTOS: dict[str, tuple[str, str]] = {
     "error": ("Error del bot", "error"),
     "alerta_fallida": ("No salió un correo de aviso", "error"),
     "meta_limite": ("Meta: límite de envíos, el bot espera", "aviso"),
+    "meta_caida": ("Meta no responde: el bot espera 30 min", "aviso"),
+    "token_error": ("Conexión: el token de la Página no funciona", "aviso"),
+    "webhook_error": ("Conexión: no se pudo suscribir la Página", "aviso"),
+    "token_ok": ("Conexión: token comprobado, correcto", "info"),
+    "webhook_suscrito": ("Conexión: Página suscrita al webhook", "info"),
+    "conexion_guardada": ("Conexión: datos de la Página guardados", "info"),
     "falta_texto": ("Falta un texto", "aviso"),
     "pasado_a_persona": ("Pasado a una persona del equipo", "aviso"),
     "reanudar": ("Reanudado", "info"),
+    "reintentar": ("Reintento pedido desde el panel", "info"),
+    "sin_secretos": ("Faltan los datos de la Página (Conexión)", "error"),
+    "confirmar_fuera_de_plazo": ("Lead sin confirmar: pasaron las 24 h de Messenger", "aviso"),
+    "pausa": ("En pausa", "info"),
+    "simulado": ("Modo de prueba: lo habría hecho", "info"),
     "arranque": ("El bot arrancó", "info"),
     "apagado": ("Apagado", "info"),
     "encendido": ("Encendido", "info"),
@@ -55,17 +66,22 @@ EVENTOS: dict[str, tuple[str, str]] = {
     "lead": ("Lead nuevo", "info"),
     "hablado": ("El equipo ya habló con un lead", "info"),
 }
-META = ("meta_permisos", "meta_token", "meta_limite", "reanudar")
+# «Avisos de Meta»: todos los eventos meta_* (los que el núcleo apunte, también los nuevos), lo de Conexión y «Reanudar».
+META = ("reanudar", "token_ok", "token_error", "webhook_suscrito", "webhook_error", "conexion_guardada")
 ERRORES = tuple(t for t, (_, n) in EVENTOS.items() if n in ("error", "critico"))
 # Acciones del panel que son un aviso (alguien que no debía, o una contraseña mal).
 _PANEL_AVISO = re.compile(r"^(Sin permiso|Contraseña incorrecta)")
 
 
 def nombre_evento(tipo: str) -> str:
+    if tipo not in EVENTOS and tipo.startswith("meta_"):
+        return "Meta: " + tipo[5:].replace("_", " ")
     return EVENTOS.get(tipo, (tipo.replace("_", " ").capitalize(), "info"))[0]
 
 
 def nivel_evento(tipo: str) -> str:
+    if tipo not in EVENTOS and tipo.startswith("meta_"):
+        return "aviso"  # un aviso de Meta que este panel aún no conoce: mejor a la vista
     return EVENTOS.get(tipo, ("", "info"))[1]
 
 
@@ -202,9 +218,10 @@ def finales_de_errores(carpeta: Path) -> list[dict]:
 def avisos_meta(conn: sqlite3.Connection, ahora: datetime, dias: int = 30) -> list[dict]:
     marcas = ",".join("?" * len(META))
     return [{"cuando": e["creado_en"], "tipo": e["tipo"], "que": nombre_evento(e["tipo"]),
-             "nivel": nivel_evento(e["tipo"]), "detalle": e["detalle"] or "", "captura": e["captura"]}
-            for e in conn.execute(f"SELECT * FROM eventos WHERE tipo IN ({marcas}) AND creado_en >= ? "
-                                  f"ORDER BY id DESC LIMIT ?", (*META, iso(ahora - timedelta(days=dias)), LIMITE))]
+             "nivel": nivel_evento(e["tipo"]), "detalle": e["detalle"] or ""}
+            for e in conn.execute(f"SELECT * FROM eventos WHERE (tipo LIKE 'meta\\_%' ESCAPE '\\' OR tipo IN ({marcas})) "
+                                  f"AND creado_en >= ? ORDER BY id DESC LIMIT ?",
+                                  (*META, iso(ahora - timedelta(days=dias)), LIMITE))]
 
 
 def _tam(ruta: Path) -> int:

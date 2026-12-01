@@ -13,35 +13,42 @@
     <p>Los últimos comentarios que ha visto el bot y qué hizo con cada uno (máximo 500).</p>
     {% endif %}
   </div>
-  <a class="boton boton-secundario" href="/registro.csv{% if filtro %}?estado={{ filtro }}{% endif %}">{{ c.icono('descargar') }}<span>Exportar CSV</span></a>
+  <a class="boton boton-secundario" href="/registro.csv?estado={{ filtro | urlencode }}&amp;buscar={{ buscar | urlencode }}">{{ c.icono('descargar') }}<span>Exportar CSV</span></a>
 </div>
 
 {% if espera_bot %}<p class="aviso aviso-ambar" role="status">{{ c.icono('info') }}<span>{{ espera_bot }}</span></p>{% endif %}
+{% if hecho == 'reintentar' %}<p class="aviso aviso-verde" role="status">{{ c.icono('check') }}<span>Vuelve a la cola: el bot lo intentará en su próxima vuelta. Si ya tenía el mensaje privado, solo se repite la respuesta pública (nunca se le manda el mensaje dos veces).</span></p>{% endif %}
+{% if fallo %}<p class="aviso aviso-rojo" role="alert">{{ c.icono('alerta') }}<span>{% if fallo == 'no-fallido' %}Solo se pueden reintentar los comentarios fallidos.{% elif fallo == 'no-disponible' %}Reintentar aún no está disponible en esta versión del bot.{% else %}Ese comentario ya no se puede reintentar (por ejemplo, pasaron más de 7 días).{% endif %}</span></p>{% endif %}
 
 <nav class="filtros" aria-label="Filtrar por estado">
   <a href="/registro" class="filtro-pildora" {% if not filtro %}aria-current="true"{% endif %}>Todos</a>
   <a href="/registro?estado=atender" class="filtro-pildora tono-rojo" {% if filtro == 'atender' %}aria-current="true"{% endif %}><span class="punto" aria-hidden="true"></span>Necesitan atención</a>
   <a href="/registro?estado=pendientes" class="filtro-pildora tono-azul" {% if filtro == 'pendientes' %}aria-current="true"{% endif %}><span class="punto" aria-hidden="true"></span>Sin mensaje todavía</a>
-  {% for e in estados %}
+  {% for e, n in estados %}
   {%- set nombre, tono = c.COMENTARIOS.get(e, (e, 'gris')) -%}
-  <a href="/registro?estado={{ e }}" class="filtro-pildora tono-{{ tono }}" {% if e == filtro %}aria-current="true"{% endif %}><span class="punto" aria-hidden="true"></span>{{ nombre }}</a>
+  <a href="/registro?estado={{ e | urlencode }}" class="filtro-pildora tono-{{ tono }}" {% if e == filtro %}aria-current="true"{% endif %}><span class="punto" aria-hidden="true"></span>{{ nombre }} <span class="tenue">({{ n }})</span></a>
   {% endfor %}
 </nav>
 
 <div class="tarjeta tarjeta-tabla">
-  {% if filas %}
   <div class="tabla-cabeza">
-    <label class="buscador solo-js">
-      {{ c.icono('buscar') }}
-      <span class="solo-lector">Buscar por nombre o comentario</span>
-      <input type="search" placeholder="Buscar por nombre o texto…" data-buscar autocomplete="off">
-    </label>
-    <p class="tenue pequena" aria-live="polite"><span data-cuantas>{{ filas | length }}</span> de {{ filas | length }} comentarios</p>
+    <form method="get" action="/registro" class="form-buscar" role="search">
+      {% if filtro %}<input type="hidden" name="estado" value="{{ filtro }}">{% endif %}
+      <label class="buscador">
+        {{ c.icono('buscar') }}
+        <span class="solo-lector">Buscar por nombre o comentario</span>
+        <input type="search" name="buscar" value="{{ buscar }}" placeholder="Buscar por nombre o texto…" data-buscar autocomplete="off" maxlength="100">
+      </label>
+      <button class="secundario">{{ c.icono('buscar') }}<span>Buscar</span></button>
+      {% if buscar %}<a class="boton boton-secundario" href="/registro{% if filtro %}?estado={{ filtro | urlencode }}{% endif %}">Quitar la búsqueda</a>{% endif %}
+    </form>
+    {% if filas %}<p class="tenue pequena" aria-live="polite"><span data-cuantas>{{ filas | length }}</span> de {{ filas | length }} comentarios</p>{% endif %}
   </div>
+  {% if filas %}
 
   <table role="table" class="tabla-registro">
     <thead role="rowgroup">
-      <tr role="row"><th role="columnheader" scope="col">Recibido</th><th role="columnheader" scope="col">Persona</th><th role="columnheader" scope="col">Comentario</th><th role="columnheader" scope="col">Estado</th><th role="columnheader" scope="col">Detalle</th></tr>
+      <tr role="row"><th role="columnheader" scope="col">Recibido</th><th role="columnheader" scope="col">Persona</th><th role="columnheader" scope="col">Comentario</th><th role="columnheader" scope="col">Estado</th><th role="columnheader" scope="col">Detalle</th><th role="columnheader" scope="col"><span class="solo-lector">Acción</span></th></tr>
     </thead>
     <tbody role="rowgroup">
     {% for f in filas %}
@@ -51,14 +58,20 @@
       <td role="cell" class="col-usuario" data-titulo="Persona"><strong>{{ f.nombre or '—' }}</strong></td>
       <td role="cell" class="col-texto" data-titulo="Comentario">{{ f.texto or '' }}</td>
       <td role="cell" class="col-estado" data-titulo="Estado"><span class="etiqueta tono-{{ tono }}" title="{{ f.estado }}">{{ nombre }}</span></td>
-      <td role="cell" class="col-detalle" data-titulo="Detalle">{% if f.motivo %}{{ f.motivo }}{% endif %}{% if f.ultimo_error %} {{ f.ultimo_error }}{% endif %}{% if f.codigo_error %} <span class="tenue pequena">({{ f.codigo_error }})</span>{% endif %}</td>
+      <td role="cell" class="col-detalle" data-titulo="Detalle">{% if f.motivo %}{{ c.MOTIVOS.get(f.motivo, f.motivo) }}{% endif %}{% if f.ultimo_error %} {{ f.ultimo_error }}{% endif %}{% if f.codigo_error %} <span class="tenue pequena">(código {{ f.codigo_error }})</span>{% endif %}
+        {%- if f.enlace %} <a class="pequena" href="{{ f.enlace }}" target="_blank" rel="noopener noreferrer">Ver publicación</a>{% endif %}
+        {%- if f.user_id %}<br><span class="tenue pequena">id de Facebook: <code class="id-facebook">{{ f.user_id }}</code></span>{% endif %}</td>
+      <td role="cell" class="col-accion" data-titulo="">{% if f.estado == 'fallido' %}
+        <form method="post" action="/registro/{{ f.id | urlencode }}/reintentar">
+          <button class="secundario" data-ocupado="Reintentando…" aria-label="Reintentar el comentario de {{ f.nombre or 'esta persona' }}">{{ c.icono('play') }}<span>{{ 'Reintentar la respuesta pública' if f.dm_en else 'Reintentar' }}</span></button>
+        </form>{% endif %}</td>
     </tr>
     {% endfor %}
     </tbody>
   </table>
   <p class="vacio" data-sin-resultados hidden>Ningún comentario coincide con la búsqueda.</p>
   {% else %}
-  <p class="vacio">{% if filtro == 'pendientes' %}Nadie esperando: todos han recibido su mensaje.{% elif filtro %}No hay comentarios con este estado.{% else %}Todavía no hay comentarios. Aparecerán aquí en cuanto alguien comente en las publicaciones de tu Página.{% endif %}</p>
+  <p class="vacio">{% if buscar %}Ningún comentario coincide con «{{ buscar }}».{% elif filtro == 'pendientes' %}Nadie esperando: todos han recibido su mensaje.{% elif filtro %}No hay comentarios con este estado.{% else %}Todavía no hay comentarios. Aparecerán aquí en cuanto alguien comente en las publicaciones de tu Página.{% endif %}</p>
   {% endif %}
 </div>
 {% endblock %}

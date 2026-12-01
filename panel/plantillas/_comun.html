@@ -41,6 +41,34 @@
   'fallido':         ('Fallido: revisar', 'rojo'),
 } -%}
 
+{#- Por qué se saltó un comentario (comentarios.motivo, CONTRATOS §2). -#}
+{%- set MOTIVOS = {
+  'propio': 'Comentario de la propia Página',
+  'equipo': 'Comentario de una cuenta del equipo',
+  'ofensivo': 'Comentario ofensivo',
+  'ya_atendido': 'Ya recibió el mensaje por esta publicación',
+  'respuesta_a_comentario': 'Respuesta a otro comentario',
+  'publicacion_inactiva': 'Publicación desactivada en el panel',
+  'caducado': 'Pasaron más de 7 días: Meta ya no deja escribirle',
+  'dm_incierto': 'No sabemos si el mensaje privado llegó (Meta no contestó a tiempo): no se le vuelve a mandar',
+  'pendiente_alt': 'No se le pudo escribir por privado: falta publicar la respuesta alternativa',
+  'publica_incierta': 'La respuesta pública quedó sin confirmar: antes de repetirla se comprueba si ya está',
+  'alt_incierta': 'La respuesta alternativa quedó sin confirmar: antes de repetirla se comprueba si ya está',
+  'comentario_borrado': 'El comentario se borró en Facebook antes de atenderlo',
+  'dm_rechazado': 'Meta rechazó el mensaje privado: no se le volverá a mandar',
+} -%}
+
+{#- Confirmación del número al lead por Messenger (leads.confirmacion). -#}
+{%- set CONFIRMACION = {
+  'pendiente': ('Confirmación pendiente: sale cuando el bot esté activo', 'ambar'),
+  'enviando': ('Confirmando…', 'azul'),
+  'enviada': ('Confirmación enviada', 'verde'),
+  'simulada': ('Modo de prueba: confirmación no enviada', 'gris'),
+  'fuera_de_plazo': ('Sin confirmar: pasaron las 24 h de Messenger. Escríbele tú', 'rojo'),
+  'incierta': ('No sabemos si le llegó la confirmación', 'ambar'),
+  'error': ('No se le pudo confirmar. Escríbele tú', 'rojo'),
+} -%}
+
 {%- macro icono(nombre, clase='') -%}
 <svg class="icono {{ clase }}" aria-hidden="true" focusable="false"><use href="#i-{{ nombre }}"></use></svg>
 {%- endmacro -%}

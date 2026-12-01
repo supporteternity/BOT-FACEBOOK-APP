@@ -89,6 +89,8 @@
           <button class="secundario" data-ocupado="Guardando…">{{ c.icono('check') }}<span>Ya hablé con la persona</span></button>
         </form>
         {% endif %}
+        {% if l.confirmacion %}{%- set conf, tono_conf = c.CONFIRMACION.get(l.confirmacion, (l.confirmacion, 'gris')) -%}
+        <p class="pequena"><span class="etiqueta tono-{{ tono_conf }}" title="Mensaje en Messenger confirmando su número">{{ conf }}</span>{% if l.confirmacion_en %} <span class="tenue">{{ l.confirmacion_en | local }}</span>{% endif %}</p>{% endif %}
         {% if not l.correo_en %}<p class="texto-error pequena">{{ c.icono('alerta') }}<span>El correo de este lead aún no salió (se reintenta solo).</span></p>{% endif %}
         {% if webhook and not l.webhook_en %}<p class="texto-error pequena">{{ c.icono('alerta') }}<span>Aún no llegó a tu sistema de ventas (se reintenta solo).</span></p>{% endif %}
       </td>

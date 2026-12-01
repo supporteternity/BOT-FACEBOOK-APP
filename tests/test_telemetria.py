@@ -297,3 +297,105 @@ def test_la_tarjeta_de_soporte_se_lee_en_modo_claro_y_ensena_los_rechazos(conn, 
     assert 'class="quitar-freno en-tarjeta"' in html and "Rechazados por el servidor" in html
     css = (Path(__file__).resolve().parents[1] / "panel" / "estaticos" / "estilo.css").read_text(encoding="utf-8")
     assert ".quitar-freno.en-tarjeta" in css
+
+
+# ---------------------------------------------------------------- fase 5: nombres e ids de Facebook fuera
+
+
+PSID = "24512345678901234"
+NOMBRE = "Ana María López"
+COMENTARIO = "Hola, quiero la info del curso de closers por favor"
+MENSAJE = "Mi número es el ocho cero uno, llámame mañana"
+
+
+def _persona(conn):
+    meter_comentario(conn, "123456789_987654321", NOMBRE, texto=COMENTARIO, user_id=PSID)
+    with conn:
+        conn.execute("UPDATE comentarios SET recibido_en = ?", (iso(AHORA),))
+        conn.execute("INSERT INTO mensajes (user_id, de, texto, creado_en) VALUES (?, 'persona', ?, ?)",
+                     (PSID, MENSAJE, iso(AHORA)))
+        conn.execute("INSERT INTO leads (user_id, usuario, nombre, telefono, creado_en) VALUES (?, ?, ?, ?, ?)",
+                     (PSID, NOMBRE, NOMBRE, "+18015551234", iso(AHORA)))
+
+
+def test_no_sale_ningun_nombre_id_telefono_comentario_ni_mensaje(conn, conectada):
+    _persona(conn)
+    config.guardar(conn, "usuarios_prueba", ["Pedro Gómez Ruiz"])
+    config.guardar(conn, "cuentas_equipo", ["Setter Uno"])
+    detalles = [
+        f"meta_permisos: DM a {NOMBRE} ({PSID}) en el comentario 123456789_987654321: status=403 code=200 subcode=2534025",
+        f"pasado_a_persona: {NOMBRE.lower()} escribió «{MENSAJE}» y dio su número 801 555 1234",
+        f"comentario de {PSID}: {COMENTARIO[:40]}…",
+        f"error: Pedro Gómez Ruiz y Setter Uno; otro id 9876543210123 (100/33)",
+    ]
+    with conn:
+        estado = f"Necesita a una persona: {NOMBRE} (100/33)"
+        conn.execute("UPDATE estado_bot SET mensaje = ?", (estado,))
+        for d in detalles:
+            conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('error', ?, ?)", (d, iso(AHORA)))
+    auditoria.registrar(conn, AHORA, usuario="Dueño", usuario_id=1, rol="dueno", accion_="Guardar Ajustes",
+                        ruta="/ajustes", datos={"usuarios_prueba": f"{NOMBRE}\n{PSID}", "resultado": "200"},
+                        cambios={"ajuste:usuarios_prueba": ["[]", json.dumps([NOMBRE, PSID], ensure_ascii=False)]})
+    auditoria.registrar(conn, AHORA, usuario="Carla", usuario_id=2, rol="equipo", accion_="Lead: que la atienda el bot",
+                        ruta=f"/leads/persona/{PSID}/devolver", objeto=PSID)
+    telemetria.enviar_si_toca(conn, AHORA.replace(hour=17))  # con resumen diario
+    texto = json.dumps(conectada.lotes(), ensure_ascii=False)
+    for prohibido in (NOMBRE, NOMBRE.lower(), "Ana María", "López", PSID, "987654321", "123456789", "9876543210123",
+                      "Pedro Gómez", "Setter Uno", "8015551234", "801 555 1234", "5551234", COMENTARIO[:25],
+                      "info del curso", MENSAJE[:20], "ocho cero uno"):
+        assert prohibido not in texto, prohibido
+    # los códigos de error de Meta sí salen (hacen falta para el diagnóstico)
+    assert "code=200 subcode=2534025" in texto and "(100/33)" in texto
+    # la misma persona da siempre el mismo código (se puede contar sin saber quién es)
+    eventos = [e for e in conectada.eventos() if e["origen"] == "bot"]
+    codigo_nombre = eventos[0]["detalle"].split("DM a ", 1)[1].split(" ", 1)[0]
+    assert codigo_nombre.startswith("@#") and codigo_nombre in eventos[1]["detalle"]
+    assert "[texto]" in eventos[1]["detalle"] and "[texto]" in eventos[2]["detalle"]
+    # y la ruta del panel con el PSID tampoco lo lleva
+    panel = [e for e in conectada.eventos() if e["origen"] == "panel"]
+    assert all(PSID not in json.dumps(e) for e in panel)
+    assert "Dueño" in texto and "Carla" in texto  # los usuarios del panel (el equipo del cliente) sí
+
+
+def test_los_codigos_llevan_sal_de_la_instalacion(conn, conectada):
+    """Sin la sal (que nunca sale) no se puede adivinar un teléfono o un nombre probando: el código no es un simple
+    sha256 del valor."""
+    import hashlib
+
+    _persona(conn)
+    with conn:
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('error', ?, ?)", (f"x {PSID}", iso(AHORA)))
+    telemetria.enviar_si_toca(conn, AHORA)
+    texto = json.dumps(conectada.lotes())
+    assert hashlib.sha256(PSID.encode()).hexdigest()[:8] not in texto
+    sal = conn.execute("SELECT valor FROM telemetria WHERE clave = 'sal'").fetchone()[0]
+    assert sal not in texto and len(sal) >= 32
+
+
+@pytest.mark.parametrize("modo,apagado,esperado", [
+    ("activo", False, "activo"), ("pausado", False, "pausado"), ("parado_revision", False, "parado_revision"),
+    ("token_invalido", False, "token_invalido"), ("limite_meta", False, "limite_meta"),
+    ("apagado", True, "pausado"), ("activo", True, "pausado"), ("frenado", False, "limite_meta"),
+    ("sesion_cerrada", False, "token_invalido"), ("algo_raro", False, "parado_revision"),
+])
+def test_el_latido_manda_los_modos_de_facebook(conn, conectada, modo, apagado, esperado):
+    config.guardar(conn, "apagado", apagado)
+    with conn:
+        conn.execute("UPDATE estado_bot SET modo = ?", (modo,))
+    telemetria.enviar_si_toca(conn, AHORA)
+    latido = [e for e in conectada.eventos() if e["origen"] == "latido"][0]
+    assert latido["datos"]["modo"] == esperado and latido["datos"]["modo"] in telemetria.MODOS
+    assert latido["datos"]["apagado"] is apagado
+
+
+def test_anonimizador_nombres_con_espacios_ids_y_textos():
+    an = telemetria.Anonimizador("sal-de-prueba", ["José  Pérez", PSID, "psid-ana", "J. R. Smith"],
+                                 [COMENTARIO, MENSAJE])
+    salida = an(f"José Pérez ({PSID}) y psid-ana y j. r. smith: {COMENTARIO} / 123_456 / 2026-11-30 code=190")
+    assert "José" not in salida and "Pérez" not in salida and PSID not in salida and "psid-ana" not in salida
+    assert "smith" not in salida.lower() and "closers" not in salida and "123_456" not in salida
+    assert "2026-11-30" in salida and "code=190" in salida
+    assert an("José Pérez") == an("JOSÉ   PÉREZ")  # el mismo código
+    assert an("José Pérez") != telemetria.Anonimizador("otra-sal", ["José Pérez"])("José Pérez")
+    # palabras sueltas que no son nombres se quedan
+    assert an("El bot pausado desde el panel") == "El bot pausado desde el panel"

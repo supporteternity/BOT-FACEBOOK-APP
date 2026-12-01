@@ -1,0 +1,37 @@
+{% extends "base_publica.html" %}
+{% import "_legal.html" as l %}
+{% block titulo %}Borrado de datos{% endblock %}
+{% block contenido %}
+<h1>Cómo pedir que borremos tus datos</h1>
+<p class="legal-entradilla">Si comentaste en nuestra Página de Facebook o nos escribiste por Messenger, puedes pedir que borremos todo lo que guarda nuestro asistente automático sobre ti.</p>
+
+<h2>Cómo pedirlo</h2>
+<ol class="legal-pasos">
+  {% if contacto %}
+  <li>Escríbenos a <a href="mailto:{{ contacto }}?subject=Borrar%20mis%20datos">{{ contacto }}</a> con el asunto <strong>«Borrar mis datos»</strong>.</li>
+  <li>Dinos tu <strong>nombre de Facebook</strong> y, si puedes, en qué publicación comentaste o la fecha aproximada. Así te encontramos sin pedirte nada más.</li>
+  <li>También puedes pedirlo por <strong>Messenger</strong>, escribiendo a nuestra Página «Quiero que borren mis datos».</li>
+  {% else %}
+  <li>Escríbenos por <strong>Messenger</strong> a nuestra Página de Facebook: «Quiero que borren mis datos».</li>
+  <li>Si puedes, dinos en qué publicación comentaste o la fecha aproximada.</li>
+  {% endif %}
+</ol>
+
+<h2>Qué borramos</h2>
+<ul>
+  <li>Los comentarios tuyos que guardó el asistente, tu nombre y tu identificador de Facebook.</li>
+  <li>Los mensajes de Messenger que tenemos guardados.</li>
+  <li>Tu número de teléfono, si nos lo diste.</li>
+</ul>
+<p>Te confirmaremos cuando esté hecho, lo antes posible y como máximo en 30 días.</p>
+
+<h2>Qué no podemos borrar nosotros</h2>
+<ul>
+  <li>Tu comentario público en Facebook: lo puedes borrar tú desde Facebook en cualquier momento.</li>
+  <li>La conversación de Messenger que Meta guarda en su plataforma: la puedes eliminar desde Messenger.</li>
+</ul>
+<p>Si vuelves a comentar después del borrado, el asistente te tratará como a una persona nueva.</p>
+
+<h2>Contacto</h2>
+<p>{{ nombre_legal }}: {{ l.contacto_html(contacto) }}.</p>
+{% endblock %}

@@ -1,0 +1,4 @@
+{#- Trozos comunes de las páginas legales. -#}
+{%- macro contacto_html(contacto) -%}
+{%- if contacto -%}<a href="mailto:{{ contacto }}">{{ contacto }}</a>{%- else -%}un mensaje por Messenger a nuestra Página de Facebook{%- endif -%}
+{%- endmacro -%}

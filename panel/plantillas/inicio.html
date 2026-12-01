@@ -67,8 +67,8 @@
         <h1 id="t-estado" data-titulo-estado>{{ est.titulo }}</h1>
       </div>
     </div>
-    <p class="estado-resumen">{% if pasos_pendientes and modo_ef == 'activo' %}Encendido, pero sin poder enviar: completa los pasos de arriba.{% else %}{{ est.resumen }}{% endif %}
-      {%- if estado.frenado_hasta and modo_ef == 'limite_meta' %} Vuelve a las {{ estado.frenado_hasta | local }} (Utah).{% endif %}</p>
+    <p class="estado-resumen">{{ est.resumen }}
+      {%- if estado.frenado_hasta and modo_ef == 'limite_meta' %} Vuelve a las {{ estado.frenado_hasta | local }} (Utah){% if estado.nivel_ritmo and estado.nivel_ritmo > 1 %}; es la {{ 'segunda' if estado.nivel_ritmo == 2 else 'tercera' }} espera seguida{% if estado.nivel_ritmo >= 3 %} (la más larga, 24 h){% endif %}{% endif %}.{% endif %}</p>
     {% if estado.mensaje and est.clase in ('rojo', 'ambar') and modo_ef != 'sin_senal' %}
     <p class="estado-motivo">Motivo: {{ estado.mensaje }}</p>
     {% endif %}
@@ -77,13 +77,14 @@
       {{ c.icono('info') }}
       <p><strong>Qué hacer:</strong> {{ est.pasos }}</p>
     </div>
-    {% if est.enlace %}<a class="boton boton-claro boton-grande boton-enlace-estado" href="{{ est.enlace[0] }}">{{ c.icono('externo') }}<span>{{ est.enlace[1] }}</span></a>{% endif %}
+    {% if est.enlace and usuario and usuario.es_admin %}<a class="boton boton-claro boton-grande boton-enlace-estado" href="{{ est.enlace[0] }}">{{ c.icono('externo') }}<span>{{ est.enlace[1] }}</span></a>{% endif %}
     {% endif %}
     <div class="estado-cola" aria-labelledby="t-cola">
       {% if cola %}
       <a class="estado-cola-numero estado-cola-enlace" href="/registro?estado=pendientes"><strong data-cifra="cola">{{ cola }}</strong><span id="t-cola">{{ 'persona esperando su mensaje' if cola == 1 else 'personas esperando su mensaje' }}</span></a>
       <ul class="estado-cola-datos" role="list">
         <li>{{ c.icono('reloj') }}<span>La más antigua, hace <strong>{{ mas_viejo }}</strong></span></li>
+        <li>{{ c.icono('cola') }}<span><strong data-cifra="pendiente">{{ cola_estados.pendiente }}</strong> en cola · <strong data-cifra="reintentar">{{ cola_estados.reintentar }}</strong> por reintentar</span></li>
       </ul>
       <a class="boton boton-claro boton-ver-cola" href="/registro?estado=pendientes">{{ c.icono('ojo') }}<span>Ver quiénes son</span></a>
       {% else %}
@@ -93,7 +94,9 @@
     </div>
     <div class="estado-pie">
       <div class="estado-botones">
-      {% if modo_ef == 'apagado' %}
+      {% if modo_ef == 'apagado' and not (usuario and usuario.es_admin) %}
+        <p class="estado-motivo">Para encenderlo, avisa al dueño de la cuenta.</p>
+      {% elif modo_ef == 'apagado' %}
         <form method="post" action="/encender"><button class="boton-claro boton-grande" data-ocupado="Encendiendo…">{{ c.icono('apagar') }}<span>Encender</span></button></form>
       {% else %}
         {% if puede_reanudar %}
@@ -101,7 +104,9 @@
         {% else %}
         <form method="post" action="/pausar"><button class="boton-vidrio boton-grande" data-ocupado="Pausando…">{{ c.icono('pausa') }}<span>Pausar</span></button></form>
         {% endif %}
+        {% if usuario and usuario.es_admin %}
         <form method="post" action="/apagar" data-confirmar="confirmar-apagar"><button class="boton-texto-claro" data-ocupado="Apagando…">{{ c.icono('apagar') }}<span>Apagar el bot</span></button></form>
+        {% endif %}
       {% endif %}
       </div>
       <p class="latido" title="El bot da señal de vida al menos una vez por minuto">{{ c.icono('reloj') }}<span>{% if latido == '—' %}Sin señal del bot todavía{% elif latido == '0 min' %}Última señal: hace menos de 1 min{% else %}Última señal: hace {{ latido }}{% endif %} · <span data-actualizado>actualizado ahora</span></span></p>
@@ -123,11 +128,21 @@
         <span class="cifra-icono">{{ c.icono('leads') }}</span>
         <strong data-cifra="leads_hoy">{{ leads_hoy }}</strong><span><a href="/leads">{{ 'número recibido' if leads_hoy == 1 else 'números recibidos' }}</a></span>
       </li>
+      <li class="cifra {{ 'tono-rojo' if fallidos_hoy else 'tono-gris' }}">
+        <span class="cifra-icono">{{ c.icono('alerta' if fallidos_hoy else 'check') }}</span>
+        <strong data-cifra="fallidos_hoy">{{ fallidos_hoy }}</strong><span>{% if fallidos_hoy %}<a href="/registro?estado=fallido">{{ 'fallido' if fallidos_hoy == 1 else 'fallidos' }}</a>{% else %}fallidos{% endif %}</span>
+      </li>
       <li class="cifra {{ 'tono-rojo' if errores else 'tono-gris' }}">
         <span class="cifra-icono">{{ c.icono('alerta' if errores else 'check') }}</span>
         <strong data-cifra="errores">{{ errores }}</strong><span>{{ 'errores del bot' if errores != 1 else 'error del bot' }}</span>
       </li>
     </ul>
+    {%- set uso = ((dms_24h / tope_diario_dm * 100) if tope_diario_dm else 100) | round | int -%}
+    {% if simulados %}<p class="tenue pequena">Además, {{ simulados }} {{ 'mensaje simulado' if simulados == 1 else 'mensajes simulados' }} en modo de prueba (no se enviaron).</p>{% endif %}
+    <div class="tope-hoy{{ ' lleno' if dms_24h >= tope_diario_dm }}">
+      <p>Tope: <strong data-cifra="dms_24h">{{ dms_24h }}</strong> de {{ tope_diario_dm }} mensajes privados en las últimas 24 h{% if dms_24h >= tope_diario_dm %}: <strong>tope alcanzado</strong>, el resto espera su turno en su sitio{% endif %}.</p>
+      <div class="barra-tope" role="img" aria-label="{{ [uso, 100] | min }} % del tope diario"><span style="width: {{ [uso, 100] | min }}%"></span></div>
+    </div>
     {% if leads_sin_hablar %}
     <p class="aviso aviso-ambar">{{ c.icono('leads') }}<span>
       {% if leads_sin_hablar %}<strong>{{ leads_sin_hablar }} {{ 'persona dejó su número' if leads_sin_hablar == 1 else 'personas dejaron su número' }}</strong> y {{ 'falta' if leads_sin_hablar == 1 else 'faltan' }} por marcar como «ya hablé». {% endif %}
@@ -137,8 +152,26 @@
 
 </div>
 
-<section class="tarjeta ritmo" id="velocidad" aria-labelledby="t-ritmo">
-  <h2 id="t-ritmo">Máximo de mensajes privados al día</h2>
-  <p class="tenue">{{ tope_diario_dm }} al día.{% if usuario and usuario.es_admin %} Se cambia en <a href="/ajustes">Ajustes</a>.{% endif %}</p>
+<section id="vivo-meta" data-vivo class="tarjeta meta-inicio" aria-labelledby="t-meta">
+  <h2 id="t-meta">Conexión con Facebook</h2>
+  <ul class="meta-lista" role="list">
+    <li class="{{ 'tono-verde' if token and token.ok else ('tono-rojo' if token else 'tono-gris') }}">
+      <span class="meta-icono">{{ c.icono('check' if token and token.ok else ('alerta' if token else 'info')) }}</span>
+      <div><p class="meta-titulo">Token de la Página</p>
+        <p class="tenue pequena">{% if not token %}Todavía sin comprobar.{% elif token.ok %}Funciona (comprobado hace {{ token.hace }}).{% else %}No funciona (hace {{ token.hace }}): {{ token.detalle }}{% endif %}
+        {%- if usuario and usuario.es_admin %} <a href="/conexion">Conexión</a>{% endif %}</p></div>
+    </li>
+    <li class="{{ 'tono-verde' if ultimo_aviso and ultimo_aviso.firma_ok else ('tono-ambar' if ultimo_aviso else 'tono-gris') }}">
+      <span class="meta-icono">{{ c.icono('conexion') }}</span>
+      <div><p class="meta-titulo">Último aviso de Meta</p>
+        <p class="tenue pequena">{% if ultimo_aviso %}Hace {{ ultimo_aviso_hace }} ({{ ultimo_aviso.recibido_en | local }}){% if ultimo_aviso.campo %}, {{ 'un comentario' if ultimo_aviso.campo == 'feed' else ('un mensaje' if ultimo_aviso.campo == 'messages' else ultimo_aviso.campo) }}{% endif %}{% if not ultimo_aviso.firma_ok %} · <strong>con la firma mal</strong>: no se atendió{% endif %}.{% else %}Todavía no ha llegado ninguno. Llegan cuando alguien comenta o escribe a la Página.{% endif %}</p></div>
+    </li>
+    <li class="tono-azul">
+      <span class="meta-icono">{{ c.icono('enviar') }}</span>
+      <div><p class="meta-titulo">Falta la respuesta pública</p>
+        <p class="tenue pequena"><strong data-cifra="dm_enviado">{{ cola_estados.dm_enviado }}</strong> {{ 'persona ya tiene' if cola_estados.dm_enviado == 1 else 'personas ya tienen' }} su mensaje privado y {{ 'espera' if cola_estados.dm_enviado == 1 else 'esperan' }} la respuesta en el comentario.</p></div>
+    </li>
+  </ul>
+  <p class="tenue pequena meta-tope">Máximo de mensajes privados al día: {{ tope_diario_dm }}.{% if usuario and usuario.es_admin %} Se cambia en <a href="/ajustes">Ajustes</a>.{% endif %}</p>
 </section>
 {% endblock %}

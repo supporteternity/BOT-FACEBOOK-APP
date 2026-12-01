@@ -1,0 +1,49 @@
+{#- Páginas públicas (sin login): privacidad, términos y borrado de datos. Meta las pide para poner la app en
+    modo Live. Llevan la marca SALVAJE, sin el menú ni el estado del bot. -#}
+{% import "_comun.html" as c with context %}
+<!doctype html>
+<html lang="es-MX">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{% block titulo %}{% endblock %} · SALVAJE</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/estaticos/marca/icono-32.png?v={{ version_estaticos }}">
+  <link rel="apple-touch-icon" href="/estaticos/marca/icono-180.png?v={{ version_estaticos }}">
+  <link rel="preload" href="/estaticos/fuentes/montserrat.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/estaticos/estilo.css?v={{ version_estaticos }}">
+  <script nonce="{{ request.state.csp_nonce }}">/* Modo claro u oscuro elegido con el botón; si no, el del dispositivo. */
+    try { var t = localStorage.getItem('tema-panel'); if (t === 'claro' || t === 'oscuro') document.documentElement.dataset.tema = t; } catch (e) {}</script>
+  <script src="/estaticos/panel.js?v={{ version_estaticos }}" defer></script>
+</head>
+<body class="pagina-legal pagina-{{ seccion }}">
+  {{ c.sprite() }}
+  <a class="saltar" href="#contenido">Saltar al contenido</a>
+  <header class="cabecera">
+    <div class="cabecera-dentro">
+      <span class="marca" aria-label="SALVAJE">
+        <span class="marca-placa">
+          <img class="marca-casco" src="/estaticos/marca/salvaje-casco.png?v={{ version_estaticos }}" alt="" width="29" height="32">
+          <img class="marca-nombre" src="/estaticos/marca/salvaje-nombre.png?v={{ version_estaticos }}" alt="SALVAJE" width="119" height="28">
+        </span>
+      </span>
+      <div class="acciones-cabecera">
+        <button type="button" class="boton-tema solo-js" data-boton-tema>
+          {{ c.icono('luna', 'a-oscuro') }}{{ c.icono('sol', 'a-claro') }}<span class="boton-tema-texto">Modo oscuro</span>
+        </button>
+      </div>
+    </div>
+  </header>
+  <main id="contenido" tabindex="-1" class="legal">
+    <article class="tarjeta legal-texto">
+      {% block contenido %}{% endblock %}
+      <p class="legal-fecha tenue pequena">Última actualización: {{ actualizado }}.</p>
+    </article>
+    <nav class="legal-enlaces" aria-label="Páginas legales">
+      <a href="/privacidad" {% if seccion == 'privacidad' %}aria-current="page"{% endif %}>Privacidad</a>
+      <a href="/terminos" {% if seccion == 'terminos' %}aria-current="page"{% endif %}>Términos</a>
+      <a href="/borrado-datos" {% if seccion == 'borrado' %}aria-current="page"{% endif %}>Borrado de datos</a>
+    </nav>
+  </main>
+</body>
+</html>

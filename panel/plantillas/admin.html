@@ -2,7 +2,8 @@
 {% import "_comun.html" as c with context %}
 {% block titulo %}Administración{% endblock %}
 {%- macro nivel(n) -%}<span class="etiqueta tono-{{ tono_nivel.get(n, 'gris') }}">{{ niveles.get(n, n) }}</span>{%- endmacro -%}
-{%- macro captura(ruta) -%}{% if ruta %} <a class="enlace-captura" href="/capturas/{{ ruta.replace('\\', '/').split('/')[-1] }}" target="_blank" rel="noopener">{{ c.icono('externo') }}Ver captura</a>{% endif %}{%- endmacro -%}
+{#- El bot de Facebook no hace capturas de pantalla (no hay navegador): sin enlaces «Ver captura». -#}
+{%- macro captura(ruta) -%}{%- endmacro -%}
 {% block contenido %}
 <div class="encabezado">
   <div>
@@ -39,7 +40,7 @@
       <select id="f-nivel" name="nivel"><option value="">Todos</option>{% for clave, nombre in niveles.items() %}<option value="{{ clave }}" {% if f.nivel == clave %}selected{% endif %}>{{ nombre }}</option>{% endfor %}</select></div>
     <div class="campo"><label for="f-dias">Días</label>
       <select id="f-dias" name="dias">{% for d in (1, 7, 30, 90, 180) %}<option {% if f.dias == d %}selected{% endif %}>{{ d }}</option>{% endfor %}</select></div>
-    <div class="campo campo-buscar"><label for="f-buscar">Buscar</label><input id="f-buscar" type="search" name="buscar" value="{{ f.buscar }}" placeholder="Texto, acción, @usuario…"></div>
+    <div class="campo campo-buscar"><label for="f-buscar">Buscar</label><input id="f-buscar" type="search" name="buscar" value="{{ f.buscar }}" placeholder="Texto, acción, nombre…"></div>
     <button class="secundario">{{ c.icono('buscar') }}<span>Filtrar</span></button>
     <a class="boton boton-secundario" href="/admin/linea.csv?origen={{ f.origen }}&quien={{ f.quien | urlencode }}&nivel={{ f.nivel }}&dias={{ f.dias }}&buscar={{ f.buscar | urlencode }}">{{ c.icono('descargar') }}<span>CSV</span></a>
   </form>
@@ -98,7 +99,7 @@
 
 {% elif ver == 'meta' %}
 <div class="tarjeta tarjeta-tabla">
-  <div class="tabla-cabeza"><h2>Avisos de Meta</h2><p class="tenue pequena">Permisos, token de la Página, límite de envíos (esperas de 1 h → 4 h → 24 h) y reanudaciones.</p></div>
+  <div class="tabla-cabeza"><h2>Avisos de Meta</h2><p class="tenue pequena">Todo lo que dijo Meta: permisos, token de la Página, límite de envíos (esperas de 1 h → 4 h → 24 h), caídas, lo hecho en Conexión y las reanudaciones.</p></div>
   {% if avisos %}
   <table role="table">
     <thead role="rowgroup"><tr role="row"><th scope="col">Cuándo</th><th scope="col">Qué</th><th scope="col">Nivel</th><th scope="col">Detalle</th></tr></thead>
@@ -132,7 +133,7 @@
 {% set ce = central %}
 <section class="tarjeta" aria-labelledby="t-central">
   <h2 id="t-central">Aviso a soporte por internet</h2>
-  <p class="ayuda tenue">Si está conectada, esta instalación manda a soporte su estado cada 5 minutos, lo que hace el bot, lo que se hace en el panel y el resumen diario. Nunca manda mensajes, comentarios, teléfonos, contraseñas ni capturas.</p>
+  <p class="ayuda tenue">Si está conectada, esta instalación manda a soporte su estado cada 5 minutos, lo que hace el bot, lo que se hace en el panel y el resumen diario. Nunca manda mensajes, comentarios, nombres ni identificadores de Facebook, teléfonos ni contraseñas: los nombres e identificadores salen cambiados por un código.</p>
   {% if central_hecho == 'clave' %}<p class="texto-error" role="alert">{{ c.icono('alerta') }}<span>La clave de soporte no es correcta.</span></p>{% endif %}
   {% if central_error %}<p class="texto-error" role="alert">{{ c.icono('alerta') }}<span>{{ central_error }}</span></p>{% endif %}
   {% if central_hecho == 'conectada' %}<p class="texto-ok" role="status">{{ c.icono('check') }}<span>Conectada: ya informa a soporte.</span></p>{% endif %}

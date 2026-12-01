@@ -119,7 +119,7 @@
 </form>
 </div>
 
-<script>
+<script nonce="{{ request.state.csp_nonce }}">
   const form = document.getElementById('form-correo');
   function cambiar() {
     const gmail = form.proveedor.value === 'gmail';

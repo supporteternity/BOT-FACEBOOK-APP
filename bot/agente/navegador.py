@@ -249,6 +249,16 @@ class Navegador:
             log.info("Captura sin alta resolución: %s", e)
             pagina.screenshot(path=str(ruta))
 
+    def version_chrome(self) -> str | None:
+        """La versión de Chrome abierto (va en el latido; p. ej. «131.0.6778.33»). None si no se puede saber."""
+        try:
+            producto = str(self._sesion_cdp().send("Browser.getVersion").get("product") or "")
+        except Exception as e:  # noqa: BLE001 — solo es un dato para el panel
+            log.debug("No se pudo leer la versión de Chrome: %s", e)
+            return None
+        version = producto.rsplit("/", 1)[-1][:40]
+        return version if re.fullmatch(r"[0-9.]{1,40}", version) else None
+
     def _sesion_cdp(self):
         if getattr(self, "_cdp", None) is None or self._cdp[0] is not self.pagina:
             self._cdp = (self.pagina, self.contexto.new_cdp_session(self.pagina))

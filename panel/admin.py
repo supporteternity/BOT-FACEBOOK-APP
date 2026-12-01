@@ -8,6 +8,8 @@ Pestañas:
 - meta:    avisos de Meta: todos los eventos meta_* (permisos, token, límite, caída), lo de Conexión y reanudar.
 - salud:   estado del bot, latido, cola, versión, sistema, disco y tamaños.
 - accesos: usuarios, entradas al panel, contraseñas incorrectas e intentos sin permiso.
+- perfil:  «Avisos de Facebook (perfil)»: los eventos del perfil personal (`plataforma = 'facebook_perfil'`) con la
+           captura borrosa que sube la computadora. Va por su propia ruta (`/admin/perfil/avisos`).
 """
 
 from __future__ import annotations
@@ -65,6 +67,19 @@ EVENTOS: dict[str, tuple[str, str]] = {
     "resumen": ("Resumen diario enviado", "info"),
     "lead": ("Lead nuevo", "info"),
     "hablado": ("El equipo ya habló con un lead", "info"),
+    # Perfil personal (DISENO-PERFIL.md §2.6 y §6.3).
+    "perfil_sesion": ("Perfil: Facebook cerró la sesión", "critico"),
+    "perfil_revision": ("Perfil: parado, necesita a una persona", "critico"),
+    "perfil_frenado": ("Perfil: Facebook pidió ir más despacio", "aviso"),
+    "perfil_caida": ("Perfil: Facebook no responde, el perfil espera", "aviso"),
+    "perfil_autoprueba": ("Perfil: Facebook cambió algo (prueba diaria)", "aviso"),
+    "perfil_captura": ("Perfil: captura de un aviso (borrosa)", "info"),
+    "perfil_sin_id": ("Perfil: comentarios sin número (no se guardan)", "aviso"),
+    "perfil_arranque": ("Perfil: el proceso del perfil arrancó", "info"),
+    "perfil_codigo": ("Perfil: código de vinculación pedido", "info"),
+    "perfil_vinculado": ("Perfil: computadora vinculada", "info"),
+    "perfil_desvinculado": ("Perfil: computadora desvinculada", "aviso"),
+    "perfil_trabajo": ("Perfil: encargo a la computadora desde el panel", "info"),
 }
 # «Avisos de Meta»: todos los eventos meta_* (los que el núcleo apunte, también los nuevos), lo de Conexión y «Reanudar».
 META = ("reanudar", "token_ok", "token_error", "webhook_suscrito", "webhook_error", "conexion_guardada")
@@ -224,6 +239,46 @@ def avisos_meta(conn: sqlite3.Connection, ahora: datetime, dias: int = 30) -> li
                                   (*META, iso(ahora - timedelta(days=dias)), LIMITE))]
 
 
+def avisos_perfil(conn: sqlite3.Connection, ahora: datetime, dias: int = 30) -> list[dict]:
+    """«Avisos de Facebook (perfil)»: los eventos del perfil, lo último primero. `captura` solo dice si hay una
+    (la imagen se pide por el id del evento: el panel nunca recibe una ruta)."""
+    return [{"id": e["id"], "cuando": e["creado_en"], "tipo": e["tipo"], "que": nombre_evento(e["tipo"]),
+             "nivel": nivel_evento(e["tipo"]), "detalle": _detalle_perfil(e["tipo"], e["detalle"]),
+             "captura": bool(e["captura"])}
+            for e in conn.execute("SELECT id, tipo, detalle, captura, creado_en FROM eventos "
+                                  "WHERE plataforma = 'facebook_perfil' AND creado_en >= ? ORDER BY id DESC LIMIT ?",
+                                  (iso(ahora - timedelta(days=dias)), LIMITE))]
+
+
+def _detalle_perfil(tipo: str, detalle: str | None) -> str:
+    """`alerta_pendiente` guarda el correo en JSON: se enseña su asunto."""
+    if tipo == "alerta_pendiente" and detalle:
+        try:
+            d = json.loads(detalle)
+        except ValueError:
+            return detalle
+        if isinstance(d, dict) and d.get("asunto"):
+            return str(d["asunto"])
+    return detalle or ""
+
+
+def ruta_captura_perfil(conn: sqlite3.Connection, evento_id: int) -> Path | None:
+    """La captura borrosa de un evento del perfil, solo si está dentro de `<datos>/capturas/perfil/` (la ruta de la
+    base no se cree a ciegas: nada de rutas fuera de esa carpeta)."""
+    fila = conn.execute("SELECT captura FROM eventos WHERE id = ? AND plataforma = 'facebook_perfil'",
+                        (evento_id,)).fetchone()
+    if not fila or not fila[0]:
+        return None
+    carpeta = (config.carpeta_datos() / "capturas" / "perfil").resolve()
+    try:
+        ruta = Path(fila[0]).resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    if ruta.parent != carpeta or ruta.suffix.lower() != ".png" or not ruta.is_file():
+        return None
+    return ruta
+
+
 def _tam(ruta: Path) -> int:
     try:
         if ruta.is_dir():
@@ -269,7 +324,26 @@ def salud(conn: sqlite3.Connection, ahora: datetime) -> dict:
         "python": sys.version.split()[0], "carpeta_datos": str(datos), "disco": libre, "poco_disco": poco_disco,
         "tam_db": tam_legible(_tam(db.ruta_db())), "tam_logs": tam_legible(_tam(datos / "logs")),
         "hora": ahora.astimezone(UTC).isoformat(timespec="seconds"),
+        "perfil": _salud_perfil(conn, ahora),
     }
+
+
+def _salud_perfil(conn: sqlite3.Connection, ahora: datetime) -> dict | None:
+    """El perfil personal (fila 2 de `estado_bot`). None si la base aún no la tiene."""
+    fila = conn.execute("SELECT * FROM estado_bot WHERE id = 2").fetchone()
+    if fila is None:
+        return None
+    from bot.perfil import computadora
+
+    e = dict(fila)
+    latido = e.get("ultimo_latido")
+    segundos = (ahora - _fecha(latido)).total_seconds() if latido else None
+    return {"modo": e.get("modo", "—"), "mensaje": e.get("mensaje") or "", "frenado_hasta": e.get("frenado_hasta"),
+            "latido": latido,
+            "latido_hace": "—" if segundos is None else (f"{int(segundos)} s" if segundos < 120 else f"{int(segundos // 60)} min"),
+            "computadora": computadora.etiqueta(conn, ahora),
+            "cola": conn.execute("SELECT COUNT(*) FROM comentarios WHERE plataforma = 'facebook_perfil' "
+                                 "AND estado IN ('pendiente', 'reintentar')").fetchone()[0]}
 
 
 def accesos(conn: sqlite3.Connection, ahora: datetime, dias: int = 30) -> dict:

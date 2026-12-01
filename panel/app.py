@@ -1534,16 +1534,30 @@ def crear_app() -> FastAPI:
         return RedirectResponse("/admin?ver=salud&central=" + ("encendido" if activar == "1" else "apagado"),
                                 status_code=303)
 
-    # ------------------------------------------------------------ computadora del perfil (fase P2, mínimo)
+    # ------------------------------------------------------------ computadora del perfil (fases P2 y P5-B)
+    # Todo /admin/perfil* es solo para Dueño y Soporte (RUTAS_ADMIN en el middleware y solo_admin en cada ruta).
+    # «Actualizar» y subir el zip, solo Soporte. Los POST pasan por la comprobación de Origin del middleware.
 
-    def _perfil_computadora(request: Request, conn: sqlite3.Connection, codigo: str | None = None) -> HTMLResponse:
-        from bot.perfil import computadora, vinculo
+    def _perfil_computadora(request: Request, conn: sqlite3.Connection, codigo: str | None = None,
+                            status: int = 200, **extra) -> HTMLResponse:
+        from bot.perfil import computadora, trabajos, vinculo
 
         momento = ahora()
-        return pagina(request, "perfil_computadora.html", conn, codigo_vinculo=codigo,
-                      vinculada=vinculo.vinculada(), estado_pc=computadora.etiqueta(conn, momento),
-                      latido=computadora.ultimo_latido(conn), codigo_vigente=vinculo.codigo_vigente(conn, momento),
-                      hecho=request.query_params.get("hecho", ""))
+        trabajos.cerrar_vencidos(conn, trabajos.PANEL, momento)
+        yo = request.state.usuario
+        return pagina(request, "perfil_computadora.html", conn, codigo=status, codigo_vinculo=codigo,
+                      vinculada=vinculo.vinculada(), pc=computadora.ficha(conn, momento),
+                      estado_pc=computadora.etiqueta(conn, momento), latido=computadora.ultimo_latido(conn),
+                      codigo_vigente=vinculo.codigo_vigente(conn, momento), encargos=trabajos.ultimos_del_panel(conn),
+                      es_soporte=yo.rol == "soporte", zip_nuevo=api_perfil.zip_guardado() if yo.rol == "soporte" else None,
+                      max_zip_mb=api_perfil.MAX_ZIP // (1024 * 1024), hecho=request.query_params.get("hecho", ""),
+                      **{"error_zip": None, **extra})
+
+    def _solo_soporte(request: Request) -> Response | None:
+        if solo_admin(request).rol != "soporte":
+            return Response("Solo Soporte puede actualizar la computadora del perfil.", status_code=403,
+                            media_type="text/plain; charset=utf-8")
+        return None
 
     @app.get("/admin/perfil", response_class=HTMLResponse)
     def perfil_computadora(request: Request, conn=Depends(conexion)):
@@ -1565,6 +1579,96 @@ def crear_app() -> FastAPI:
         solo_admin(request)
         vinculo.desvincular(conn, ahora())
         return RedirectResponse("/admin/perfil?hecho=desvinculada", status_code=303)
+
+    def _encargar(request: Request, conn: sqlite3.Connection, tipo: str, hecho: str) -> RedirectResponse:
+        """Encarga un trabajo de control a la computadora. Uno a la vez por tipo: pulsar dos veces no encarga dos."""
+        from bot.perfil import trabajos, vinculo
+
+        solo_admin(request)
+        if not vinculo.vinculada():
+            return RedirectResponse("/admin/perfil?hecho=sin_vincular", status_code=303)
+        tid = trabajos.encargar_del_panel(conn, tipo, {}, ahora())
+        return RedirectResponse(f"/admin/perfil?hecho={hecho if tid else hecho + '_ya'}", status_code=303)
+
+    @app.post("/admin/perfil/abrir-sesion")
+    def perfil_abrir_sesion(request: Request, conn=Depends(conexion)):
+        """Abre en la computadora la ventana de Chrome para entrar en Facebook (trabajo `abrir_sesion`)."""
+        return _encargar(request, conn, "abrir_sesion", "abrir")
+
+    @app.post("/admin/perfil/ya-entre")
+    def perfil_ya_entre(request: Request, conn=Depends(conexion)):
+        """«Ya entré»: cierra esa ventana y el bot vuelve a usar Chrome (trabajo `cerrar_sesion`)."""
+        return _encargar(request, conn, "cerrar_sesion", "entre")
+
+    @app.post("/admin/perfil/actualizacion", response_class=HTMLResponse)
+    async def perfil_subir_zip(request: Request):
+        """Solo Soporte: sube el zip de la versión nueva del agente. Se guarda en la carpeta de datos con su SHA-256.
+        Hasta 50 MB y solo .zip. No se cambia mientras hay una actualización en curso."""
+        from starlette.concurrency import run_in_threadpool
+
+        from bot.perfil import trabajos
+
+        if (no := _solo_soporte(request)) is not None:
+            return no
+        largo = request.headers.get("content-length") or ""
+        if not largo.isdigit() or int(largo) > api_perfil.MAX_ZIP + 1024 * 1024:
+            return RedirectResponse("/admin/perfil?hecho=zip_grande", status_code=303)
+        conn = db.conectar(hilos=True)
+        try:
+            trabajos.cerrar_vencidos(conn, ("actualizar",), ahora())
+            if trabajos.hay_en_curso(conn, "actualizar"):
+                return RedirectResponse("/admin/perfil?hecho=actualizar_ya", status_code=303)
+            try:
+                async with request.form(max_files=1, max_fields=5) as formulario:
+                    archivo = formulario.get("zip")
+                    if archivo is None or isinstance(archivo, str) or not archivo.filename:
+                        raise api_perfil.ZipNoValido("Elige el archivo .zip de la versión nueva.")
+                    await run_in_threadpool(api_perfil.guardar_zip, archivo.file, archivo.filename, ahora())
+            except api_perfil.ZipNoValido as e:
+                return _perfil_computadora(request, conn, status=400, error_zip=str(e))
+            except Exception as e:  # noqa: BLE001 — formulario mal formado (multipart roto, demasiados campos…)
+                log.warning("Zip de actualización rechazado: %s", type(e).__name__)
+                return _perfil_computadora(request, conn, status=400, error_zip="No se pudo leer el archivo enviado.")
+        finally:
+            conn.close()
+        return RedirectResponse("/admin/perfil?hecho=zip_subido", status_code=303)
+
+    @app.post("/admin/perfil/actualizar")
+    def perfil_actualizar(request: Request, conn=Depends(conexion)):
+        """Solo Soporte: trabajo `actualizar` con la URL del zip subido y su SHA-256 (DISENO-PERFIL.md §6.6)."""
+        from bot.perfil import vinculo
+
+        if (no := _solo_soporte(request)) is not None:
+            return no
+        if not vinculo.vinculada():
+            return RedirectResponse("/admin/perfil?hecho=sin_vincular", status_code=303)
+        try:
+            tid = api_perfil.encargar_actualizacion(conn, ahora())
+        except FileNotFoundError:
+            return RedirectResponse("/admin/perfil?hecho=sin_zip", status_code=303)
+        return RedirectResponse(f"/admin/perfil?hecho={'actualizar' if tid else 'actualizar_ya'}", status_code=303)
+
+    @app.get("/admin/perfil/avisos", response_class=HTMLResponse)
+    def perfil_avisos(request: Request, conn=Depends(conexion)):
+        """Administración → «Avisos de Facebook (perfil)», con la captura borrosa que sube la computadora."""
+        solo_admin(request)
+        momento, f = ahora(), _filtros(request)
+        return pagina(request, "admin.html", conn, ver="perfil", pestanas=admin.PESTANAS, f=f, niveles=admin.NIVELES,
+                      tono_nivel=admin.TONO_NIVEL, salud=admin.salud(conn, momento), nombres_rol=usuarios.ROLES,
+                      avisos_perfil=admin.avisos_perfil(conn, momento, max(f["dias"], 30)))
+
+    @app.get("/admin/perfil/captura/{eid}")
+    def perfil_captura(request: Request, eid: int, conn=Depends(conexion)):
+        """La captura borrosa de un aviso del perfil. Se pide por el id del evento (nunca por una ruta) y solo se
+        sirve si está dentro de la carpeta de capturas del perfil."""
+        solo_admin(request)
+        ruta = admin.ruta_captura_perfil(conn, eid)
+        if ruta is None:
+            return Response("No hay captura.", status_code=404, media_type="text/plain; charset=utf-8")
+        from fastapi.responses import FileResponse
+
+        return FileResponse(ruta, media_type="image/png", content_disposition_type="inline",
+                            filename=f"aviso-perfil-{eid}.png")
 
     @app.get("/admin/linea.csv")
     def admin_csv(request: Request, conn=Depends(conexion)):

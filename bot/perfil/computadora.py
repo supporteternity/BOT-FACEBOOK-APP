@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 from datetime import datetime, timedelta
 
@@ -32,6 +33,7 @@ MODO_DE = {"sin_vincular": "sin_computadora", "desconectada": "computadora_desco
 ETIQUETA = {"sin_vincular": "Sin computadora vinculada", "desconectada": "Sin computadora (no da señales)",
             "sin_internet": "La computadora no tiene internet", "actualizar": "Hay que actualizar la computadora",
             "conectada": "Computadora conectada"}
+RE_ALIAS = re.compile(r"[A-Za-z0-9.\-_]{1,100}")  # como `remoto.RE_ALIAS`
 ASUNTO_CAIDA = "La computadora del perfil no responde"
 
 
@@ -58,18 +60,26 @@ def _numero(valor, minimo: float = 0, maximo: float = 1e9) -> float | int | None
     return valor if minimo <= valor <= maximo else None
 
 
+def _imprimible(valor, largo: int) -> str | None:
+    """Texto corto sin caracteres de control (se enseña en el panel)."""
+    texto = _texto(valor, largo)
+    return texto if texto and texto.isprintable() else None
+
+
 def limpiar_latido(cuerpo: dict) -> dict:
     """Solo los campos conocidos, con su tipo y un tamaño máximo."""
     cuenta = cuerpo.get("cuenta")
+    alias = cuerpo.get("cuenta_alias")
     trabajo = cuerpo.get("trabajo_en_curso")
     return {
         "version": _texto(cuerpo.get("version"), 30),
         "protocolo": _numero(cuerpo.get("protocolo"), 0, 1000),
         "sistema": _texto(cuerpo.get("sistema"), 80),
         "python": _texto(cuerpo.get("python"), 30),
-        "chrome": _texto(cuerpo.get("chrome"), 40),
+        "chrome": _imprimible(cuerpo.get("chrome"), 40),
         "disco_libre_gb": _numero(cuerpo.get("disco_libre_gb"), 0, 1e6),
         "cuenta": cuenta if isinstance(cuenta, str) and cuenta.isdigit() and len(cuenta) <= 30 else None,
+        "cuenta_alias": alias if isinstance(alias, str) and RE_ALIAS.fullmatch(alias) else None,
         "trabajo_en_curso": trabajo if isinstance(trabajo, int) and not isinstance(trabajo, bool) else None,
         "internet": cuerpo.get("internet") if isinstance(cuerpo.get("internet"), bool) else None,
         "ventana_sesion": cuerpo.get("ventana_sesion") is True,
@@ -164,3 +174,33 @@ def _alerta(conn: sqlite3.Connection, alerta: Alerta, ahora: datetime) -> bool:
     from bot.perfil import freno
 
     return freno.alertar(conn, alerta, ahora)
+
+
+# ---------------------------------------------------------------- página «Computadora del perfil» (fase P5)
+
+
+def _gb(valor) -> str | None:
+    if valor is None:
+        return None
+    return f"{valor:.1f} GB libres".replace(".", ",")
+
+
+def ficha(conn: sqlite3.Connection, ahora: datetime) -> dict:
+    """Lo que enseña la página: cada dato del último latido, o None si no llegó (la página pone «—»)."""
+    lat = ultimo_latido(conn) or {}
+    que = estado(conn, ahora)
+    version = lat.get("version")
+    cuenta = lat.get("cuenta")
+    esperada = config.leer(conn, "perfil_cuenta_id") or None
+    return {
+        "vinculada": que != "sin_vincular", "estado": que, "etiqueta": ETIQUETA[que],
+        "conectada": que == "conectada", "recibido_en": lat.get("recibido_en"),
+        "version": version, "version_minima": version_minima(conn),
+        "vieja": bool(lat) and es_vieja(conn, version),
+        "sistema": lat.get("sistema"), "chrome": lat.get("chrome"), "python": lat.get("python"),
+        "disco": _gb(lat.get("disco_libre_gb")), "poco_disco": lat.get("disco_libre_gb") is not None and lat["disco_libre_gb"] < 2,
+        "cuenta": cuenta, "cuenta_alias": lat.get("cuenta_alias"),
+        "otra_cuenta": bool(cuenta and esperada and cuenta != esperada),
+        "internet": lat.get("internet"), "ventana_sesion": bool(lat.get("ventana_sesion")),
+        "cuelgues_24h": lat.get("cuelgues_24h"),
+    }

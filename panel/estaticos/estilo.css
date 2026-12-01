@@ -883,3 +883,16 @@ html.con-js #form-correo.plegado { display: none; }
   .nav-escritorio .icono { display: none; }
   .nav-escritorio a { padding-inline: 11px; }
 }
+
+/* ---- P5-B: computadora ---- */
+.pc-estado { display: flex; align-items: center; gap: var(--e2); }
+.pc-estado .icono { color: var(--tenue); }
+.pc-conectada .icono { color: var(--verde); }
+.pc-desconectada .icono, .pc-sin_internet .icono, .pc-actualizar .icono { color: var(--rojo); }
+.pc-datos { margin-top: var(--e3); }
+.pc-botones { display: flex; flex-wrap: wrap; gap: var(--e3); margin-top: var(--e3); }
+.pc-botones form { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.encargo-ultimo { margin: 0; max-width: 36ch; }
+.pc-sha { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; }
+.codigo-vinculo { font-size: 1.5rem; letter-spacing: .08em; overflow-wrap: anywhere; }
+.captura-perfil img { display: block; max-width: 100%; height: auto; margin-top: var(--e2); border: 1px solid var(--borde); border-radius: 10px; }

@@ -91,11 +91,13 @@ Decisiones:
 
 ```json
 {"protocolo": 1, "version": "0.1.0", "sistema": "Darwin 25.0", "python": "3.12.x", "disco_libre_gb": 120.5,
- "cuenta": "<c_user o null>", "trabajo_en_curso": 41, "internet": true, "ventana_sesion": false, "cuelgues_24h": 0}
+ "chrome": "131.0.6778.33", "cuenta": "<c_user o null>", "trabajo_en_curso": 41, "internet": true, "ventana_sesion": false, "cuelgues_24h": 0}
 ```
 
 - Respuesta: si trae `cuenta_id` (número), el agente la usa para el vigía. El resto (`version_minima`, `actualizar`) es del VPS: el agente no deja de pedir trabajo por ello (el VPS no le dará).
-- La versión de Chrome no va aún (hace falta abrir el navegador para saberla). Pendiente.
+- `chrome`: la versión de Chrome, leída por CDP tras el primer trabajo con el navegador abierto (null hasta entonces).
+- `cuenta_alias` (opcional, texto `[A-Za-z0-9._-]{1,100}`): el VPS lo acepta y lo enseña, pero este agente aún no lo
+  manda (no sabe el alias de la cuenta sin abrir su perfil).
 
 ## 6. Bandeja (`leer_bandeja`)
 

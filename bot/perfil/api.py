@@ -14,8 +14,11 @@ import ipaddress
 import json
 import logging
 import os
+import re
+import secrets
 import threading
 import time
+import zipfile
 from collections import deque
 from pathlib import Path
 
@@ -284,14 +287,95 @@ def sha256_de(ruta: Path) -> str:
     return resumen.hexdigest()
 
 
-def encargar_actualizacion(conn, ahora) -> int:
+def encargar_actualizacion(conn, ahora) -> int | None:
     """Soporte pidió actualizar la computadora: trabajo `actualizar` con la URL del zip en este mismo panel y su
-    SHA-256 (lo usa `bot/agente/actualizar.py`). El zip tiene que estar en `<datos>/actualizacion/agente.zip`."""
+    SHA-256 (lo usa `bot/agente/actualizar.py`). El zip tiene que estar en `<datos>/actualizacion/agente.zip`.
+    None si ya hay una actualización en curso (no se encargan dos)."""
     ruta = ruta_zip()
     if not ruta.is_file():
         raise FileNotFoundError(f"Falta el zip de la versión nueva en {ruta}")
-    return trabajos.crear(conn, "actualizar", {"url": URL_ACTUALIZACION, "sha256": sha256_de(ruta)}, ahora,
-                          trabajos.PLAZO_LECTURA)
+    return trabajos.encargar_del_panel(conn, "actualizar", {"url": URL_ACTUALIZACION, "sha256": sha256_de(ruta)},
+                                       ahora, trabajos.PLAZO_LECTURA)
+
+
+# ---------------------------------------------------------------- zip de la versión nueva (lo sube Soporte)
+
+MAX_ZIP = 50 * 1024 * 1024
+MAX_ENTRADAS_ZIP = 20_000
+ARCHIVO_DATOS_ZIP = "agente.json"
+
+
+class ZipNoValido(ValueError):
+    """El archivo subido no vale como versión nueva (el texto se enseña en el panel)."""
+
+
+def nombre_saneado(nombre: str | None) -> str:
+    """Solo el nombre final, con letras, números, punto, guion y guion bajo (para enseñarlo, nunca como ruta)."""
+    base = re.split(r"[\\/]", nombre or "")[-1]
+    limpio = re.sub(r"[^A-Za-z0-9._-]", "_", base).strip("._")[:80]
+    return limpio or "agente.zip"
+
+
+def _comprobar_zip(ruta: Path) -> None:
+    try:
+        with zipfile.ZipFile(ruta) as z:
+            nombres = z.namelist()
+    except (zipfile.BadZipFile, OSError, ValueError) as e:
+        raise ZipNoValido("El archivo no es un .zip válido.") from e
+    if not nombres:
+        raise ZipNoValido("El .zip está vacío.")
+    if len(nombres) > MAX_ENTRADAS_ZIP:
+        raise ZipNoValido("El .zip tiene demasiados archivos.")
+    for n in nombres:
+        partes = n.replace("\\", "/").split("/")
+        if n.startswith(("/", "\\")) or ".." in partes or re.match(r"^[A-Za-z]:", n):
+            raise ZipNoValido("El .zip tiene rutas no permitidas.")
+
+
+def guardar_zip(fuente, nombre: str | None, momento) -> dict:
+    """Guarda el zip que sube Soporte en `<datos>/actualizacion/agente.zip` (nunca en el código) y apunta su nombre,
+    tamaño y SHA-256. Lanza ZipNoValido (y no toca el zip anterior) si no es .zip, pasa de MAX_ZIP o está mal."""
+    if not (nombre or "").lower().endswith(".zip"):
+        raise ZipNoValido("Solo se admite un archivo .zip.")
+    destino = ruta_zip()
+    destino.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = destino.with_name(f".subiendo-{secrets.token_hex(8)}.zip")
+    resumen, total = hashlib.sha256(), 0
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            for trozo in iter(lambda: fuente.read(1024 * 1024), b""):
+                total += len(trozo)
+                if total > MAX_ZIP:
+                    raise ZipNoValido(f"El .zip pasa de {MAX_ZIP // (1024 * 1024)} MB.")
+                resumen.update(trozo)
+                f.write(trozo)
+        _comprobar_zip(tmp)
+        os.replace(tmp, destino)
+    finally:
+        tmp.unlink(missing_ok=True)
+    datos = {"nombre": nombre_saneado(nombre), "tam": total, "sha256": resumen.hexdigest(), "subido_en": iso(momento)}
+    archivo = destino.with_name(ARCHIVO_DATOS_ZIP)
+    archivo.write_text(json.dumps(datos), encoding="utf-8")
+    return datos
+
+
+def zip_guardado() -> dict | None:
+    """El zip que hay ahora para actualizar: {nombre, tam, sha256, subido_en}, o None."""
+    ruta = ruta_zip()
+    if not ruta.is_file():
+        return None
+    try:
+        datos = json.loads(ruta.with_name(ARCHIVO_DATOS_ZIP).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        datos = {}
+    if not isinstance(datos, dict):
+        datos = {}
+    sha = sha256_de(ruta)
+    if datos.get("sha256") != sha:  # puesto a mano en la carpeta: se enseña lo que hay de verdad
+        datos = {"nombre": "agente.zip", "subido_en": None}
+    return {"nombre": str(datos.get("nombre") or "agente.zip")[:80], "tam": ruta.stat().st_size, "sha256": sha,
+            "subido_en": datos.get("subido_en")}
 
 
 @router.get("/actualizacion")

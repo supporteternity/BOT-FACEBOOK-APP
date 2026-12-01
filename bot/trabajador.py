@@ -25,7 +25,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from bot import config, db, graph, leads, limpieza, procesar
+from bot import alertas, config, db, graph, leads, limpieza, procesar
 from bot.freno import Freno
 from bot.ritmo import iso
 
@@ -154,7 +154,9 @@ class Trabajador:
         if self._ultimos_leads is None or ahora - self._ultimos_leads >= CADA_LEADS:
             self._ultimos_leads = ahora
             try:
-                leads.reintentar(self.conn, ahora)
+                with alertas.tiempo_smtp(procesar.TIEMPO_SMTP_TRABAJADOR):  # un correo lento no para la cola
+                    leads.reintentar(self.conn, ahora)
+                procesar.confirmaciones_colgadas(self.conn, ahora)
             except Exception:
                 log.exception("Fallo al reintentar los leads")
         if self._ultima_limpieza is None or ahora - self._ultima_limpieza >= CADA_LIMPIEZA:

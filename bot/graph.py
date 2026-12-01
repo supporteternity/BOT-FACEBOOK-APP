@@ -158,7 +158,9 @@ class Graph:
         """Cliente para una Página. `transport`: httpx.MockTransport en los tests (Graph falso)."""
         if not page_id or not _ID.match(str(page_id)):
             raise SinSecretos("META_PAGE_ID no es un id de Página válido")
-        if not token or any(c.isspace() for c in token):
+        # Solo ASCII visible: un carácter raro (pegado a mano en el .env) rompía la cabecera Authorization (excepción
+        # que no era SinSecretos, o un fallo en cada envío tomado por error de red).
+        if not token or not token.isascii() or not token.isprintable() or any(c.isspace() for c in token):
             raise SinSecretos("META_PAGE_TOKEN vacío o no válido")
         if not _VERSION.match(version or ""):
             raise SinSecretos(f"GRAPH_VERSION no válida: {version!r} (ejemplo: v27.0)")
@@ -263,14 +265,32 @@ class Graph:
         """POST /{comment_id}/likes."""
         self._llamar("POST", f"/{self._id(comment_id)}/likes", {})
 
+    PAGINAS_RESPUESTAS = 10  # 10 × 50 respuestas como mucho; si hay más, no se sabe (y no se publica)
+
     def pagina_ya_respondio(self, comment_id: str) -> bool:
         """GET /{comment_id}/comments?fields=from{id}&limit=50: ¿la Página ya contestó a este comentario? Se usa antes
-        de repetir una respuesta pública que quedó en el aire (timeout), para no publicarla dos veces."""
-        datos = self._llamar("GET", f"/{self._id(comment_id)}/comments", params={"fields": "from{id}", "limit": 50})
-        respuestas = datos.get("data")
-        return any(isinstance(r, dict) and isinstance(r.get("from"), dict)
-                   and str(r["from"].get("id")) == self.page_id for r in (respuestas if isinstance(respuestas, list)
-                                                                          else []))
+        de repetir una respuesta pública que quedó en el aire (timeout), para no publicarla dos veces. Sigue las
+        páginas (cursor `after`, nunca la URL `next`, que podría llevar el token): en un comentario con más de 50
+        respuestas, la de la Página puede no estar en la primera. Si tras PAGINAS_RESPUESTAS aún hay más, lanza
+        ErrorRed: sin saberlo no se publica."""
+        ruta, params = f"/{self._id(comment_id)}/comments", {"fields": "from{id}", "limit": 50}
+        for _ in range(self.PAGINAS_RESPUESTAS):
+            datos = self._llamar("GET", ruta, params=params)
+            respuestas = datos.get("data")
+            if any(isinstance(r, dict) and isinstance(r.get("from"), dict) and str(r["from"].get("id")) == self.page_id
+                   for r in (respuestas if isinstance(respuestas, list) else [])):
+                return True
+            paging = datos.get("paging") if isinstance(datos.get("paging"), dict) else {}
+            cursores = paging.get("cursors") if isinstance(paging.get("cursors"), dict) else {}
+            despues = cursores.get("after")
+            if not paging.get("next"):
+                return False
+            if not isinstance(despues, str) or not despues:  # hay más, pero sin cursor no se puede mirar: no se sabe
+                raise ErrorRed("Meta dice que hay más respuestas pero no da el cursor: no se pudo comprobar si la "
+                               "Página ya respondió", quiza_enviado=False)
+            params = {**params, "after": despues}
+        raise ErrorRed(f"más de {self.PAGINAS_RESPUESTAS * 50} respuestas: no se pudo comprobar si la Página ya "
+                       "respondió", quiza_enviado=False)
 
     def nombre_de(self, psid: str) -> str | None:
         """GET /{psid}?fields=first_name,name: el nombre de quien escribe por Messenger (None si Meta no lo da)."""

@@ -452,6 +452,10 @@ def _procesar(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime,
         return _caducar(conn, c, ahora, motivo), None
 
     if prueba:
+        if c["motivo"] == DM_INCIERTO:
+            # Un DM de verdad quedó en el aire antes de activar el modo de prueba: `simulado` borraría la marca y
+            # esa persona podría recibir un segundo DM en esta publicación. Se queda `fallido/dm_incierto`.
+            return _caducar(conn, c, ahora, "modo de prueba"), None
         return _simular(conn, c, ahora, rng), None
 
     cupo = ritmo.cupo_dm(conn, ahora)
@@ -808,9 +812,11 @@ def procesar_mensajes(conn: sqlite3.Connection, graph: Graph | None, ahora: date
             log.exception("Fallo inesperado con el mensaje %s", m["id"])
             if conn.in_transaction:
                 conn.rollback()
-            _fallo_mensaje(conn, m["id"], e, ahora)
             if isinstance(e, sqlite3.OperationalError):
-                break  # la base no responde (bloqueada, disco lleno…): se sigue en la próxima vuelta
+                # La base no responde (bloqueada, disco lleno…): no es culpa del mensaje y no cuenta para
+                # descartarlo (un mensaje con teléfono descartado sería un lead perdido). Se sigue en otra vuelta.
+                break
+            _fallo_mensaje(conn, m["id"], e, ahora)
             continue
         hechos += 1
     return hechos + confirmar_pendientes(conn, graph, ahora)
@@ -840,8 +846,8 @@ CONFIRMACION_COLGADA = timedelta(minutes=10)
 
 
 def confirmaciones_colgadas(conn: sqlite3.Connection, ahora: datetime) -> int:
-    """Al arrancar: una confirmación que lleva más de 10 min en `enviando` es de un proceso que murió en mitad de
-    la llamada. No se sabe si salió → `incierta` (nunca se repite)."""
+    """Al arrancar (y cada minuto en «trabajar»): una confirmación que lleva más de 10 min en `enviando` es de un
+    proceso que murió en mitad de la llamada. No se sabe si salió → `incierta` (nunca se repite)."""
     with db.junto(conn):
         n = conn.execute("UPDATE leads SET confirmacion = 'incierta' WHERE confirmacion = 'enviando' "
                          "AND (confirmacion_en IS NULL OR confirmacion_en < ?)",
@@ -888,7 +894,8 @@ def _mensaje(conn: sqlite3.Connection, graph: Graph | None, m: sqlite3.Row, ahor
                      (m["creado_en"], lead_id))
         conn.execute("UPDATE contactos SET humano = 1, humano_motivo = 'dio su número' WHERE user_id = ?", (psid,))
     try:
-        leads.avisar(conn, lead_id, ahora)
+        with alertas.tiempo_smtp(TIEMPO_SMTP_TRABAJADOR):  # «trabajar»: un correo lento no puede parar la cola
+            leads.avisar(conn, lead_id, ahora)
     except Exception:
         log.exception("No se pudo avisar del lead %s", lead_id)
 
@@ -937,7 +944,11 @@ def _confirmar(conn: sqlite3.Connection, graph: Graph, lead: sqlite3.Row, ahora:
     try:
         texto_id, texto = textos.preparar(conn, "confirmar_numero", usuario, lead["post_id"], random.Random())
     except (textos.SinTextos, textos.SinLanding) as e:
-        _evento(conn, "error", f"No se puede preparar la confirmación del número: {e}", ahora)
+        # Como mucho un aviso cada 15 min (esto se mira en cada vuelta, cada pocos segundos, y por cada lead).
+        aviso = "No se puede preparar la confirmación del número"
+        if not conn.execute("SELECT 1 FROM eventos WHERE tipo = 'error' AND detalle LIKE ? AND creado_en > ? LIMIT 1",
+                            (aviso + ":%", iso(ahora - ESPERA_SIN_TEXTOS))).fetchone():
+            _evento(conn, "error", f"{aviso}: {e}", ahora)
         return False
     if cfg["modo_prueba"] and not es_usuario_prueba(psid, usuario, cfg):
         if _confirmacion(conn, lid, "simulada", ahora, antes="pendiente"):

@@ -224,14 +224,6 @@ def guardar(conn: sqlite3.Connection, comentarios: list[EventoComentario], mensa
     tenían DM, solo se anota. Todo en UNA transacción. Nunca llama a Graph."""
     momento = iso(ahora)
     with db.junto(conn, inmediata=True):
-        for cid in borrados:
-            saltado = conn.execute(
-                "UPDATE comentarios SET estado = 'saltado', motivo = 'comentario_borrado', listo_desde = NULL, "
-                "actualizado_en = ? WHERE id = ? AND dm_en IS NULL AND estado IN ('pendiente', 'reintentar') "
-                "AND (motivo IS NULL OR motivo != 'dm_incierto')", (momento, cid)).rowcount
-            if not saltado and conn.execute("SELECT 1 FROM comentarios WHERE id = ?", (cid,)).fetchone():
-                conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('comentario_borrado', ?, ?)",
-                             (f"{cid}: la persona borró el comentario (ya estaba atendido o en curso)", momento))
         nuevos = 0
         for c in comentarios:
             conn.execute("INSERT OR IGNORE INTO publicaciones (id, primera_vez) VALUES (?, ?)", (c.post_id, momento))
@@ -240,6 +232,16 @@ def guardar(conn: sqlite3.Connection, comentarios: list[EventoComentario], mensa
                 "estado, es_respuesta, actualizado_en) VALUES (?, ?, ?, ?, ?, ?, ?, 'pendiente', ?, ?)",
                 (c.comment_id, c.post_id, c.user_id, c.nombre, c.texto, c.comentado_en, momento,
                  int(c.es_respuesta), momento)).rowcount
+        # Los borrados, después de las altas: si el mismo aviso trae el alta y el borrado de un comentario, queda
+        # saltado (antes el borrado no encontraba nada y el comentario borrado se quedaba en la cola).
+        for cid in borrados:
+            saltado = conn.execute(
+                "UPDATE comentarios SET estado = 'saltado', motivo = 'comentario_borrado', listo_desde = NULL, "
+                "actualizado_en = ? WHERE id = ? AND dm_en IS NULL AND estado IN ('pendiente', 'reintentar') "
+                "AND (motivo IS NULL OR motivo != 'dm_incierto')", (momento, cid)).rowcount
+            if not saltado and conn.execute("SELECT 1 FROM comentarios WHERE id = ?", (cid,)).fetchone():
+                conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('comentario_borrado', ?, ?)",
+                             (f"{cid}: la persona borró el comentario (ya estaba atendido o en curso)", momento))
         nuevos_m = 0
         for m in mensajes:
             nuevos_m += conn.execute(

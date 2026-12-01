@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% import "_comun.html" as c with context %}
+{% block titulo %}Computadora del perfil{% endblock %}
+{% block contenido %}
+{#- Fase P2: solo vincular y desvincular. La página completa llega en la fase P5. -#}
+<div class="estrecho-ajustes">
+<div class="encabezado">
+  <div>
+    <h1>Computadora del perfil</h1>
+    <p>La computadora de casa u oficina que maneja el perfil personal de Facebook. Solo la ven Dueño y Soporte.</p>
+  </div>
+</div>
+
+{% if codigo_vinculo %}
+<div class="aviso aviso-verde" role="status">{{ c.icono('check') }}<div>
+  <h2>Código de vinculación</h2>
+  <p>Escríbelo en el instalador de la computadora. Vale <strong>30 minutos</strong> y <strong>una sola vez</strong>. No se vuelve a enseñar.</p>
+  <p class="codigo-vinculo"><strong>{{ codigo_vinculo }}</strong></p>
+</div></div>
+{% endif %}
+{% if hecho == 'desvinculada' %}
+<div class="aviso aviso-ambar" role="status">{{ c.icono('alerta') }}<div><p>Computadora desvinculada. Su token ya no vale.</p></div></div>
+{% endif %}
+
+<section class="tarjeta">
+  <h2>{{ estado_pc }}</h2>
+  {% if latido %}
+  <p>Último latido: {{ latido.recibido_en | local }} · versión {{ latido.version or '—' }} · {{ latido.sistema or 'sistema desconocido' }}</p>
+  {% endif %}
+  {% if codigo_vigente and not codigo_vinculo %}<p>Hay un código pendiente de usar. Si pides otro, el anterior deja de valer.</p>{% endif %}
+  <form method="post" action="/admin/perfil/vincular"><button class="boton-claro" data-ocupado="Creando…">{{ c.icono('check') }}<span>{{ 'Vincular otra computadora' if vinculada else 'Vincular' }}</span></button></form>
+  {% if vinculada %}
+  <form method="post" action="/admin/perfil/desvincular"><button class="boton-claro" data-ocupado="Desvinculando…">{{ c.icono('apagar') }}<span>Desvincular</span></button></form>
+  {% endif %}
+</section>
+</div>
+{% endblock %}

@@ -1,0 +1,58 @@
+# Unidad de systemd del bot de Facebook, cerebro del perfil personal (fase P2; CONTRATOS §9):
+#   /etc/systemd/system/bot-fb-perfil.service
+# Supone el código en /opt/bot-facebook y los datos (bot.db, logs/, .env) en /var/lib/bot-facebook,
+# del usuario «botfb» (sin privilegios), con el entorno ya creado por
+# `uv sync --frozen --no-dev` (ver DESPLEGAR.md). No escucha en ningún puerto ni abre Chrome: encarga cada
+# acción a la computadora del cliente por la API del proceso web (/api/perfil/*) y espera su resultado en bot.db.
+
+[Unit]
+Description=Bot de Facebook SALVAJE: cerebro del perfil personal
+After=network-online.target bot-fb-web.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=botfb
+Group=botfb
+WorkingDirectory=/opt/bot-facebook
+Environment=BOT_FB_DATOS=/var/lib/bot-facebook
+Environment=HOME=/var/lib/bot-facebook
+Environment=PYTHONUNBUFFERED=1
+# uv: caché dentro de datos (escribible), Python donde lo dejó `uv sync`, y nunca descargar Python.
+Environment=UV_CACHE_DIR=/var/lib/bot-facebook/.cache/uv
+Environment=UV_PYTHON_INSTALL_DIR=/opt/bot-facebook/.python
+Environment=UV_PYTHON_DOWNLOADS=never
+# --no-dev: el entorno se instaló sin el grupo dev; sin esta opción uv intentaría instalar pytest.
+ExecStart=/usr/local/bin/uv run --frozen --no-dev python -m bot perfil
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+# Endurecimiento
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+# Lo único que se escribe: los datos (bot.db, logs/, .env, caché de uv) y el .venv
+# (uv toma un cerrojo en él al arrancar, aunque no cambie nada).
+ReadWritePaths=/var/lib/bot-facebook /opt/bot-facebook/.venv
+
+[Install]
+WantedBy=multi-user.target

@@ -2,6 +2,7 @@
 
 - `web`: el panel y el webhook (FastAPI) en PANEL_HOST:PANEL_PUERTO (por defecto 127.0.0.1:8766).
 - `trabajar`: el proceso de la cola (bot.trabajador.bucle).
+- `perfil`: el cerebro del perfil personal (bot.perfil.bucle; CONTRATOS §9). Candado `perfil.lock`, log `perfil.log`.
 - `migrar`: prepara la carpeta de datos y la base, y sale.
 - `clave-soporte`: crea o cambia la clave de soporte.
 - `agente`: el agente del perfil, en la computadora del cliente (bot.agente.bucle; DISENO-PERFIL.md §2.7).
@@ -32,6 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="orden", required=True)
     sub.add_parser("web", help="Arranca el panel y el webhook (por defecto en http://127.0.0.1:8766)")
     sub.add_parser("trabajar", help="Arranca el proceso que atiende la cola de comentarios y mensajes")
+    sub.add_parser("perfil", help="Arranca el cerebro del perfil personal (encarga el trabajo a su computadora)")
     sub.add_parser("migrar", help="Crea la carpeta de datos y la base (o la pone al día) y sale")
     sub.add_parser("clave-soporte", help="Crea o cambia la clave de soporte")
     sub.add_parser("agente", help="Arranca el agente del perfil (en la computadora del cliente, con Chrome)")
@@ -58,6 +60,8 @@ def main(argv: list[str] | None = None) -> int:
         host, puerto = direccion_web()
         arrancar(host, puerto)
         return 0
+    if args.orden == "perfil":
+        return perfil()
     return trabajar()
 
 
@@ -110,6 +114,44 @@ def trabajar() -> int:  # pragma: no cover — el bucle lo prueban tests/test_tr
         trabajador.bucle(parar)
     except KeyboardInterrupt:
         logging.getLogger("bot").info("Bot parado a mano")
+    finally:
+        candado.close()
+    return 0
+
+
+def perfil() -> int:  # pragma: no cover — el cerebro lo prueban tests/test_bucle_perfil.py
+    """El cerebro del perfil (fase P2). Su propio candado y su propio log. SIGTERM o Ctrl+C = parada limpia."""
+    import logging
+    import signal
+    import threading
+
+    from bot import registro
+    from bot.perfil import bucle
+
+    registro.configurar(config.carpeta_datos(crear=True) / "logs", nombre="perfil.log")
+    candado = bucle.candado()
+    if candado is None:
+        print(f"Ya hay otro proceso «perfil» con la carpeta de datos {config.carpeta_datos()}: este no arranca.",
+              file=sys.stderr)
+        logging.getLogger("bot").error("Ya hay otro proceso «perfil»: este no arranca")
+        return 3
+    try:
+        db.preparar().close()
+    except BaseException:
+        candado.close()
+        raise
+    parar = threading.Event()
+
+    def senal(numero, _marco):
+        logging.getLogger("bot").info("Señal %s: parando el perfil", numero)
+        parar.set()
+
+    signal.signal(signal.SIGTERM, senal)
+    signal.signal(signal.SIGINT, senal)
+    try:
+        bucle.bucle(parar)
+    except KeyboardInterrupt:
+        logging.getLogger("bot").info("Perfil parado a mano")
     finally:
         candado.close()
     return 0

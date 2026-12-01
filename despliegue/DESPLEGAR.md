@@ -13,6 +13,7 @@ Archivos de esta carpeta:
 | `Caddyfile` | `/etc/caddy/Caddyfile` |
 | `bot-fb-web.service` | `/etc/systemd/system/bot-fb-web.service` |
 | `bot-fb.service` | `/etc/systemd/system/bot-fb.service` |
+| `bot-fb-perfil.service` | `/etc/systemd/system/bot-fb-perfil.service` (solo con el perfil personal; ver abajo) |
 | `bot-fb-copia.service` y `bot-fb-copia.timer` | `/etc/systemd/system/` |
 | `copia-seguridad.sh` | se queda aquí; lo lanza el timer |
 
@@ -138,6 +139,13 @@ curl -s http://127.0.0.1:8766/salud         # JSON con "ok"
 ```
 
 - `bot-fb-web` hace `python -m bot migrar` antes de arrancar (prepara la base).
+
+### Perfil personal (fase P2, solo si el cliente lo usa)
+
+- Un servicio más: `bot-fb-perfil` (`python -m bot perfil`). No abre Chrome: el navegador está en la computadora del cliente, que habla con `https://bot.tudominio.com/api/perfil/*` (lo atiende `bot-fb-web`, detrás del mismo Caddy).
+- Se instala igual que los otros: `sudo cp /opt/bot-facebook/despliegue/bot-fb-perfil.service /etc/systemd/system/`, `daemon-reload` y `sudo systemctl enable --now bot-fb-perfil`.
+- Log: `/var/lib/bot-facebook/logs/perfil.log`. Candado: `perfil.lock` (un solo proceso).
+- Hace falta el dominio definitivo antes de vincular la computadora (Panel → `/admin/perfil` → Vincular).
 - Los servicios usan `uv run --frozen --no-dev`. `--no-dev` hace falta porque el entorno se instaló sin
   pytest; sin él, uv intentaría instalarlo al arrancar.
 - Endurecimiento: el sistema es de solo lectura para el bot, salvo `/var/lib/bot-facebook` y el `.venv`.

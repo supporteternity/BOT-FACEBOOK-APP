@@ -42,6 +42,7 @@ from fastapi.templating import Jinja2Templates
 
 from bot import alertas, config, db, ritmo, textos, usuarios, webhook
 from bot.freno import MODOS_PARADO, MODOS_PERSONA, Freno
+from bot.perfil import api as api_perfil
 from bot.ritmo import ZONA, _fecha, iso
 from panel import admin, auditoria, telemetria
 
@@ -327,7 +328,8 @@ def ip_cliente(request: Request) -> str | None:
 
 
 def _es_publica(ruta: str) -> bool:
-    return ruta in RUTAS_PUBLICAS or ruta.startswith("/webhook/")
+    # /api/perfil/*: la API del agente del perfil (CONTRATOS §9). La protege su propio token, como al webhook su firma.
+    return ruta in RUTAS_PUBLICAS or ruta.startswith(("/webhook/", "/api/perfil/"))
 
 
 def _csp(nonce: str) -> str:
@@ -400,6 +402,7 @@ def crear_app() -> FastAPI:
     app.mount("/estaticos", StaticFiles(directory=str(AQUI / "estaticos")), name="estaticos")
     # CONTRATOS §7: el webhook de Meta vive en la misma web (GET de verificación y POST con firma).
     app.include_router(webhook.router)
+    app.include_router(api_perfil.router)  # CONTRATOS §9: la computadora del perfil (con su token)
     plantillas.env.filters["local"] = _local
 
     def conexion():
@@ -510,7 +513,7 @@ def crear_app() -> FastAPI:
         # Antes que nada (también en /entrar, /entrar/crear y las rutas públicas): el panel solo atiende a su dominio
         # y a este ordenador. Meta llega al webhook con Host = PANEL_DOMINIO.
         if not _host_permitido(request.headers.get("host", ""), dominio_):
-            if not ruta.startswith("/webhook"):  # lo que llega al webhook no va a la auditoría
+            if not ruta.startswith(("/webhook", "/api/perfil/")):  # lo de Meta y del agente no va a la auditoría
                 apuntar_rechazo(request, 400, "dirección no permitida", "host")
             donde = f"https://{dominio_}" if dominio_ else f"http://{HOST}:{PUERTO}"
             return Response(f"Dirección no permitida: abre el panel en {donde}", status_code=400,
@@ -1530,6 +1533,38 @@ def crear_app() -> FastAPI:
         config.guardar(conn, "telemetria", activar == "1")
         return RedirectResponse("/admin?ver=salud&central=" + ("encendido" if activar == "1" else "apagado"),
                                 status_code=303)
+
+    # ------------------------------------------------------------ computadora del perfil (fase P2, mínimo)
+
+    def _perfil_computadora(request: Request, conn: sqlite3.Connection, codigo: str | None = None) -> HTMLResponse:
+        from bot.perfil import computadora, vinculo
+
+        momento = ahora()
+        return pagina(request, "perfil_computadora.html", conn, codigo_vinculo=codigo,
+                      vinculada=vinculo.vinculada(), estado_pc=computadora.etiqueta(conn, momento),
+                      latido=computadora.ultimo_latido(conn), codigo_vigente=vinculo.codigo_vigente(conn, momento),
+                      hecho=request.query_params.get("hecho", ""))
+
+    @app.get("/admin/perfil", response_class=HTMLResponse)
+    def perfil_computadora(request: Request, conn=Depends(conexion)):
+        solo_admin(request)
+        return _perfil_computadora(request, conn)
+
+    @app.post("/admin/perfil/vincular", response_class=HTMLResponse)
+    def perfil_vincular(request: Request, conn=Depends(conexion)):
+        """Solo Dueño y Soporte: un código de un solo uso (30 min) para el instalador de la computadora."""
+        from bot.perfil import vinculo
+
+        solo_admin(request)
+        return _perfil_computadora(request, conn, codigo=vinculo.nuevo_codigo(conn, ahora()))
+
+    @app.post("/admin/perfil/desvincular")
+    def perfil_desvincular(request: Request, conn=Depends(conexion)):
+        from bot.perfil import vinculo
+
+        solo_admin(request)
+        vinculo.desvincular(conn, ahora())
+        return RedirectResponse("/admin/perfil?hecho=desvinculada", status_code=303)
 
     @app.get("/admin/linea.csv")
     def admin_csv(request: Request, conn=Depends(conexion)):

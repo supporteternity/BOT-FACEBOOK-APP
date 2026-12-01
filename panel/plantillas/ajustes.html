@@ -37,11 +37,23 @@
       <label for="utm-source">Origen (utm_source)</label>
       <input id="utm-source" class="corto" name="utm_source" value="{{ (cfg.utm or {}).get('utm_source', 'facebook') }}" placeholder="facebook" maxlength="60" autocomplete="off">
     </div>
-    <div class="campo">
-      <label for="tope">Máximo de mensajes privados al día</label>
-      <input id="tope" class="corto" type="number" min="0" max="5000" name="tope_diario_dm" value="{{ cfg.tope_diario_dm }}" inputmode="numeric">
+    <fieldset class="campo">
+      <legend>Máximo de mensajes privados al día (Página)</legend>
+      {%- set TOPES_PAGINA = [(1000, 'El ritmo más seguro para la Página.'), (1300, 'Más mensajes, algo más de riesgo de que Meta limite los envíos.'), (1500, 'El máximo. Úsalo con una Página antigua y con mucha actividad.')] %}
+      <div class="opciones-tarjeta">
+        {%- for valor, texto in TOPES_PAGINA %}
+        <label class="opcion"><input type="radio" name="tope_diario_dm" value="{{ valor }}" {% if cfg.tope_diario_dm|string == valor|string %}checked{% endif %}>
+          <span class="opcion-titulo">{{ '{:,}'.format(valor).replace(',', '.') }} al día{% if loop.first %} <span class="etiqueta tono-verde">Recomendado</span>{% endif %}</span>
+          <span class="opcion-texto">{{ texto }}</span></label>
+        {%- endfor %}
+        {%- if cfg.tope_diario_dm|string not in ['1000', '1300', '1500'] %}
+        <label class="opcion"><input type="radio" name="tope_diario_dm" value="{{ cfg.tope_diario_dm }}" checked>
+          <span class="opcion-titulo">{{ cfg.tope_diario_dm }} al día</span>
+          <span class="opcion-texto">El valor que tienes ahora. Elige otro para cambiarlo.</span></label>
+        {%- endif %}
+      </div>
       <p class="ayuda">Meta no publica su límite: con muchos mensajes iguales puede restringir la mensajería unas horas. Al llegar al máximo, mira «Modo desborde» justo debajo.</p>
-    </div>
+    </fieldset>
     <div class="campo">
       <label class="interruptor"><input type="checkbox" name="desborde" value="1" {% if cfg.desborde %}checked{% endif %}>
         <span>Modo desborde: nunca dejar a nadie esperando<span class="ayuda">Si no hay hueco para el mensaje privado (se llegó al máximo del día, Meta limitó los envíos o Meta no responde), el bot contesta en el comentario pidiendo que escriban «INFO» por Messenger, y a quien escribe le manda la información. Si está apagado, el comentario espera su turno en la cola.</span></span></label>

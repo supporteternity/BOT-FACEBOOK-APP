@@ -556,7 +556,7 @@ def test_salud_sin_datos_personales(conn):
 def test_hoy_y_tope_cuentan_igual_en_el_cambio_de_dia_de_utah(clientes, conn, monkeypatch):
     """Coordinador: «Hoy» (tarjeta) y la barra del tope salían de consultas distintas. Ahora:
     - «Hoy» = desde la medianoche de Utah, para mensajes, en público, números y fallidos;
-    - la barra = la misma cuenta que usa el bot para el tope (ritmo.dm_ultimas_24h: últimas 24 h)."""
+    - la barra = la misma cuenta que usa el bot para el tope (ritmo.dm_24h: últimas 24 h)."""
     from zoneinfo import ZoneInfo
 
     import panel.app as panel_app
@@ -585,7 +585,7 @@ def test_hoy_y_tope_cuentan_igual_en_el_cambio_de_dia_de_utah(clientes, conn, mo
     assert 'data-cifra="dms_24h">2<' in html        # el tope cuenta las últimas 24 h, como el bot
     assert "1 mensaje simulado" in html             # el modo de prueba, aparte: no cuenta para el tope
     from bot import ritmo
-    assert len(ritmo.dm_ultimas_24h(conn, momento)) == 2  # la misma función que usa el bot
+    assert ritmo.dm_24h(conn, momento) == 2  # la misma cuenta que usa el bot
 
 
 def test_con_pasos_obligatorios_pendientes_no_dice_trabajando(clientes, conn):

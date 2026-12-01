@@ -766,8 +766,8 @@ def crear_app() -> FastAPI:
             "estado": estado, "nombre_modo": NOMBRES_MODO.get(estado["modo"], estado["modo"]),
             "pausado": cfg["orden_pausa"], "cola": cola, "mas_viejo": _hace(mas_viejo, momento),
             "cola_estados": {e: por_estado.get(e, 0) for e in ("pendiente", "reintentar", "dm_enviado")},
-            # El tope del bot es por las últimas 24 h (ritmo.cupo_dm): la barra usa exactamente la misma cuenta.
-            "dms_24h": len(ritmo.dm_ultimas_24h(conn, momento)),
+            # El tope del bot es por las últimas 24 h (ritmo.cupo_dm): la barra usa la misma cuenta (ritmo.dm_24h).
+            "dms_24h": ritmo.dm_24h(conn, momento),
             "fallidos_hoy": contar("SELECT COUNT(*) FROM comentarios WHERE estado = 'fallido' AND actualizado_en >= ?"),
             "ultimo_aviso": dict(aviso) if aviso else None,
             "ultimo_aviso_hace": _hace(aviso["recibido_en"], momento) if aviso else None,

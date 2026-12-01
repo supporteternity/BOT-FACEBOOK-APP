@@ -47,11 +47,30 @@ def dm_ultimas_24h(conn: sqlite3.Connection, ahora: datetime) -> list[datetime]:
     return [_fecha(f[0]) for f in filas]
 
 
+_FILTRO_24H = (f"FROM acciones WHERE tipo = 'dm' AND resultado IN ({','.join('?' * len(RESULTADOS_QUE_CUENTAN))}) "
+               "AND hecho_en > ?")
+
+
+def dm_24h(conn: sqlite3.Connection, ahora: datetime) -> int:
+    """Cuántos mensajes privados salieron en las últimas 24 h (la misma cuenta que `dm_ultimas_24h`, sin cargarlos)."""
+    return conn.execute(f"SELECT COUNT(*) {_FILTRO_24H}",
+                        (*RESULTADOS_QUE_CUENTAN, iso(ahora - timedelta(hours=24)))).fetchone()[0]
+
+
 def cupo_dm(conn: sqlite3.Connection, ahora: datetime) -> Decision:
-    """¿Queda cupo de mensajes privados en las últimas 24 h? Si no, hasta cuándo esperar."""
+    """¿Queda cupo de mensajes privados en las últimas 24 h? Si no, hasta cuándo esperar.
+
+    Se cuenta en SQLite y solo se lee una fecha: con el tope en 1000, cargar y leer las 1000 fechas por cada
+    comentario costaba ~0,56 ms por llamada. Hay hueco cuando quedan menos que el tope: si se bajó el tope por debajo
+    de lo ya enviado, eso no es cuando sale el más antiguo, sino el que ocupa el puesto `enviados - tope`.
+    """
     tope = config.leer(conn, "tope_diario_dm")
-    enviados = dm_ultimas_24h(conn, ahora)
-    if len(enviados) < tope:
+    enviados = dm_24h(conn, ahora)
+    if enviados < tope:
         return Decision(True)
-    primera = enviados[0] if enviados else ahora
-    return Decision(False, primera + timedelta(hours=24, seconds=1), "tope_dia")
+    if not enviados:  # tope 0 y nada enviado: se vuelve a mirar mañana
+        return Decision(False, ahora + timedelta(hours=24, seconds=1), "tope_dia")
+    salto = max(0, enviados - max(tope, 1))  # con tope 0 no hay hueco nunca: se mira al salir el más antiguo
+    fila = conn.execute(f"SELECT hecho_en {_FILTRO_24H} ORDER BY hecho_en LIMIT 1 OFFSET ?",
+                        (*RESULTADOS_QUE_CUENTAN, iso(ahora - timedelta(hours=24)), salto)).fetchone()
+    return Decision(False, _fecha(fila[0]) + timedelta(hours=24, seconds=1), "tope_dia")

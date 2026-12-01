@@ -7,6 +7,8 @@
 - revisar_fallos_repetidos: el MISMO fallo 5 veces en 24 h → aviso a soporte.
 - revisar_latido_perfil: con el perfil en uso (computadora vinculada), el proceso «perfil» del VPS no da señales hace
   > 15 min (DISENO-PERFIL §6.5). El aviso de la computadora sin latido lo da ese proceso (`computadora.vigilar`).
+- revisar_tunel: sin VPS (`python -m bot tunel`), con la Página conectada, el túnel lleva > 15 min sin señales, sin
+  dirección o con una dirección que Meta no tiene. Solo si el túnel se ha usado alguna vez (en un VPS con Caddy, nunca).
 
 El resumen diario lleva una sección del perfil solo si el perfil se usa (`perfil_en_uso`); si no, es el de siempre.
 Ningún correo de aviso lleva teléfonos ni nombres: solo cuentas.
@@ -375,6 +377,51 @@ def revisar_latido_perfil(conn: sqlite3.Connection, ahora: datetime) -> bool:
         ahora, no_antes_de=REPETIR_TRAS)
 
 
+def _momento_telemetria(estado: dict, clave_: str) -> datetime | None:
+    try:
+        return _fecha(estado[clave_]) if estado.get(clave_) else None
+    except ValueError:
+        return None
+
+
+def revisar_tunel(conn: sqlite3.Connection, ahora: datetime) -> bool:
+    """«La Página no recibe comentarios: el túnel no funciona» (como mucho una vez por hora). Solo si el servicio del
+    túnel se usa (hay `tunel_latido`) y la Página está conectada. Salta si el túnel lleva > 15 min sin latido, sin
+    dirección, o con una dirección nueva que Meta aún no tiene (con META_APP_ID puesto)."""
+    from bot import tunel
+
+    estado = tunel.leer_estado(conn)
+    latido = _momento_telemetria(estado, tunel.LATIDO)
+    if latido is None or not tunel.pagina_conectada() or config.leer(conn, "apagado"):
+        return False
+    motivo = None
+    if ahora - latido > LATIDO_MAX:
+        motivo = (f"El servicio del túnel lleva {redaccion.duracion((ahora - latido).total_seconds())} sin dar "
+                  "señales de vida.")
+    elif not estado.get(tunel.URL):
+        desde = _momento_telemetria(estado, tunel.SIN_URL_DESDE)
+        if desde and ahora - desde > LATIDO_MAX:
+            motivo = (f"El túnel lleva {redaccion.duracion((ahora - desde).total_seconds())} sin dirección de internet."
+                      + (f" Motivo: {estado[tunel.AVISO]}" if estado.get(tunel.AVISO) else ""))
+    elif estado.get(tunel.META_URL) != estado[tunel.URL] and config.cargar_secretos().get("META_APP_ID"):
+        desde = _momento_telemetria(estado, tunel.URL_DESDE)
+        if desde and ahora - desde > LATIDO_MAX:
+            motivo = (f"Meta todavía no tiene la dirección nueva del túnel ({estado[tunel.URL]}/webhook) desde hace "
+                      f"{redaccion.duracion((ahora - desde).total_seconds())}."
+                      + (f" Último error: {estado[tunel.META_ERROR]}" if estado.get(tunel.META_ERROR) else ""))
+    if motivo is None:
+        return False
+    return _enviar_registrado(
+        conn, "tunel_caido", "alerta_email",
+        redaccion.asunto(redaccion.TE_NECESITA, "La Página no recibe comentarios: el túnel no funciona"),
+        f"{motivo}\n\nMientras tanto, Meta no puede avisar al bot de los comentarios ni de los mensajes de la Página. "
+        "Si dura más de una hora, Meta deja de mandarlos hasta que el bot vuelva a suscribirse (lo hace solo al "
+        "volver el túnel).\n\n"
+        "Qué tienes que hacer: comprueba que la computadora del bot está encendida y con internet. Si sigue igual, "
+        "reenvía este correo a soporte.",
+        ahora, no_antes_de=REPETIR_TRAS)
+
+
 # ---------------------------------------------------------------- resumen diario
 
 
@@ -546,8 +593,8 @@ def revisar_fallos_repetidos(conn: sqlite3.Connection, ahora: datetime) -> bool:
 
 def vigilar_una_vez(conn: sqlite3.Connection, ahora: datetime) -> None:
     """Lo que el proceso del panel revisa cada minuto (si el bot se cae, el panel sigue avisando)."""
-    for revisar in (reintentar_pendientes, revisar_latido, revisar_latido_perfil, revisar_cola, revisar_resumen,
-                    revisar_fallos_repetidos):
+    for revisar in (reintentar_pendientes, revisar_latido, revisar_latido_perfil, revisar_tunel, revisar_cola,
+                    revisar_resumen, revisar_fallos_repetidos):
         try:
             revisar(conn, ahora)
         except Exception:  # el vigilante no debe morir nunca

@@ -28,7 +28,7 @@ OK = (200, {"id": "respuesta_1"})
 
 class GraphFalso:
     """`poner(clave, r1, r2, …)`: respuestas en orden (la última se repite). Claves: dm, mensaje, respuesta, like,
-    me, suscribir. Una respuesta es (status, json), (status, "texto crudo") o una excepción de httpx."""
+    me, suscribir, suscribir_app. Una respuesta es (status, json), (status, "texto crudo") o una excepción de httpx."""
 
     def __init__(self):
         self.llamadas: list[dict] = []
@@ -51,6 +51,8 @@ class GraphFalso:
             return "me"
         if ruta.endswith("/subscribed_apps"):
             return "suscribir"
+        if ruta.endswith("/subscriptions"):
+            return "suscribir_app"
         if request.method == "GET" and ruta.count("/") == 2:
             return "existe" if request.url.params.get("fields") == "id" else "perfil"
         return "?"
@@ -61,7 +63,8 @@ class GraphFalso:
         self.llamadas.append({"clave": clave, "metodo": request.method, "url": str(request.url), "cuerpo": cuerpo,
                               "cabeceras": dict(request.headers)})
         por_defecto = {"dm": OK_DM, "mensaje": OK_DM, "comprobar": (200, {"data": []}), "perfil": (200, {}),
-                       "existe": (200, {"id": "x"})}
+                       "existe": (200, {"id": "x"}),
+                       "suscribir_app": (200, {"success": True})}
         cola = self.respuestas.get(clave) or [por_defecto.get(clave, OK)]
         r = cola.pop(0) if len(cola) > 1 else cola[0]
         if isinstance(r, type) and issubclass(r, Exception):

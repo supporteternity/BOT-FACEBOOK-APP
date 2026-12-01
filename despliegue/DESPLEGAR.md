@@ -230,7 +230,48 @@ Si también se perdió el `.env`: `sudo -u botfb install -m 600 copias/env.ultim
 Ojo: lo que pasó entre la copia y ahora se pierde. Los comentarios de esas horas pueden volver a recibir DM
 si Meta reenvía el aviso. Arranca con el bot en pausa o en modo de prueba y revisa el Registro.
 
-## Variante sin dominio: túnel de Cloudflare
+## Sin VPS: todo en la computadora del cliente
+
+Decisión del usuario (1 dic): la Página y el perfil corren en la computadora del cliente, siempre encendida. El
+instalador deja los servicios arrancando solos y descarga `cloudflared` en `<datos>/bin/`. No hacen falta Caddy, VPS
+ni este documento salvo esta sección.
+
+- **El panel solo se abre en esa computadora**: `http://127.0.0.1:8766`. Nunca pasa por el túnel.
+- **`python -m bot tunel`** abre la puerta pública en `127.0.0.1:8767` (`PUBLICO_PUERTO`). Solo tiene `/webhook`,
+  `/privacidad`, `/terminos`, `/borrado-datos` y `/salud`; todo lo demás da 404. Después lanza `cloudflared` hacia
+  ella. Log: `logs/tunel.log`.
+- `cloudflared` se busca en `BOT_FB_CLOUDFLARED`, luego en `<datos>/bin/cloudflared` (`.exe` en Windows) y luego en el
+  PATH. Si no está, o la Página no está conectada, el servicio espera y vuelve a mirar cada 3 minutos.
+
+### Túnel rápido (por defecto, sin cuenta)
+
+- `cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8767` da una dirección `https://<algo>.trycloudflare.com`.
+- **Cambia cada vez que se reinicia** la computadora o cloudflared. El bot se la dice solo a Meta
+  (`POST /{app-id}/subscriptions`) y vuelve a suscribir la Página. Para eso necesita en **Conexión**: App ID,
+  App Secret y verify token (`META_APP_ID`, `META_APP_SECRET`, `META_VERIFY_TOKEN`).
+- Las páginas de privacidad, términos y borrado también cambian de dirección: Conexión enseña las de ahora.
+- Cloudflare no da garantía de servicio para los túneles rápidos.
+
+### Túnel fijo (con dominio en una cuenta de Cloudflare)
+
+1. En Cloudflare Zero Trust › Networks › Tunnels, crea un túnel y añade un «Public hostname»
+   (`bot.tudominio.com` → `http://127.0.0.1:8767`).
+2. Copia el token del túnel y ponlo en el `.env` como `CLOUDFLARE_TUNEL_TOKEN`, y el nombre como
+   `PUBLICO_DOMINIO=bot.tudominio.com`.
+3. Reinicia el servicio del túnel. Lanza `cloudflared tunnel --no-autoupdate run` con el token en la variable
+   `TUNNEL_TOKEN` (nunca en la línea de órdenes ni en los logs).
+
+La dirección ya no cambia: `https://bot.tudominio.com/webhook`.
+
+### Qué hace el bot solo
+
+- Si cloudflared se cae, lo vuelve a lanzar (esperas de 5 s a 5 min).
+- Cada vez que cambia la dirección, espera a que la puerta responda, avisa a Meta y reintenta si Meta dice que no.
+- Si con la Página conectada el túnel lleva más de 15 min sin señales, sin dirección o sin que Meta tenga la nueva,
+  manda el correo «La Página no recibe comentarios: el túnel no funciona» (como mucho uno por hora).
+- Comprobar: `curl -s http://127.0.0.1:8767/salud` en la computadora, y Conexión en el panel.
+
+## Variante sin dominio: túnel de Cloudflare (con VPS)
 
 Se salta el paso 7 (Caddy) y el puerto 443 no hace falta abrirlo. `cloudflared` pone el HTTPS.
 

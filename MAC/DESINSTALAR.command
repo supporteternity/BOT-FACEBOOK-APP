@@ -1,6 +1,7 @@
 #!/bin/bash
 # Bot del perfil de Facebook para Mac: DESINSTALAR. Doble clic aquí.
-# Quita el arranque automático, los accesos directos y el programa. Pregunta antes de borrar la sesión.
+# Quita el arranque automático, los accesos directos y el programa. Pregunta antes de borrar la sesión y, en el
+# modo «todo en esta computadora», antes de borrar la base y los leads (por defecto se quedan).
 BOT="$(cd "$(dirname "$0")/.." && pwd)"
 if [ ! -f "$BOT/MAC/_comun.sh" ] || [ ! -f "$BOT/pyproject.toml" ] || [ ! -f "$BOT/bot/agente/instalador.py" ]; then
   echo "No encuentro el resto del bot junto a esta carpeta."

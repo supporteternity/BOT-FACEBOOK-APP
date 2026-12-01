@@ -1,6 +1,7 @@
 @echo off
 rem Bot del perfil de Facebook para Windows: DESINSTALAR. Doble clic aqui.
-rem Quita el arranque automatico, los accesos directos y el programa. Pregunta antes de borrar la sesion.
+rem Quita el arranque automatico, los accesos directos y el programa. Pregunta antes de borrar la sesion y,
+rem en el modo "todo en esta computadora", antes de borrar la base y los leads (por defecto se quedan).
 if not exist "%~dp0..\pyproject.toml" goto sin_descomprimir
 if not exist "%~dp0..\bot\agente\instalador.py" goto sin_descomprimir
 if not exist "%~dp0_lugar_seguro.bat" goto sin_descomprimir

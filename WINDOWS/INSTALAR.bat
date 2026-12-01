@@ -1,6 +1,7 @@
 @echo off
 rem Bot del perfil de Facebook para Windows: INSTALAR. Doble clic aqui.
 rem Copia el bot a una carpeta segura, instala uv, Python, Google Chrome si falta y el arranque automatico.
+rem Pregunta el modo: 1) todo en esta computadora (panel, Pagina y perfil; sin VPS) o 2) solo el navegador del perfil.
 rem Si se abre desde dentro del .zip sin descomprimir, Windows solo saca este archivo: se avisa y se para.
 if not exist "%~dp0..\pyproject.toml" goto sin_descomprimir
 if not exist "%~dp0..\bot\agente\instalador.py" goto sin_descomprimir

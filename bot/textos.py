@@ -19,13 +19,14 @@ from bot import config
 from bot.conversacion import extraer_telefono
 
 # Privados (Messenger) y públicos (comentarios). El orden es el del panel.
-TIPOS = ("dm", "respuesta", "respuesta_alt", "confirmar_numero")
-PUBLICOS = ("respuesta", "respuesta_alt")
+TIPOS = ("dm", "respuesta", "respuesta_alt", "respuesta_desborde", "confirmar_numero")
+PUBLICOS = ("respuesta", "respuesta_alt", "respuesta_desborde")
 PRIVADOS = ("dm", "confirmar_numero")
 # Respuestas dentro de la conversación de Messenger: cuentan como acción «chat».
 DE_CONVERSACION = ("confirmar_numero",)
 # Tipo de texto → tipo de acción en la tabla `acciones`.
-ACCION_DE_TIPO = {"dm": "dm", "respuesta": "respuesta", "respuesta_alt": "respuesta_alt", "confirmar_numero": "chat"}
+ACCION_DE_TIPO = {"dm": "dm", "respuesta": "respuesta", "respuesta_alt": "respuesta_alt",
+                  "respuesta_desborde": "respuesta_desborde", "confirmar_numero": "chat"}
 
 LANDING_DE_FABRICA = "https://academiasalvaje.com/vendedorsalvaje"
 UTM_SOURCE = "facebook"
@@ -48,6 +49,14 @@ TEXTOS_DE_FABRICA: dict[str, tuple[str, ...]] = {
         "{nombre}, no pudimos enviarte el mensaje privado 🙏 Escríbenos por Messenger y te pasamos la información.",
         "{nombre}, Facebook no nos dejó escribirte por privado 🙏 Mándanos un mensaje y te damos toda la información.",
         "{nombre}, no logramos mandarte el mensaje 🙏 Escríbenos por Messenger y te respondemos con la información.",
+    ),
+    # Modo desborde: no había hueco para el mensaje privado. Pide escribir «INFO» por Messenger (el bot contesta con
+    # la información). Nunca dice «revisa tus mensajes» ni lleva enlace: Facebook esconde los comentarios con enlaces.
+    "respuesta_desborde": (
+        ("¡Hola {nombre}! 🙌 Nos está escribiendo muchísima gente. Mándanos «INFO» por Messenger y te pasamos toda "
+         "la información al momento."),
+        "{nombre}, ¡gracias por comentar! 🔥 Escríbenos «INFO» por Messenger y te mandamos todo enseguida.",
+        "¡Qué tal {nombre}! 📩 Para darte la información, mándanos «INFO» por mensaje privado y te respondemos al momento.",
     ),
     "confirmar_numero": (
         "Ya tenemos tu número salvaje, en un minuto mi equipo se comunica por WhatsApp.",

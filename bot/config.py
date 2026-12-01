@@ -30,6 +30,10 @@ DEFAULTS: dict[str, Any] = {
     # Topes y pausas (CONTRATOS §5). Meta no publica un límite de DMs: el tope diario y la escalera de pausas
     # (reglas.PAUSAS_LIMITE) lo mitigan.
     "tope_diario_dm": 1000,  # máximo de mensajes privados al día
+    # Modo desborde (decisión del usuario, 1 dic): sin hueco para el DM (tope, límite de Meta o Meta caído), respuesta
+    # pública que pide escribir por Messenger; a quien escribe se le manda la información.
+    "desborde": True,
+    "tope_diario_desborde": 1000,  # máximo de respuestas de desborde al día
     "me_gusta": False,  # «me gusta» al comentario además del DM y la respuesta
     "responder_respuestas": False,  # atender también las respuestas a otros comentarios (no solo los de primer nivel)
     "modo_prueba": True,  # solo se actúa con `usuarios_prueba`; al resto se le apunta «lo habría enviado»
@@ -151,6 +155,7 @@ def validar(clave: str, valor: Any) -> Any:
 # guardaba y el bot dejaba de atender (fecha fuera de rango en cada vuelta). Mínimo y máximo razonables:
 RANGOS: dict[str, tuple[int, int]] = {
     "tope_diario_dm": (0, 5000),          # 0 = no se manda ningún mensaje privado
+    "tope_diario_desborde": (0, 5000),    # 0 = ninguna respuesta de desborde
     "cola_alerta": (1, 1_000_000),
 }
 

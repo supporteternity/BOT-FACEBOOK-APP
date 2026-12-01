@@ -339,7 +339,8 @@ def texto_resumen(conn: sqlite3.Connection, ahora: datetime) -> tuple[str, str]:
 
     recibidos = n("comentarios", "recibido_en", "1=1")
     enviados = n("acciones", "hecho_en", "tipo='dm' AND resultado IN ('ok','simulado')")
-    publicas = n("acciones", "hecho_en", "tipo IN ('respuesta','respuesta_alt') AND resultado IN ('ok','simulado')")
+    publicas = n("acciones", "hecho_en", "tipo IN ('respuesta','respuesta_alt','respuesta_desborde') "
+                 "AND resultado IN ('ok','simulado')")
     no_entregados = n("comentarios", "actualizado_en", "estado='completado_alt'")
     fallidos = n("comentarios", "actualizado_en", "estado='fallido'")
     saltados = n("comentarios", "actualizado_en", "estado='saltado'")

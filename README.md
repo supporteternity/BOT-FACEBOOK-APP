@@ -5,6 +5,7 @@ Este programa trabaja para tu **Página de Facebook**. Cada vez que alguien come
 1. Le manda **un mensaje privado por Messenger** con la información y el enlace a tu landing.
 2. **Solo si ese mensaje llegó**, le responde en el comentario: «te lo mandé, revisa tus mensajes».
 3. Si el mensaje no se pudo entregar (la persona no acepta mensajes, o Facebook no deja responder a ese comentario), le responde en público con **otro texto**, que le invita a escribir. **Nunca** le dice «revisa tus mensajes» si el mensaje no llegó.
+4. **Modo desborde.** Si no hay hueco para el mensaje privado (se llegó al máximo del día, Meta limitó los envíos o Meta no responde), no deja a nadie esperando: le responde en el comentario que escriba **«INFO» por Messenger**. Cuando escribe, el bot le manda la información. Sale como mucho una respuesta de desborde cada 20 segundos, con su propio máximo al día. Se apaga en Ajustes.
 
 Reglas que el bot cumple siempre:
 
@@ -20,7 +21,7 @@ Reglas que el bot cumple siempre:
 - te avisa por email (y a tu GoHighLevel, si lo configuras);
 - le confirma que tienes su número.
 
-El resto de la conversación la lleva tu equipo desde Meta Business Suite. Sin número, el bot no contesta nada.
+El resto de la conversación la lleva tu equipo desde Meta Business Suite. Sin número, el bot solo contesta una vez, con la información, a quien escribe «INFO» (o «información») o recibió la respuesta de desborde, y solo si aún no la tenía.
 
 Funciona con la **API oficial de Meta** (webhooks y respuestas privadas). No usa navegador, ni cookies, ni perfiles personales.
 
@@ -65,8 +66,8 @@ Se abre en `https://TU-DOMINIO` con usuario y contraseña. Hay tres roles: **Due
 ## 4. Cuando Meta da un error
 
 - **La persona no acepta mensajes**, o el comentario ya no admite respuesta privada: respuesta pública alternativa.
-- **Límite de envíos de Meta**: el bot espera 1 h, luego 4 h y luego 24 h. Después vuelve solo.
-- **Meta caída o sin conexión**: reintenta a 1, 2, 5, 15 y 30 minutos. Si fallan 5 comentarios seguidos, para 30 minutos y avisa.
+- **Límite de envíos de Meta**: el bot espera 1 h, luego 4 h y luego 24 h para los mensajes privados. Después vuelve solo. Mientras, los comentarios nuevos van por el modo desborde (si el desborde también provoca el límite, espera a que acabe la pausa).
+- **Meta caída o sin conexión**: reintenta a 1, 2, 5, 15 y 30 minutos. Si fallan 5 comentarios seguidos, para 30 minutos y avisa. Mientras, prueba el modo desborde; al primer fallo, espera también.
 - **Permisos o token mal**: el bot **se para** y avisa por email. Lo reanuda una persona desde el panel («Reanudar» en Inicio, o guardando un token nuevo en Conexión).
 
 ## 5. Riesgos (Meta no los publica)

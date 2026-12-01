@@ -446,6 +446,7 @@ def test_modo_de_prueba_por_psid(base, falso):
 
 
 def test_tope_diario_el_comentario_espera_sin_perderse(base, falso):
+    config.guardar(base, "desborde", False)  # el comportamiento sin desborde (con desborde: test_desborde.py)
     config.guardar(base, "tope_diario_dm", 1)
     meter_comentario(base, "c1", "Ana", hace_min=12)
     meter_comentario(base, "c2", "Luis", hace_min=11)
@@ -458,6 +459,7 @@ def test_tope_diario_el_comentario_espera_sin_perderse(base, falso):
 
 
 def test_tope_diario_si_va_a_caducar_se_marca_caducado(base, falso):
+    config.guardar(base, "desborde", False)  # el comportamiento sin desborde (con desborde: test_desborde.py)
     config.guardar(base, "tope_diario_dm", 1)
     meter_comentario(base, "c1", "Ana", hace_min=20)
     meter_comentario(base, "c2", "Luis", hace_min=7 * 24 * 60 - 60)  # caduca en 1 h; el cupo vuelve en 24 h
@@ -466,6 +468,7 @@ def test_tope_diario_si_va_a_caducar_se_marca_caducado(base, falso):
 
 
 def test_tope_cero_no_manda_nada(base, falso):
+    config.guardar(base, "desborde", False)  # el comportamiento sin desborde (con desborde: test_desborde.py)
     config.guardar(base, "tope_diario_dm", 0)
     meter_comentario(base, "c1", "Ana")
     assert procesar.procesar_lote(base, falso.graph(), AHORA, rng()) == 0

@@ -132,7 +132,11 @@ class Trabajador:
         # Messenger solo sale con el bot activo (lo decide `procesar.confirmar_pendientes`).
         revisados = self._mensajes(g, ahora)
         if modo != "activo" or procesar.circuito_abierto(self.conn, ahora):
-            return self.espera_larga
+            # Sin DMs (límite de Meta o Meta caído): si toca, sigue el desborde (CONTRATOS §5, modo desborde).
+            if g is None or procesar.desborde_por_modo(self.conn, ahora) is None:
+                return self.espera_larga
+            atendidos = procesar.procesar_lote(self.conn, g, ahora, self.rng, reloj=reloj, solo_desborde=True)
+            return self.rng.uniform(*self.espera_corta) if atendidos or revisados else self.espera_larga
         if g is None:
             return self.espera_sin_secretos
         atendidos = procesar.procesar_lote(self.conn, g, ahora, self.rng, reloj=reloj)

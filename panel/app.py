@@ -79,8 +79,8 @@ _reloj = monotonic
 DIAS_SESION = 30
 
 # Estados de `comentarios.estado` (CONTRATOS.md §2), en el orden en que se enseñan en el Registro.
-ESTADOS_COMENTARIO = ("pendiente", "reintentar", "dm_enviado", "completado", "completado_alt", "saltado", "simulado",
-                      "fallido")
+ESTADOS_COMENTARIO = ("pendiente", "reintentar", "dm_enviado", "completado", "completado_alt", "completado_desborde",
+                      "saltado", "simulado", "fallido")
 # Eventos con lo último que se sabe del token de la Página (Inicio y Conexión).
 EVENTOS_TOKEN = ("token_ok", "token_error", "meta_token")
 RE_VERIFY = re.compile(r"[A-Za-z0-9_-]{8,100}")
@@ -88,7 +88,7 @@ RE_UTM = re.compile(r"[\w.-]{0,60}")
 # Acortadores de enlaces: Meta los marca rápido (PLAN: el editor los desaconseja).
 ACORTADORES = {"bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "cutt.ly", "is.gd", "rebrand.ly", "shorturl.at",
                "rb.gy", "t.ly", "tiny.cc", "buff.ly", "s.id", "v.gd", "shorte.st", "bl.ink", "lnkd.in"}
-ESTADOS_FINALES = ("completado", "completado_alt", "saltado", "simulado", "fallido")
+ESTADOS_FINALES = ("completado", "completado_alt", "completado_desborde", "saltado", "simulado", "fallido")
 # Comentarios cuya persona aún no ha recibido su mensaje (Inicio: «N personas esperando su mensaje»).
 SIN_MENSAJE = ("pendiente", "reintentar")
 PENDIENTES = "pendientes"  # filtro del Registro que muestra justo esa lista
@@ -113,6 +113,7 @@ NOMBRES_MODO = {
 TIPOS_TEXTO = {
     "dm": "Mensaje privado con el enlace", "respuesta": "Respuesta pública (el mensaje privado llegó)",
     "respuesta_alt": "Respuesta pública alternativa (el mensaje privado no llegó)",
+    "respuesta_desborde": "Respuesta pública de desborde (no había hueco para el mensaje privado)",
     "confirmar_numero": "Cuando deja su número",
 }
 TEXTOS_NECESARIOS = ("dm", "respuesta", "respuesta_alt")
@@ -776,7 +777,7 @@ def crear_app() -> FastAPI:
             # verdad (los mismos resultados que cuenta el tope); los del modo de prueba, aparte.
             "enviados": contar("SELECT COUNT(*) FROM acciones WHERE tipo='dm' AND resultado = 'ok' AND hecho_en >= ?"),
             "simulados": contar("SELECT COUNT(*) FROM acciones WHERE tipo='dm' AND resultado = 'simulado' AND hecho_en >= ?"),
-            "publicas": contar("SELECT COUNT(*) FROM acciones WHERE tipo IN ('respuesta','respuesta_alt') AND resultado IN ('ok','simulado') AND hecho_en >= ?"),
+            "publicas": contar("SELECT COUNT(*) FROM acciones WHERE tipo IN ('respuesta','respuesta_alt','respuesta_desborde') AND resultado IN ('ok','simulado') AND hecho_en >= ?"),
             "errores": contar("SELECT COUNT(*) FROM eventos WHERE tipo='error' AND creado_en >= ?"),
             "leads_hoy": contar("SELECT COUNT(*) FROM leads WHERE creado_en >= ?"),
             "leads_sin_hablar": conn.execute("SELECT COUNT(*) FROM leads WHERE hablado_en IS NULL").fetchone()[0],
@@ -1094,6 +1095,8 @@ def crear_app() -> FastAPI:
             "landing": form.get("landing", cfg["landing"]).strip(),
             "utm": utm,
             "tope_diario_dm": form.get("tope_diario_dm", str(cfg["tope_diario_dm"])).strip(),
+            "desborde": form.get("desborde") == "1",
+            "tope_diario_desborde": form.get("tope_diario_desborde", str(cfg["tope_diario_desborde"])).strip(),
             "palabras_ofensivas": _lineas(form.get("palabras_ofensivas", "\n".join(cfg["palabras_ofensivas"]))),
             "cuentas_equipo": _lineas(form.get("cuentas_equipo", "\n".join(cfg["cuentas_equipo"]))),
             "emails_alerta": _lineas(form.get("emails_alerta", "\n".join(cfg["emails_alerta"]))),
@@ -1118,7 +1121,9 @@ def crear_app() -> FastAPI:
                 return valor
 
             nuevos = {**escrito,
-                      "tope_diario_dm": numero("tope_diario_dm", "«Máximo de mensajes privados al día»")}
+                      "tope_diario_dm": numero("tope_diario_dm", "«Máximo de mensajes privados al día»"),
+                      "tope_diario_desborde": numero("tope_diario_desborde",
+                                                     "«Máximo de respuestas de desborde al día»")}
             if nuevos["landing"] and not re.match(r"^https?://[^\s/]+\.[^\s]+$", nuevos["landing"]):
                 raise ValueError("el enlace de tu página tiene que ser completo, por ejemplo https://academia.com/clase.")
             for clave in ("utm_source", "utm_campaign"):
@@ -1372,6 +1377,7 @@ def crear_app() -> FastAPI:
             "SELECT p.*, COUNT(c.id) AS comentarios, "
             "COALESCE(SUM(c.estado = 'completado'), 0) AS completados, "
             "COALESCE(SUM(c.estado = 'completado_alt'), 0) AS alternativos, "
+            "COALESCE(SUM(c.estado = 'completado_desborde'), 0) AS desbordes, "
             "COALESCE(SUM(c.estado = 'fallido'), 0) AS fallidos, "
             "COALESCE(SUM(c.estado IN ('pendiente', 'reintentar', 'dm_enviado')), 0) AS en_cola "
             "FROM publicaciones p LEFT JOIN comentarios c ON c.post_id = p.id "

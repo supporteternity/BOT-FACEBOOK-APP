@@ -40,7 +40,16 @@
     <div class="campo">
       <label for="tope">Máximo de mensajes privados al día</label>
       <input id="tope" class="corto" type="number" min="0" max="5000" name="tope_diario_dm" value="{{ cfg.tope_diario_dm }}" inputmode="numeric">
-      <p class="ayuda">Quien no entra hoy espera a mañana, en su sitio. Meta no publica su límite: con muchos mensajes iguales puede restringir la mensajería unas horas.</p>
+      <p class="ayuda">Meta no publica su límite: con muchos mensajes iguales puede restringir la mensajería unas horas. Al llegar al máximo, mira «Modo desborde» justo debajo.</p>
+    </div>
+    <div class="campo">
+      <label class="interruptor"><input type="checkbox" name="desborde" value="1" {% if cfg.desborde %}checked{% endif %}>
+        <span>Modo desborde: nunca dejar a nadie esperando<span class="ayuda">Si no hay hueco para el mensaje privado (se llegó al máximo del día, Meta limitó los envíos o Meta no responde), el bot contesta en el comentario pidiendo que escriban «INFO» por Messenger, y a quien escribe le manda la información. Si está apagado, el comentario espera su turno en la cola.</span></span></label>
+    </div>
+    <div class="campo">
+      <label for="tope-desborde">Máximo de respuestas de desborde al día</label>
+      <input id="tope-desborde" class="corto" type="number" min="0" max="5000" name="tope_diario_desborde" value="{{ cfg.tope_diario_desborde }}" inputmode="numeric">
+      <p class="ayuda">Salen como mucho una cada 20 segundos, para que Facebook no las tome por spam.</p>
     </div>
     <div class="campo">
       <label class="interruptor"><input type="checkbox" name="me_gusta" value="1" {% if cfg.me_gusta %}checked{% endif %}>

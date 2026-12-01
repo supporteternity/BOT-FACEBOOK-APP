@@ -88,6 +88,9 @@ def test_limite_meta_espera_y_vuelve_a_activo(base):
 
 
 def test_cortacircuitos_30_minutos_sin_procesar(base):
+    from bot import config
+
+    config.guardar(base, "desborde", False)  # el comportamiento sin desborde (con desborde: test_desborde.py)
     for i in range(6):
         meter_comentario(base, f"c{i}", f"Persona{i}", hace_min=30 - i)
     t, falso = nuevo(base, GraphFalso().poner("dm", error(None, None, 500)))

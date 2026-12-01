@@ -37,7 +37,7 @@ def test_datos_para_el_webhook(conn, sin_correo):
     assert leads.datos(conn, lid) == {
         "nombre": "Ana López", "id_facebook": "psid-Ana López", "telefono": "+525512345678",
         "publicacion": "https://www.facebook.com/reel/99", "fecha": "2026-11-24T18:00:00+00:00",
-        "origen": "Facebook (bot)"}
+        "origen": "Facebook (bot)", "plataforma": "facebook"}
 
 
 def test_el_lead_llega_al_webhook_de_gohighlevel(conn, sin_correo, monkeypatch):

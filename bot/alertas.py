@@ -5,6 +5,11 @@
 - revisar_latido: el proceso «trabajar» no da señales hace > 15 min (lo llama el panel).
 - revisar_resumen: resumen diario a las 09:00 de Utah, una vez al día (lo llama el panel).
 - revisar_fallos_repetidos: el MISMO fallo 5 veces en 24 h → aviso a soporte.
+- revisar_latido_perfil: con el perfil en uso (computadora vinculada), el proceso «perfil» del VPS no da señales hace
+  > 15 min (DISENO-PERFIL §6.5). El aviso de la computadora sin latido lo da ese proceso (`computadora.vigilar`).
+
+El resumen diario lleva una sección del perfil solo si el perfil se usa (`perfil_en_uso`); si no, es el de siempre.
+Ningún correo de aviso lleva teléfonos ni nombres: solo cuentas.
 """
 
 from __future__ import annotations
@@ -25,7 +30,7 @@ from email.utils import formataddr
 from pathlib import Path
 
 from bot import config, redaccion
-from bot.canal import CANALES, PAGINA, Canal
+from bot.canal import CANALES, PAGINA, PERFIL, Canal, clave
 from bot.freno import MODOS_PERSONA, Alerta
 from bot.ritmo import ZONA, _fecha, iso
 
@@ -291,15 +296,16 @@ def _reintentar_pendientes_canal(conn: sqlite3.Connection, ahora: datetime, cana
 EN_COLA = ("pendiente", "reintentar")
 
 
-def _datos_cola(conn: sqlite3.Connection, ahora: datetime) -> tuple[int, str, str]:
-    # Solo la cola de la Página: el perfil tiene su propio tope y sus propias esperas (revisión de P1, D2).
+def _datos_cola(conn: sqlite3.Connection, ahora: datetime, canal: Canal = PAGINA) -> tuple[int, str, str]:
+    # La alerta de cola mira solo la Página: el perfil tiene su propio tope y sus propias esperas (revisión de P1,
+    # D2). El resumen diario usa la del perfil en su sección.
     marcas = ",".join("?" * len(EN_COLA))
     filtro = f"estado IN ({marcas}) AND plataforma = ?"
-    args = (*EN_COLA, PAGINA.plataforma)
+    args = (*EN_COLA, canal.plataforma)
     cola = conn.execute(f"SELECT COUNT(*) FROM comentarios WHERE {filtro}", args).fetchone()[0]
     viejo = conn.execute(f"SELECT MIN(recibido_en) FROM comentarios WHERE {filtro}", args).fetchone()[0]
     antiguedad = redaccion.duracion(max(0, (ahora - _fecha(viejo)).total_seconds())) if viejo else "—"
-    por_dia = max(1, config.leer(conn, "tope_diario_dm"))
+    por_dia = max(1, config.leer(conn, clave(canal, "tope_diario_dm")))
     estimado = redaccion.duracion(cola / por_dia * 86400) if cola else "—"
     return cola, antiguedad, estimado
 
@@ -337,7 +343,82 @@ def revisar_latido(conn: sqlite3.Connection, ahora: datetime) -> bool:
         ahora, no_antes_de=REPETIR_TRAS)
 
 
+def _latido_perfil(conn: sqlite3.Connection) -> datetime | None:
+    fila = conn.execute("SELECT valor FROM telemetria WHERE clave = 'perfil_latido'").fetchone()
+    try:
+        return _fecha(fila[0]) if fila and fila[0] else None
+    except ValueError:
+        return None
+
+
+def revisar_latido_perfil(conn: sqlite3.Connection, ahora: datetime) -> bool:
+    """El proceso «perfil» del VPS no da señales hace > 15 min, con la computadora vinculada y el perfil sin apagar
+    (DISENO-PERFIL §6.5). Sin él, nadie encarga trabajos a la computadora ni avisa si esta se cae."""
+    from bot.perfil import vinculo
+
+    if not vinculo.vinculada() or config.leer(conn, "perfil_apagado"):
+        return False
+    desde = _latido_perfil(conn) or vinculo.vinculado_en(conn)
+    if desde is None:
+        return False
+    hace = ahora - desde
+    if hace <= LATIDO_MAX:
+        return False
+    return _enviar_registrado(
+        conn, "sin_actividad_perfil", "alerta_email",
+        redaccion.asunto(redaccion.TE_NECESITA,
+                         f"El perfil no responde desde hace {redaccion.duracion(hace.total_seconds())}"),
+        f"La parte del bot que maneja el perfil personal de Facebook lleva {redaccion.duracion(hace.total_seconds())} "
+        "sin dar señales de vida, así que el perfil no está atendiendo comentarios. La Página sigue igual.\n\n"
+        "Qué tienes que hacer: reenvía este correo a soporte. Los comentarios no se pierden: el bot los lee cuando "
+        "vuelva.",
+        ahora, no_antes_de=REPETIR_TRAS)
+
+
 # ---------------------------------------------------------------- resumen diario
+
+
+def perfil_en_uso(conn: sqlite3.Connection) -> bool:
+    """¿Se usa el perfil personal? Hay computadora vinculada o hay filas del perfil (comentarios, leads o acciones)."""
+    from bot.perfil import vinculo
+
+    if vinculo.vinculada():
+        return True
+    return any(conn.execute(f"SELECT 1 FROM {t} WHERE plataforma = ? LIMIT 1", (PERFIL.plataforma,)).fetchone()
+               for t in ("comentarios", "leads", "acciones"))
+
+
+def _texto_perfil(conn: sqlite3.Connection, ahora: datetime, n) -> str:
+    """Sección del perfil del resumen: solo cuentas y estados (nada de nombres ni teléfonos)."""
+    from bot.perfil import computadora
+
+    p = (PERFIL.plataforma,)
+    enviados = n("acciones", "hecho_en", "tipo='dm' AND resultado IN ('ok','simulado') AND plataforma=?", p)
+    publicas = n("acciones", "hecho_en", "tipo IN ('respuesta','respuesta_alt') AND resultado IN ('ok','simulado') "
+                 "AND plataforma=?", p)
+    desbordes = n("acciones", "hecho_en", "tipo='respuesta_desborde' AND resultado IN ('ok','simulado') "
+                  "AND plataforma=?", p)
+    recibidos = n("comentarios", "recibido_en", "plataforma=?", p)
+    fallidos = n("comentarios", "actualizado_en", "estado='fallido' AND plataforma=?", p)
+    errores = n("eventos", "creado_en", "tipo='error' AND plataforma=?", p)
+    leads_ayer = n("leads", "creado_en", "plataforma=?", p)
+    cola, antiguedad, _ = _datos_cola(conn, ahora, PERFIL)
+    fila = conn.execute("SELECT modo FROM estado_bot WHERE id = ?", (PERFIL.fila_estado,)).fetchone()
+    prueba = config.leer(conn, clave(PERFIL, "modo_prueba"))
+    return (
+        "\nPerfil personal de Facebook (ayer)\n"
+        + ("⚠️ Estaba en MODO DE PRUEBA: no se envió nada de verdad.\n" if prueba else "")
+        + f"Mensajes privados enviados: {enviados}\n"
+        f"Respuestas en público: {publicas}\n"
+        f"Respuestas sin mensaje privado (desborde): {desbordes}\n"
+        f"Comentarios nuevos: {recibidos}\n"
+        f"Leads (dejaron su número): {leads_ayer}\n"
+        f"Fallidos: {fallidos}\n"
+        f"Errores: {errores}\n"
+        f"Ahora: {computadora.etiqueta(conn, ahora)}; estado del perfil: {fila['modo'] if fila else '—'}; "
+        + (f"esperando respuesta {redaccion.plural(cola, 'persona', 'personas')} (la que más, desde hace "
+           f"{antiguedad}).\n" if cola else "nadie esperando respuesta.\n")
+    )
 
 
 def texto_resumen(conn: sqlite3.Connection, ahora: datetime) -> tuple[str, str]:
@@ -347,32 +428,44 @@ def texto_resumen(conn: sqlite3.Connection, ahora: datetime) -> tuple[str, str]:
     hasta = datetime.combine(hoy, time(0), tzinfo=ZONA).astimezone(UTC)
     rango = (iso(desde), iso(hasta))
 
-    def n(tabla: str, campo: str, condicion: str) -> int:
+    def n(tabla: str, campo: str, condicion: str, args: tuple = ()) -> int:
         sql = f"SELECT COUNT(*) FROM {tabla} WHERE {condicion} AND {campo} >= ? AND {campo} < ?"
-        return conn.execute(sql, rango).fetchone()[0]
+        return conn.execute(sql, (*args, *rango)).fetchone()[0]
 
-    recibidos = n("comentarios", "recibido_en", "1=1")
-    enviados = n("acciones", "hecho_en", "tipo='dm' AND resultado IN ('ok','simulado')")
+    # Con el perfil en uso, las cifras de arriba son solo de la Página y el perfil va en su sección. Sin perfil no
+    # hay filas suyas: filtrar por la Página da las mismas cifras de siempre (el correo queda idéntico).
+    con_perfil = perfil_en_uso(conn)
+    pag = (PAGINA.plataforma,)
+    recibidos = n("comentarios", "recibido_en", "plataforma=?", pag)
+    enviados = n("acciones", "hecho_en", "tipo='dm' AND resultado IN ('ok','simulado') AND plataforma=?", pag)
     publicas = n("acciones", "hecho_en", "tipo IN ('respuesta','respuesta_alt','respuesta_desborde') "
-                 "AND resultado IN ('ok','simulado')")
-    no_entregados = n("comentarios", "actualizado_en", "estado='completado_alt'")
-    fallidos = n("comentarios", "actualizado_en", "estado='fallido'")
-    saltados = n("comentarios", "actualizado_en", "estado='saltado'")
-    errores = n("eventos", "creado_en", "tipo='error'")
-    leads_ayer = n("leads", "creado_en", "1=1")
+                 "AND resultado IN ('ok','simulado') AND plataforma=?", pag)
+    no_entregados = n("comentarios", "actualizado_en", "estado='completado_alt' AND plataforma=?", pag)
+    fallidos = n("comentarios", "actualizado_en", "estado='fallido' AND plataforma=?", pag)
+    saltados = n("comentarios", "actualizado_en", "estado='saltado' AND plataforma=?", pag)
+    errores = n("eventos", "creado_en", "tipo='error' AND plataforma=?", pag)
+    leads_ayer = n("leads", "creado_en", "plataforma=?", pag)
     cola, antiguedad, estimado = _datos_cola(conn, ahora)
     prueba = " (MODO DE PRUEBA: nada se envió de verdad)" if config.leer(conn, "modo_prueba") else ""
 
     momento_ayer = datetime.combine(ayer, time(12), tzinfo=ZONA)
     revisar_n = fallidos + errores
-    asunto = redaccion.asunto(redaccion.RESUMEN, f"Ayer: {redaccion.plural(enviados, 'mensaje', 'mensajes')} y "
-                              f"{redaccion.plural(publicas, 'respuesta', 'respuestas')}"
+    total_dm, total_publicas = enviados, publicas
+    if con_perfil:
+        p = (PERFIL.plataforma,)
+        total_dm += n("acciones", "hecho_en", "tipo='dm' AND resultado IN ('ok','simulado') AND plataforma=?", p)
+        total_publicas += n("acciones", "hecho_en", "tipo IN ('respuesta','respuesta_alt','respuesta_desborde') "
+                            "AND resultado IN ('ok','simulado') AND plataforma=?", p)
+        revisar_n += (n("comentarios", "actualizado_en", "estado='fallido' AND plataforma=?", p)
+                      + n("eventos", "creado_en", "tipo='error' AND plataforma=?", p))
+    asunto = redaccion.asunto(redaccion.RESUMEN, f"Ayer: {redaccion.plural(total_dm, 'mensaje', 'mensajes')} y "
+                              f"{redaccion.plural(total_publicas, 'respuesta', 'respuestas')}"
                               + (" · revisa algo" if revisar_n else "") + (" (modo de prueba)" if prueba else ""))
+    aviso_prueba = "⚠️ Estaba en MODO DE PRUEBA: no se envió nada de verdad.\n" if prueba else ""
     cuerpo = (
         f"Resumen de ayer, {redaccion.fecha(momento_ayer)} (hora de Utah)\n"
-        + ("⚠️ Estaba en MODO DE PRUEBA: no se envió nada de verdad.\n" if prueba else "")
-        + "\n"
-        f"Mensajes privados enviados: {enviados}\n"
+        + (f"\nPágina de Facebook\n{aviso_prueba}" if con_perfil else f"{aviso_prueba}\n")
+        + f"Mensajes privados enviados: {enviados}\n"
         f"Respuestas en público: {publicas}\n"
         f"Personas a las que no se pudo escribir (se les contestó en público): {no_entregados}\n"
         f"Comentarios nuevos: {recibidos}\n"
@@ -383,6 +476,7 @@ def texto_resumen(conn: sqlite3.Connection, ahora: datetime) -> tuple[str, str]:
         "Ahora mismo\n"
         + (f"Esperando respuesta: {redaccion.plural(cola, 'persona', 'personas')} (la que más, desde hace {antiguedad}); "
            f"atendidas en unos {estimado}.\n" if cola else "Esperando respuesta: nadie.\n")
+        + (_texto_perfil(conn, ahora, n) if con_perfil else "")
         + "\nSi una mañana no te llega este resumen, el bot está apagado o sin conexión: avisa a soporte."
     )
     return asunto, cuerpo
@@ -452,7 +546,8 @@ def revisar_fallos_repetidos(conn: sqlite3.Connection, ahora: datetime) -> bool:
 
 def vigilar_una_vez(conn: sqlite3.Connection, ahora: datetime) -> None:
     """Lo que el proceso del panel revisa cada minuto (si el bot se cae, el panel sigue avisando)."""
-    for revisar in (reintentar_pendientes, revisar_latido, revisar_cola, revisar_resumen, revisar_fallos_repetidos):
+    for revisar in (reintentar_pendientes, revisar_latido, revisar_latido_perfil, revisar_cola, revisar_resumen,
+                    revisar_fallos_repetidos):
         try:
             revisar(conn, ahora)
         except Exception:  # el vigilante no debe morir nunca

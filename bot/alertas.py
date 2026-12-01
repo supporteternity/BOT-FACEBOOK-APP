@@ -25,7 +25,7 @@ from email.utils import formataddr
 from pathlib import Path
 
 from bot import config, redaccion
-from bot.canal import PAGINA
+from bot.canal import CANALES, PAGINA, Canal
 from bot.freno import MODOS_PERSONA, Alerta
 from bot.ritmo import ZONA, _fecha, iso
 
@@ -233,7 +233,7 @@ def _enviar_registrado(conn: sqlite3.Connection, clave: str, tipo_evento: str, a
     return ok
 
 
-def enviar_alerta(conn: sqlite3.Connection, alerta: Alerta, ahora: datetime) -> bool:
+def enviar_alerta(conn: sqlite3.Connection, alerta: Alerta, ahora: datetime, canal: Canal = PAGINA) -> bool:
     """Alerta de freno o de "necesita a una persona". La misma (mismo asunto) no se repite antes de 1 h.
     Si una de "necesita a una persona" no sale (sin internet, el correo falló hace poco…), queda pendiente y el panel
     la reintenta cada minuto (`reintentar_pendientes`): el bot está parado y es la única forma de que alguien lo sepa."""
@@ -244,22 +244,32 @@ def enviar_alerta(conn: sqlite3.Connection, alerta: Alerta, ahora: datetime) -> 
     ultima = _ultima(conn, clave)
     if alerta.tipo == "necesita_persona" and not (ultima and ahora - ultima < REPETIR_TRAS):
         with conn:
-            conn.execute("INSERT INTO eventos (tipo, detalle, captura, creado_en) VALUES ('alerta_pendiente', ?, ?, ?)",
+            conn.execute("INSERT INTO eventos (tipo, detalle, captura, creado_en, plataforma) "
+                         "VALUES ('alerta_pendiente', ?, ?, ?, ?)",
                          (json.dumps({"clave": clave, "asunto": alerta.asunto, "cuerpo": alerta.cuerpo}),
-                          alerta.captura, iso(ahora)))
+                          alerta.captura, iso(ahora), canal.plataforma))
     return False
 
 
 def reintentar_pendientes(conn: sqlite3.Connection, ahora: datetime) -> bool:
     """Las alertas de "necesita a una persona" que no salieron, mientras el bot siga parado esperando a alguien.
-    Solo las de esta parada (después del último «Reanudar») y de la última semana."""
-    modo = conn.execute("SELECT modo FROM estado_bot WHERE id = ?", (PAGINA.fila_estado,)).fetchone()
+    Solo las de esta parada (después del último «Reanudar») y de la última semana. Cada canal con su fila de
+    `estado_bot` y sus propios «Reanudar» (revisión de P1, D3)."""
+    enviado = False
+    for canal in CANALES:
+        enviado |= _reintentar_pendientes_canal(conn, ahora, canal)
+    return enviado
+
+
+def _reintentar_pendientes_canal(conn: sqlite3.Connection, ahora: datetime, canal: Canal) -> bool:
+    modo = conn.execute("SELECT modo FROM estado_bot WHERE id = ?", (canal.fila_estado,)).fetchone()
     if modo is None or modo[0] not in MODOS_PERSONA:
         return False
     filas = conn.execute(
-        "SELECT detalle, captura, creado_en FROM eventos WHERE tipo = 'alerta_pendiente' AND creado_en > ? "
+        "SELECT detalle, captura, creado_en FROM eventos WHERE tipo = 'alerta_pendiente' AND plataforma = ? "
+        "AND creado_en > ? "
         "AND creado_en > (SELECT COALESCE(MAX(creado_en), '') FROM eventos WHERE tipo = 'reanudar' AND plataforma = ?) "
-        "ORDER BY id DESC", (iso(ahora - timedelta(days=7)), PAGINA.plataforma)).fetchall()
+        "ORDER BY id DESC", (canal.plataforma, iso(ahora - timedelta(days=7)), canal.plataforma)).fetchall()
     vistas, enviado = set(), False
     for f in filas:
         datos = json.loads(f["detalle"])
@@ -282,9 +292,12 @@ EN_COLA = ("pendiente", "reintentar")
 
 
 def _datos_cola(conn: sqlite3.Connection, ahora: datetime) -> tuple[int, str, str]:
+    # Solo la cola de la Página: el perfil tiene su propio tope y sus propias esperas (revisión de P1, D2).
     marcas = ",".join("?" * len(EN_COLA))
-    cola = conn.execute(f"SELECT COUNT(*) FROM comentarios WHERE estado IN ({marcas})", EN_COLA).fetchone()[0]
-    viejo = conn.execute(f"SELECT MIN(recibido_en) FROM comentarios WHERE estado IN ({marcas})", EN_COLA).fetchone()[0]
+    filtro = f"estado IN ({marcas}) AND plataforma = ?"
+    args = (*EN_COLA, PAGINA.plataforma)
+    cola = conn.execute(f"SELECT COUNT(*) FROM comentarios WHERE {filtro}", args).fetchone()[0]
+    viejo = conn.execute(f"SELECT MIN(recibido_en) FROM comentarios WHERE {filtro}", args).fetchone()[0]
     antiguedad = redaccion.duracion(max(0, (ahora - _fecha(viejo)).total_seconds())) if viejo else "—"
     por_dia = max(1, config.leer(conn, "tope_diario_dm"))
     estimado = redaccion.duracion(cola / por_dia * 86400) if cola else "—"

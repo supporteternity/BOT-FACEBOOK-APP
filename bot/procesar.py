@@ -184,7 +184,7 @@ def puede_trabajar(conn: sqlite3.Connection, canal: Canal = PAGINA) -> bool:
 TIEMPO_SMTP_TRABAJADOR = 10.0  # segundos: un correo lento no puede parar la cola
 
 
-def _alertar(conn: sqlite3.Connection, alerta: Alerta, ahora: datetime) -> None:
+def _alertar(conn: sqlite3.Connection, alerta: Alerta, ahora: datetime, canal: Canal = PAGINA) -> None:
     """Las únicas alertas que manda el proceso «trabajar» son las críticas (meta_permisos, meta_token, meta_caida):
     con SMTP de 10 s como mucho y nunca dentro de una transacción (no puede tener la base bloqueada mientras espera
     al correo)."""
@@ -193,7 +193,7 @@ def _alertar(conn: sqlite3.Connection, alerta: Alerta, ahora: datetime) -> None:
         return
     try:
         with alertas.tiempo_smtp(TIEMPO_SMTP_TRABAJADOR):
-            alertas.enviar_alerta(conn, alerta, ahora)
+            alertas.enviar_alerta(conn, alerta, ahora, canal)
     except Exception:  # el correo nunca tumba al bot
         log.exception("No se pudo enviar la alerta «%s»", alerta.asunto)
 
@@ -231,7 +231,7 @@ def _parar_por_meta(conn: sqlite3.Connection, e: GraphError, ahora: datetime, qu
     detalle = f"{que}: {e.detalle}"
     Freno(conn, canal).poner(modo, ahora, mensaje, evento, detalle[:500])
     log.error("Bot parado (%s) por Meta: %s", modo, e.detalle)
-    _alertar(conn, Alerta("necesita_persona", asunto, cuerpo + redaccion.tecnico(e.detalle)), ahora)
+    _alertar(conn, Alerta("necesita_persona", asunto, cuerpo + redaccion.tecnico(e.detalle)), ahora, canal)
 
 
 def _parar_por_limite(conn: sqlite3.Connection, e: GraphError, ahora: datetime, que: str,
@@ -299,7 +299,7 @@ def revisar_cortacircuitos(conn: sqlite3.Connection, ahora: datetime, canal: Can
             "frenado", redaccion.asunto(redaccion.SOLO_AVISO, "El perfil no responde: el bot espera 30 min"),
             "Las últimas acciones del perfil fallaron (la computadora del perfil o Facebook no responden). El perfil "
             "espera 30 minutos y lo vuelve a intentar solo. La Página sigue. Los comentarios esperan en la cola.\n\n"
-            "Si este aviso se repite varias veces, reenvía este correo a soporte."), ahora)
+            "Si este aviso se repite varias veces, reenvía este correo a soporte."), ahora, canal)
         return True
     _evento(conn, "meta_caida", f"{CORTE_ERRORES} errores temporales seguidos de Meta: el bot espera "
                                 f"{minutos} min", ahora, canal)
@@ -876,7 +876,11 @@ def _responder(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime
             if isinstance(e, ParadaCanal):
                 raise
             return estado
-        if ya:
+        if ya is None:  # «no se sabe»: sin saberlo no se publica otra vez (I2); se vuelve a mirar después
+            log.warning("No se sabe si ya se respondió al comentario %s: se mira otra vez más tarde", cid)
+            return _reintento(conn, cid, ErrorRed("no se pudo saber si la respuesta ya estaba publicada",
+                                                  quiza_enviado=False), ahora, fase, incierta)
+        if ya is True:
             with db.junto(conn, inmediata=True):
                 cambios = {"estado": hecho, "publica_en": iso(ahora), "listo_desde": None,
                            "motivo": _motivo_hecho(clase, por)}

@@ -2,7 +2,7 @@
 
 import threading
 import time
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from conftest import AHORA, meter_comentario
@@ -131,7 +131,12 @@ def test_el_graph_se_rehace_si_cambia_el_env(base):
 
 
 def test_bucle_una_vuelta_y_para_limpio(base):
+    # El bucle usa el reloj de verdad: el comentario se fecha ahora (con AHORA fijo, a los 7 días caducaba y el test
+    # dependía del día en que se pasara).
     meter_comentario(base, "c1", "Ana")
+    with base:
+        base.execute("UPDATE comentarios SET recibido_en = ?, comentado_en = ? WHERE id = 'c1'",
+                     (iso(datetime.now(UTC)),) * 2)
     falso = GraphFalso()
     parar = threading.Event()
     hilo = threading.Thread(target=trabajador.bucle, args=(parar, falso.graph),

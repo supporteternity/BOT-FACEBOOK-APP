@@ -1,0 +1,442 @@
+"""Pantallas del agente con Chrome real SIN ventana contra el «Facebook falso» (tests/falso_facebook.py).
+Nada sale a internet: todo lo que no es www.facebook.com se corta, y www.facebook.com lo contesta el falso.
+Se saltan si no está Playwright (grupo `perfil`) o su Chrome. DISENO-PERFIL.md §3, §4 y §7."""
+
+from __future__ import annotations
+
+import os
+import random
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("playwright.sync_api", reason="Playwright no está instalado (uv sync --group perfil)")
+
+from falso_facebook import Comentario, FalsoFacebook, Msg, Persona, Publicacion
+from vps_falso import VpsFalso
+
+from bot.agente import navegador
+from bot.agente.bucle import Agente
+from bot.agente.diario import Diario
+from bot.agente.ejecutor import Ejecutor
+from bot.agente.pantallas import (
+    AntesDeEnviar,
+    AvisoFacebook,
+    ChatSinConfirmar,
+    NoDisponible,
+)
+from bot.agente.pantallas.facebook import PantallasFacebook
+
+# Sin tráfico de fondo de Chrome (actualizaciones, sincronización…): solo las páginas, y esas las corta el falso.
+SIN_RED = ("--host-resolver-rules=MAP * ~NOTFOUND",  # ningún nombre se resuelve: lo que no conteste el falso, falla
+           "--disable-background-networking", "--disable-component-update", "--disable-sync", "--no-pings",
+           "--disable-domain-reliability", "--disable-client-side-phishing-detection")
+B = "https://www.facebook.com"
+MARCA = "utm_content=perfil-5"
+TEXTO = "Hola Ana 👋 aquí tienes la info: https://salvaje.test/taller?utm_content=perfil-5"
+
+
+@pytest.fixture(scope="module")
+def nav(tmp_path_factory):
+    viejo = os.environ.get("BOT_FB_AGENTE_DATOS")
+    os.environ["BOT_FB_AGENTE_DATOS"] = str(tmp_path_factory.mktemp("agente"))
+    n = navegador.Navegador(visible=False, args_extra=SIN_RED)
+    try:
+        n.abrir()
+    except navegador.FaltaNavegador:
+        pytest.skip("Falta el Chrome de Playwright (uv run --group perfil playwright install chromium)")
+    try:
+        yield n
+    finally:
+        n.cerrar()
+        if viejo is None:
+            os.environ.pop("BOT_FB_AGENTE_DATOS", None)
+        else:
+            os.environ["BOT_FB_AGENTE_DATOS"] = viejo
+
+
+def personas() -> dict[str, Persona]:
+    lista = [
+        Persona("111", "Ana López", alias="ana.lopez"),
+        Persona("222", "Cerrada", modo="cerrados", historial=[Msg(False, "hola")]),
+        Persona("333", "No Entrega", modo="no_entrega"),
+        Persona("444", "Se Pierde", modo="se_pierde"),
+        Persona("445", "Sin Eco", sin_eco=True),
+        Persona("555", "Lenta", modo="lento", lento_ms=1_000, historial=[Msg(True, "Hola de antes " + MARCA)]),
+        Persona("666", "Otra", modo="chat_de_otra"),
+        Persona("777", "Bloqueada", modo="enlace_bloqueado"),
+        Persona("778", "Rápida", modo="aviso", aviso_texto="Vas demasiado rápido. Inténtalo más tarde."),
+        Persona("779", "Rara", modo="aviso", aviso_texto="No se envió. Algo salió mal."),
+        Persona("888", "Pin", modo="pin"),
+        Persona("900", "Escribió Primero", solicitud=True, historial=[Msg(False, "info por favor")]),
+        Persona("901", "Ya Tiene", historial=[Msg(True, "Te mandé esto " + MARCA)]),
+        Persona("902", "Con Aviso", historial=[Msg(True, "Te mandé esto " + MARCA, "No se pudo enviar")]),
+        Persona("903", "Vanidosa", alias="vani.dosa", cabecera_alias=True),
+        Persona("950", "Grupo Familia", grupo=True, historial=[Msg(False, "¿comemos el domingo?")]),
+        Persona("960", "Amiga", historial=[Msg(False, "mi número es 801 555 0101")]),
+    ]
+    return {p.numero: p for p in lista}
+
+
+def publicaciones() -> dict[str, Publicacion]:
+    comentarios = [Comentario(str(9000 + i), str(1000 + i), f"Persona {i}", f"info {i}", relevante=i in (8, 2))
+                   for i in range(8, 0, -1)]  # del más nuevo (9008) al más viejo (9001)
+    comentarios.insert(3, Comentario(None, "1999", "Sin Id", "no tengo id"))
+    comentarios.insert(4, Comentario("9100", None, "Solo Alias", "info", alias="solo.alias"))
+    con_respuesta = Comentario("9200", "1200", "Ya Atendida", "info",
+                               respuestas=[Comentario("9201", "100", "Salvaje", "Ya te lo mandé, revisa tus mensajes")])
+    return {
+        "5": Publicacion("5", comentarios + [con_respuesta]),
+        "6": Publicacion("6", [Comentario("9300", "1300", "Corta", "info")], respuestas="corta"),
+        "7": Publicacion("7", [Comentario("9400", "1400", "No Guarda", "info")], respuestas="no_guarda"),
+        "8": Publicacion("8", [Comentario("9500", "1500", "Spam", "info")], respuestas="rechaza"),
+        "9": Publicacion("9", [Comentario("9600", "1600", "Cerrada", "info")], cerrada=True),
+        "10": Publicacion("10", [], borrada=True),
+        "11": Publicacion("11", [], reel=True),
+    }
+
+
+@pytest.fixture
+def falso():
+    return FalsoFacebook(personas=personas(), publicaciones=publicaciones())
+
+
+@pytest.fixture
+def fb(nav, falso):
+    nav.contexto.unroute("**/*")
+    falso.instalar(nav.contexto)
+    p = PantallasFacebook(nav, random.Random(1), tecleo_ms=(1, 3), carga_ms=5_000, elemento_ms=2_000,
+                          verificar_ms=2_000, asentar_ms=100)
+    p.cuenta_id = "100"
+    yield p
+    nav.pagina.goto("about:blank")
+    assert all("facebook.com" not in u.split("/")[2] for u in falso.bloqueados)
+
+
+class Pulsar:
+    """Hace de `antes_de_pulsar` (plazo + diario): cuenta las veces y puede negarse."""
+
+    def __init__(self, negar: bool = False):
+        self.veces, self.negar = 0, negar
+
+    def __call__(self):
+        if self.negar:
+            raise AntesDeEnviar("plazo vencido")
+        self.veces += 1
+
+
+# ---------------------------------------------------------------- DM (§3.3)
+
+
+def test_envia_dm_y_lo_confirma_tras_recargar(fb, falso):
+    pulsar = Pulsar()
+    envio = fb.enviar("111", TEXTO, MARCA, pulsar)
+    assert envio.estado == "enviado" and len(envio.firma) == 32
+    assert pulsar.veces == 1
+    assert [e["texto"] for e in falso.enviados] == [TEXTO]
+    assert sum(f"{B}/messages/t/111" in v for v in falso.visitas) >= 2  # se volvió a abrir el chat
+
+
+def test_saltos_de_linea_no_envian_a_medias(fb, falso):
+    texto = "Hola Ana\nMira esto: https://salvaje.test/?" + MARCA
+    assert fb.enviar("111", texto, MARCA, Pulsar()).estado == "enviado"
+    assert len(falso.enviados) == 1 and "Mira esto" in falso.enviados[0]["texto"]
+
+
+def test_chat_cerrado_no_escribe(fb, falso):
+    pulsar = Pulsar()
+    assert fb.enviar("222", TEXTO, MARCA, pulsar).estado == "cerrado"
+    assert falso.enviados == [] and pulsar.veces == 0
+
+
+def test_ya_tiene_el_mensaje_de_esta_publicacion(fb, falso):
+    pulsar = Pulsar()
+    envio = fb.enviar("901", TEXTO, MARCA, pulsar)
+    assert envio.estado == "ya_estaba" and envio.firma
+    assert falso.enviados == [] and pulsar.veces == 0
+
+
+def test_mensaje_previo_con_aviso_no_cuenta_como_enviado(fb, falso):
+    assert fb.enviar("902", TEXTO, MARCA, Pulsar()).estado == "enviado"
+    assert len(falso.enviados) == 1
+
+
+def test_ya_estaba_con_chat_lento(fb, falso):
+    assert fb.enviar("555", TEXTO, MARCA, Pulsar()).estado == "ya_estaba"
+    assert falso.enviados == []
+
+
+def test_no_entregado_es_cerrado_tras_pulsar(fb, falso):
+    pulsar = Pulsar()
+    assert fb.enviar("333", TEXTO, MARCA, pulsar).estado == "cerrado"
+    assert pulsar.veces == 1 and len(falso.enviados) == 1
+
+
+@pytest.mark.parametrize("numero", ["444", "445"])
+def test_sale_pero_no_se_confirma_es_incierto(fb, falso, numero):
+    """«se_pierde»: sale en pantalla y al recargar no está. «sin_eco»: no sale. Nunca se reenvía."""
+    envio = fb.enviar(numero, TEXTO, MARCA, Pulsar())
+    assert envio.estado == "no_confirmado"
+    assert len(falso.enviados) == 1
+
+
+@pytest.mark.parametrize("numero, clase", [("777", "contenido"), ("778", "demasiado_rapido"), ("779", "desconocido")])
+def test_aviso_bajo_nuestro_mensaje_para(fb, falso, numero, clase):
+    with pytest.raises(AvisoFacebook) as e:
+        fb.enviar(numero, TEXTO, MARCA, Pulsar())
+    assert e.value.clase == clase
+    assert e.value.captura and Path(e.value.captura).is_file()
+    assert navegador.copia_para_correo(Path(e.value.captura)).is_file()  # la borrosa, la única que sale
+    assert len(falso.enviados) == 1
+
+
+@pytest.mark.parametrize("numero", ["666", "950"])
+def test_chat_que_no_es_de_esa_persona_no_se_escribe(fb, falso, numero):
+    pulsar = Pulsar()
+    with pytest.raises(ChatSinConfirmar):
+        fb.enviar(numero, TEXTO, MARCA, pulsar)
+    assert falso.enviados == [] and pulsar.veces == 0
+
+
+def test_pin_de_chats_cifrados_para_antes_de_escribir(fb, falso):
+    with pytest.raises(AvisoFacebook) as e:
+        fb.enviar("888", TEXTO, MARCA, Pulsar())
+    assert e.value.clase == "desconocido"
+    assert falso.enviados == []
+
+
+def test_solicitud_se_acepta_solo_con_aceptar(fb, falso):
+    assert fb.enviar("900", TEXTO, MARCA, Pulsar()).estado == "enviado"
+    assert falso.aceptadas == ["900"] and falso.pulsados_mal == []
+
+
+def test_si_antes_de_pulsar_se_niega_no_sale_nada(fb, falso):
+    with pytest.raises(AntesDeEnviar):
+        fb.enviar("111", TEXTO, MARCA, Pulsar(negar=True))
+    assert falso.enviados == []
+
+
+def test_alias_a_numero(fb):
+    assert fb.numero_de("ana.lopez") == "111"
+    with pytest.raises(NoDisponible):
+        fb.numero_de("nadie.aqui")
+
+
+def test_cabecera_con_alias(fb, falso):
+    with pytest.raises(ChatSinConfirmar):
+        fb.enviar("903", TEXTO, MARCA, Pulsar())
+    assert fb.enviar("903", TEXTO, MARCA, Pulsar(), alias="vani.dosa").estado == "enviado"
+    assert len(falso.enviados) == 1
+
+
+def test_dm_ya_enviado(fb):
+    assert fb.dm_ya_enviado("901", MARCA) is True
+    assert fb.dm_ya_enviado("902", MARCA) is False  # el nuestro tiene aviso: no llegó
+    assert fb.dm_ya_enviado("111", MARCA) is False
+    assert fb.dm_ya_enviado("666", MARCA) is None  # no se puede confirmar el chat
+    assert fb.dm_ya_enviado("111", "") is None  # sin marca no se puede saber
+
+
+# ---------------------------------------------------------------- respuesta pública (§3.4)
+
+
+def test_responde_borrando_la_mencion(fb, falso):
+    pulsar = Pulsar()
+    estado, nuevo = fb.responder(f"{B}/5", "9008", "Ya te lo mandé, revisa tus mensajes", pulsar)
+    assert estado == "ok" and nuevo
+    assert [p["texto"] for p in falso.publicados] == ["Ya te lo mandé, revisa tus mensajes"]
+    assert pulsar.veces == 1
+
+
+def test_respuesta_cortada_se_confirma_recargando(fb, falso):
+    estado, _ = fb.responder(f"{B}/6", "9300", "Ya te lo mandé", Pulsar())
+    assert estado == "ok" and len(falso.publicados) == 1
+
+
+def test_respuesta_que_no_se_ve_es_incierta(fb, falso):
+    estado, _ = fb.responder(f"{B}/7", "9400", "Ya te lo mandé", Pulsar())
+    assert estado == "no_confirmado" and len(falso.publicados) == 1
+
+
+def test_respuesta_rechazada_como_spam_para(fb):
+    with pytest.raises(AvisoFacebook) as e:
+        fb.responder(f"{B}/8", "9500", "Ya te lo mandé", Pulsar())
+    assert e.value.clase == "restringido"
+
+
+@pytest.mark.parametrize("url, cid", [(f"{B}/10", "1"), (f"{B}/5", "123456"), (f"{B}/9", "9600")])
+def test_comentario_no_disponible(fb, falso, url, cid):
+    pulsar = Pulsar()
+    with pytest.raises(NoDisponible):
+        fb.responder(url, cid, "Ya te lo mandé", pulsar)
+    assert falso.publicados == [] and pulsar.veces == 0
+
+
+def test_ya_respondido(fb):
+    assert fb.ya_respondido(f"{B}/5", "9200") is True
+    assert fb.ya_respondido(f"{B}/5", "9007") is False
+    assert fb.ya_respondido(f"{B}/10", "1") is None
+    fb.responder(f"{B}/5", "9007", "Ya te lo mandé", Pulsar())
+    assert fb.ya_respondido(f"{B}/5", "9007") is True
+
+
+# ---------------------------------------------------------------- leer comentarios (§3.1)
+
+
+def test_lee_todos_los_comentarios_hasta_uno_conocido(fb):
+    r = fb.leer_comentarios(f"{B}/5", {"9005"}, completo=False)
+    ids = [c["id"] for c in r["comentarios"]]
+    assert r["filtro"] is True and r["conocido"] is True and r["origen"] == "json"
+    assert {"9008", "9007", "9006", "9005"} <= set(ids)  # con «Más relevantes» solo saldrían 9008 y 9002
+    assert "9001" not in ids  # paró al llegar a uno conocido
+
+
+def test_repaso_completo_y_formato(fb):
+    r = fb.leer_comentarios(f"{B}/5", {"9005"}, completo=True)
+    por_id = {c["id"]: c for c in r["comentarios"]}
+    assert set(por_id) >= {f"{9000 + i}" for i in range(1, 9)} | {"9100", "9200"}
+    assert r["fin"] is True
+    assert None not in por_id  # el comentario sin id no se devuelve (nunca se inventa uno)
+    assert por_id["9003"] == {"id": "9003", "autor_id": "1003", "autor_nombre": "Persona 3", "autor_alias": None,
+                              "texto": "info 3", "fecha": 1_764_000_000, "respuesta_a": None}
+    assert por_id["9100"]["autor_id"] is None and por_id["9100"]["autor_alias"] == "solo.alias"
+
+
+def test_publicacion_borrada_no_disponible(fb):
+    with pytest.raises(NoDisponible):
+        fb.leer_comentarios(f"{B}/10", set(), completo=False)
+
+
+def test_publicaciones_y_notificaciones(fb):
+    pubs = fb.leer_publicaciones("100", reels=True)
+    assert {p["id"] for p in pubs} == {"5", "6", "7", "8", "9", "10", "11"}
+    assert next(p for p in pubs if p["id"] == "11")["tipo"] == "reel"
+    notis = fb.leer_notificaciones()
+    assert "5" in {n["id"] for n in notis} and "1" not in {n["id"] for n in notis}  # «le gusta» no cuenta
+
+
+# ---------------------------------------------------------------- bandeja (§3.5)
+
+
+def _chats(r):
+    return {c["numero"]: c for c in r["chats"]}
+
+
+def test_bandeja_lee_chats_y_solicitudes_sin_aceptar(fb, falso):
+    recuerdo: dict = {}
+    r = fb.leer_bandeja({}, recuerdo, 15)
+    chats = _chats(r)
+    assert chats["900"]["solicitud"] is True and chats["900"]["mensajes"][0]["texto"] == "info por favor"
+    assert chats["960"]["mensajes"][0]["texto"] == "mi número es 801 555 0101"
+    assert {"numero": "950", "motivo": "sin_confirmar"} in r["saltados"]  # grupo: no se lee
+    assert falso.aceptadas == [] and falso.pulsados_mal == []
+    assert recuerdo["960"]["firma"] == chats["960"]["firma_ultima"]
+
+
+def test_bandeja_con_firmas_al_dia_no_abre_chats(fb, falso):
+    recuerdo: dict = {}
+    r = fb.leer_bandeja({}, recuerdo, 15)
+    firmas = {n: c["firma_ultima"] for n, c in _chats(r).items()}
+    falso.visitas.clear()
+    r2 = fb.leer_bandeja(firmas, recuerdo, 15)
+    assert r2["chats"] == [] and r2["saltados"] == []
+    assert [v for v in falso.visitas if v.rstrip("/")[-1].isdigit()] == []  # no se abrió ningún chat
+
+
+def test_bandeja_resultado_perdido_trae_lo_mismo_otra_vez(fb):
+    """El VPS no guardó la lectura (resultado perdido): sus firmas siguen viejas → se vuelve a leer igual."""
+    recuerdo: dict = {}
+    r1 = fb.leer_bandeja({}, recuerdo, 15)
+    r2 = fb.leer_bandeja({}, recuerdo, 15)
+    assert _chats(r1)["960"]["mensajes"] == _chats(r2)["960"]["mensajes"]
+
+
+def test_bandeja_devuelve_solo_lo_posterior(fb, falso):
+    recuerdo: dict = {}
+    firmas = {n: c["firma_ultima"] for n, c in _chats(fb.leer_bandeja({}, recuerdo, 15)).items()}
+    falso.personas["960"].historial.append(Msg(False, "y mi correo es ana@ejemplo.test"))
+    chats = _chats(fb.leer_bandeja(firmas, recuerdo, 15))
+    assert [m["texto"] for m in chats["960"]["mensajes"]] == ["y mi correo es ana@ejemplo.test"]
+    assert chats["960"]["firma_encontrada"] is True
+
+
+# ---------------------------------------------------------------- vigía en el navegador (§4)
+
+
+def test_checkpoint_para(fb, falso):
+    falso.aviso = "checkpoint"
+    with pytest.raises(AvisoFacebook) as e:
+        fb.enviar("111", TEXTO, MARCA, Pulsar())
+    assert e.value.clase == "verificacion" and falso.enviados == []
+    assert "/checkpoint/" in fb.nav.pagina.url  # la página se deja tal cual para la persona
+
+
+def test_captcha_para(fb, falso):
+    falso.aviso = "captcha"
+    with pytest.raises(AvisoFacebook) as e:
+        fb.leer_notificaciones()
+    assert e.value.clase == "captcha"
+
+
+def test_sin_sesion_y_otra_cuenta(fb, falso, nav):
+    falso.sesion = "555"
+    falso.poner_sesion(nav.contexto)
+    with pytest.raises(AvisoFacebook) as e:
+        fb.dm_ya_enviado("111", MARCA)
+    assert e.value.clase == "sesion_cerrada"
+    falso.sesion = None
+    falso.poner_sesion(nav.contexto)
+    with pytest.raises(AvisoFacebook) as e:
+        fb.leer_notificaciones()
+    assert e.value.clase == "sesion_cerrada"
+    assert fb.cuenta_en_sesion() is None
+
+
+def test_cuenta_en_sesion_y_autoprueba(fb):
+    assert fb.cuenta_en_sesion() == "100"
+    bien, fallos = fb.autoprueba()
+    assert bien, fallos
+    assert fb.nav.pagina.url == "about:blank"
+
+
+# ---------------------------------------------------------------- de punta a punta: VPS falso + agente + falso FB
+
+
+def test_agente_de_punta_a_punta(fb, falso, tmp_path):
+    vps = VpsFalso()
+    ejecutor = Ejecutor(abrir_pantallas=lambda: fb, carpeta=tmp_path)
+    agente = Agente(vps.cliente(), ejecutor, Diario(tmp_path), hay_internet=lambda: True)
+    vps.encargar(1, "enviar_dm", {"numero": "perfil:111", "texto": TEXTO, "marca": MARCA, "cuenta_id": "100"})
+    vps.encargar(2, "dm_ya_enviado", {"numero": "111", "marca": MARCA})
+    vps.encargar(3, "responder", {"post_id": "5", "comentario_id": "9006", "texto": "Ya te lo mandé"})
+    vps.encargar(4, "enviar_dm", {"numero": "222", "texto": TEXTO, "marca": MARCA})
+    vps.encargar(5, "enviar_dm", {"numero": "444", "texto": TEXTO, "marca": MARCA})
+    vps.encargar(6, "responder", {"post_id": "5", "comentario_id": "9005", "texto": "x", "url": "https://evil.test/5"})
+    vps.encargar(7, "leer_comentarios", {"post_id": "5", "conocidos": ["perfil:5_9006"]})
+    vps.encargar(1, "enviar_dm", {"numero": "111", "texto": TEXTO, "marca": MARCA})  # repetido
+    for _ in range(8):
+        agente.vuelta()
+    r = vps.resultados
+    assert r[1] == {"ok": True, "recipient_id": "perfil:111", "message_id": r[1]["message_id"], "ya_estaba": False}
+    assert r[2] == {"ok": True, "enviado": True}
+    assert r[3]["ok"] is True and r[3]["respuesta_id"]
+    assert r[4] == {"error": "cerrado"}
+    assert r[5]["error"] == "tras_enviar"
+    assert r[6]["error"] == "antes_de_enviar"  # URL que no es de Facebook: no se abre
+    assert r[7]["ok"] and r[7]["post_id"] == "5" and r[7]["conocido"] is True
+    assert vps.repetidos == [(1, {"error": "ya_empezado"})]
+    assert [e["numero"] for e in falso.enviados] == ["111", "444"]  # un solo DM a cada uno
+    assert not any("evil.test" in v for v in falso.visitas + falso.bloqueados)
+
+
+def test_nada_sale_a_internet(nav, falso):
+    """Red de seguridad: sin la ruta del falso, ningún nombre se resuelve (ni siquiera www.facebook.com)."""
+    from playwright.sync_api import Error as ErrorPlaywright
+
+    nav.contexto.unroute("**/*")
+    with pytest.raises(ErrorPlaywright):
+        nav.pagina.goto("https://www.facebook.com/", timeout=10_000)
+    falso.instalar(nav.contexto)
+    with pytest.raises(ErrorPlaywright):
+        nav.pagina.goto("https://example.org/", timeout=10_000)
+    assert falso.bloqueados == ["https://example.org/"]

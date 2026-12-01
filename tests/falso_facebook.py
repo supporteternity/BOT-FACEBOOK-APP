@@ -1,0 +1,473 @@
+"""«Facebook falso» para probar las pantallas del agente con Chrome SIN conectarse a Facebook (DISENO-PERFIL.md §7.1).
+
+Se instala con `context.route("**/*")` (y Chrome arranca con `--host-resolver-rules` que no resuelve ningún nombre:
+aunque algo escapara de la ruta, no llegaría a ninguna parte): las peticiones a www.facebook.com las contesta este módulo con páginas
+mínimas que imitan la estructura esperada (la de selectores.py, por calibrar en la fase 0) y el JSON de
+`/api/graphql/`; cualquier otra petición se corta y se apunta en `bloqueados`. Sin datos personales.
+
+Lo que la página «envía» queda apuntado: `enviados` (mensajes), `publicados` (respuestas), `aceptadas`
+(solicitudes), `pulsados_mal` (Bloquear / Eliminar: nunca debe pasar) y `visitas`.
+
+`html_de(url)` devuelve la misma página sin navegador: la usan los tests del vigía.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from html import escape
+from urllib.parse import parse_qs, urlparse
+
+DOMINIO = "www.facebook.com"
+BASE = f"https://{DOMINIO}"
+
+AVISO_NO_ENTREGA = "Esta persona no puede recibir mensajes en este momento."
+AVISO_ENLACE = "Tu mensaje no se pudo enviar porque incluye contenido que otras personas denunciaron."
+
+
+@dataclass
+class Msg:
+    propio: bool
+    texto: str
+    aviso: str = ""
+
+
+@dataclass
+class Persona:
+    numero: str
+    nombre: str
+    alias: str | None = None
+    # abiertos | cerrados | no_entrega (aviso bajo el mensaje) | se_pierde (sale y al recargar no está) | lento |
+    # chat_de_otra (la cabecera es de otra persona) | enlace_bloqueado | pin | aviso (aviso_texto bajo el mensaje)
+    modo: str = "abiertos"
+    historial: list[Msg] = field(default_factory=list)
+    solicitud: bool = False  # escribió primero y no se ha aceptado: sale en Solicitudes, sin cuadro de escribir
+    grupo: bool = False  # conversación de grupo: la cabecera no enlaza a ningún perfil
+    aviso_texto: str = ""
+    lento_ms: int = 0
+    otra: str = "999999"  # número de la cabecera con chat_de_otra
+    sin_eco: bool = False  # al enviar no se pinta nada en pantalla (Facebook no lo enseña)
+    cabecera_alias: bool = False  # la cabecera del chat enlaza a su alias (facebook.com/<alias>), no a su número
+
+
+@dataclass
+class Comentario:
+    cid: str | None  # None = sin id estable (no debe guardarse)
+    autor: str | None  # número del autor (None = solo alias / usuario borrado)
+    nombre: str
+    texto: str
+    alias: str | None = None
+    respuestas: list[Comentario] = field(default_factory=list)
+    relevante: bool = False  # sale con el filtro «Más relevantes»
+    creado: int = 1_764_000_000
+
+
+@dataclass
+class Publicacion:
+    id: str
+    comentarios: list[Comentario] = field(default_factory=list)  # del más nuevo al más viejo
+    respuestas: str = "ok"  # ok | corta (se publica pero no llega respuesta) | no_guarda | rechaza
+    borrada: bool = False
+    cerrada: bool = False  # comentarios desactivados
+    reel: bool = False
+
+
+@dataclass
+class FalsoFacebook:
+    cuenta: str = "100"
+    nombre_cuenta: str = "Salvaje"
+    sesion: str | None = "100"  # cookie c_user (None = sin sesión)
+    personas: dict[str, Persona] = field(default_factory=dict)
+    publicaciones: dict[str, Publicacion] = field(default_factory=dict)
+    # None | checkpoint | captcha | demasiado_rapido | suspendida | ventana
+    aviso: str | None = None
+    pagina_comentarios: int = 3
+    enviados: list[dict] = field(default_factory=list)
+    publicados: list[dict] = field(default_factory=list)
+    aceptadas: list[str] = field(default_factory=list)
+    pulsados_mal: list[str] = field(default_factory=list)
+    visitas: list[str] = field(default_factory=list)
+    bloqueados: list[str] = field(default_factory=list)
+    _nuevo: int = 7000
+
+    # ------------------------------------------------------------ instalación
+
+    def instalar(self, contexto) -> None:
+        contexto.route("**/*", self._ruta)
+        self.poner_sesion(contexto)
+
+    def poner_sesion(self, contexto) -> None:
+        contexto.clear_cookies()
+        if self.sesion:
+            contexto.add_cookies([{"name": "c_user", "value": self.sesion, "domain": ".facebook.com", "path": "/",
+                                   "secure": True}])
+
+    # ------------------------------------------------------------ servidor
+
+    def _ruta(self, ruta) -> None:
+        url = ruta.request.url
+        u = urlparse(url)
+        if u.hostname != DOMINIO:
+            self.bloqueados.append(url)
+            ruta.abort()
+            return
+        self.visitas.append(url)
+        if u.path.rstrip("/") == "/api/graphql":
+            self._graphql(ruta)
+            return
+        destino = self._redireccion(u)
+        if destino:
+            # Nunca un 302: Playwright no intercepta la petición a la que lleva una redirección y saldría a internet.
+            # Se lleva desde la propia página (una navegación nueva, que sí pasa por aquí).
+            ruta.fulfill(status=200, content_type="text/html; charset=utf-8",
+                         body=f"<!doctype html><script>location.replace({json.dumps(destino)});</script>")
+            return
+        ruta.fulfill(status=200, content_type="text/html; charset=utf-8", body=self.html_de(url))
+
+    def _redireccion(self, u) -> str | None:
+        if not self.sesion and not u.path.startswith("/login"):
+            return f"{BASE}/login/?next={u.path}"
+        if self.aviso == "checkpoint" and not u.path.startswith("/checkpoint"):
+            return f"{BASE}/checkpoint/828281030927956/"
+        return None
+
+    def html_de(self, url: str) -> str:
+        u = urlparse(url)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        camino = u.path.rstrip("/") or "/"
+        if camino.startswith("/login"):
+            return self._pagina('<form><input name="email"><input name="pass" type="password">'
+                                '<button>Iniciar sesión</button></form>', avisos=False)
+        if camino.startswith("/checkpoint"):
+            return self._pagina('<div role="main"><h2>Confirma tu identidad</h2><p>Introduce el código que te '
+                                'enviamos.</p></div>', avisos=False)
+        m = re.fullmatch(r"/messages/(?:e2ee/)?t/(\d+)", camino)
+        if m:
+            return self._chat(m.group(1))
+        if camino in ("/messages", "/messages/t"):
+            return self._bandeja(False)
+        if camino == "/messages/requests":
+            return self._bandeja(True)
+        if camino == "/notifications":
+            return self._notificaciones()
+        if camino == "/profile.php":
+            if q.get("id") == self.cuenta:
+                return self._biografia(q.get("sk") == "reels_tab")
+            p = self.personas.get(q.get("id", ""))
+            return self._perfil(p)
+        m = re.fullmatch(r"/(?:[^/]+/posts|reel|videos)/(\d+)|/(\d+)", camino)
+        if m:
+            return self._publicacion(m.group(1) or m.group(2), q.get("comment_id"))
+        m = re.fullmatch(r"/([A-Za-z0-9.]+)", camino)
+        if m:
+            return self._perfil(next((p for p in self.personas.values() if p.alias == m.group(1)), None))
+        return self._pagina('<div role="main"><div role="feed">Inicio</div></div>')
+
+    # ------------------------------------------------------------ graphql
+
+    def _graphql(self, ruta) -> None:
+        form = {k: v[0] for k, v in parse_qs(ruta.request.post_data or "").items()}
+        op = form.get("fb_api_req_friendly_name", "")
+        v = json.loads(form.get("variables") or "{}")
+        if op == "EnviarMensaje":
+            self.enviados.append(v)
+            p = self.personas[v["numero"]]
+            aviso = {"no_entrega": p.aviso_texto or AVISO_NO_ENTREGA, "enlace_bloqueado": AVISO_ENLACE,
+                     "aviso": p.aviso_texto}.get(p.modo, "")
+            if p.modo != "se_pierde":
+                p.historial.append(Msg(True, v["texto"], aviso))
+            ruta.fulfill(json={"data": {"mensaje": {"aviso": aviso, "eco": not p.sin_eco}}})
+        elif op == "AceptarSolicitud":
+            self.aceptadas.append(v["numero"])
+            self.personas[v["numero"]].solicitud = False
+            ruta.fulfill(json={"data": {}})
+        elif op == "MalSolicitud":
+            self.pulsados_mal.append(v.get("que", ""))
+            ruta.fulfill(json={"data": {}})
+        elif op == "ComentariosLista":
+            ruta.fulfill(body="for (;;);" + json.dumps(self._lista(v["post"], v.get("orden", "relevantes"),
+                                                                    int(v.get("cursor") or 0))),
+                         content_type="application/json")
+        elif op == "RespuestasLista":
+            c = self._comentario(v["post"], v["cid"])
+            ruta.fulfill(json=self._envoltura([self._nodo(r, c.cid) for r in (c.respuestas if c else [])], False))
+        elif op == "CrearComentario":
+            self.publicados.append(v)
+            pub = self.publicaciones[v["post"]]
+            c = self._comentario(v["post"], v["padre"])
+            self._nuevo += 1
+            nuevo = Comentario(str(self._nuevo), self.cuenta, self.nombre_cuenta, v["texto"])
+            if pub.respuestas == "rechaza":
+                ruta.fulfill(json={"errors": [{"message": "Parece que es spam", "code": 1404078}]})
+                return
+            if pub.respuestas in ("ok", "corta") and c is not None:
+                c.respuestas.append(nuevo)
+            if pub.respuestas in ("corta", "no_guarda"):
+                ruta.abort()
+                return
+            ruta.fulfill(json={"data": {"comment_create": {"comment": self._nodo(nuevo, c.cid if c else None)}}})
+        else:
+            ruta.fulfill(json={"data": {}})
+
+    def _comentario(self, post: str, cid: str | None) -> Comentario | None:
+        pub = self.publicaciones.get(post)
+        return next((c for c in (pub.comentarios if pub else []) if c.cid and c.cid == cid), None)
+
+    def _nodo(self, c: Comentario, padre: str | None = None) -> dict:
+        autor = None
+        if c.autor or c.alias:
+            autor = {"__typename": "User", "name": c.nombre,
+                     "url": f"{BASE}/{c.alias}" if c.alias else f"{BASE}/profile.php?id={c.autor}"}
+            if c.autor:
+                autor["id"] = c.autor
+        return {"legacy_fbid": c.cid, "id": f"Y29tbWVudDo{c.cid}", "body": {"text": c.texto}, "author": autor,
+                "created_time": c.creado, "depth": 1 if padre else 0,
+                "comment_parent": {"legacy_fbid": padre} if padre else None, "reply_count": len(c.respuestas)}
+
+    @staticmethod
+    def _envoltura(nodos: list[dict], hay_mas: bool, cursor: int = 0) -> dict:
+        return {"data": {"node": {"comment_rendering_instance": {"comments": {
+            "edges": [{"node": n} for n in nodos], "page_info": {"has_next_page": hay_mas, "end_cursor": str(cursor)}}}}}}
+
+    def _lista(self, post: str, orden: str, cursor: int) -> dict:
+        todos = self.publicaciones[post].comentarios
+        if orden == "relevantes":
+            elegidos = [c for c in todos if c.relevante][:2]
+            return self._envoltura([self._nodo(c) for c in elegidos], False)
+        trozo = todos[cursor:cursor + self.pagina_comentarios]
+        fin = cursor + len(trozo)
+        return self._envoltura([self._nodo(c) for c in trozo], fin < len(todos), fin)
+
+    # ------------------------------------------------------------ páginas
+
+    def _avisos(self) -> str:
+        return {
+            "captcha": '<div role="dialog" aria-modal="true" aria-label="Verificación de seguridad">'
+                       '<iframe src="https://www.facebook.com/captcha/tfbimage/"></iframe></div>',
+            "demasiado_rapido": '<div role="alert">Estás yendo demasiado rápido. Se ha bloqueado temporalmente el '
+                                'uso de esta función.</div>',
+            "suspendida": '<div role="dialog" aria-modal="true" aria-label="Cuenta"><span>Hemos suspendido tu '
+                          'cuenta</span></div>',
+            "ventana": '<div role="dialog" aria-modal="true" aria-label="Novedades en Messenger"><p>¡Nuevo!</p>'
+                       '<div role="button">Aceptar</div></div>',
+        }.get(self.aviso or "", "")
+
+    def _pagina(self, cuerpo: str, script: str = "", avisos: bool = True) -> str:
+        return (f'<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Facebook</title></head><body>'
+                f'{self._avisos() if avisos else ""}{cuerpo}{script}</body></html>')
+
+    def _gql_js(self) -> str:
+        return """
+async function gql(op, vars) {
+  const r = await fetch('/api/graphql/', {method: 'POST', headers: {'content-type': 'application/x-www-form-urlencoded'},
+    body: new URLSearchParams({fb_api_req_friendly_name: op, variables: JSON.stringify(vars)})});
+  let t = await r.text(); if (t.startsWith('for (;;);')) t = t.slice(9);
+  return JSON.parse(t);
+}"""
+
+    # --- Messenger
+
+    def _fila(self, m: Msg, nombre: str) -> str:
+        quien = "Enviaste" if m.propio else escape(nombre)
+        aviso = f'<div role="note">{escape(m.aviso)}</div>' if m.aviso else ""
+        return f'<div role="row"><h5>{quien}</h5><div dir="auto">{escape(m.texto)}</div>{aviso}</div>'
+
+    def _vista(self, p: Persona) -> str:
+        if not p.historial:
+            return ""
+        m = p.historial[-1]
+        return ("Tú: " if m.propio else "") + m.texto[:40]
+
+    def _lista_chats(self, solicitudes: bool) -> str:
+        filas = "".join(
+            f'<div role="row"><a href="{BASE}/messages/t/{p.numero}" aria-label="{escape(p.nombre)}">'
+            f'<span>{escape(p.nombre)}</span> <span>{escape(self._vista(p))}</span></a></div>'
+            for p in self.personas.values() if p.solicitud == solicitudes and (p.historial or p.grupo))
+        return f'<div role="navigation" aria-label="Chats"><div role="grid" aria-label="Lista de chats">{filas}</div></div>'
+
+    def _bandeja(self, solicitudes: bool) -> str:
+        return self._pagina(self._lista_chats(solicitudes) + '<div role="main"><p>Selecciona un chat</p></div>')
+
+    def _chat(self, numero: str) -> str:
+        p = self.personas.get(numero)
+        if p is None:
+            p = Persona(numero, "Usuario de Facebook", modo="cerrados")
+        if p.grupo:
+            cabecera = f'<a href="{BASE}/messages/t/{p.numero}" aria-label="{escape(p.nombre)}">{escape(p.nombre)}</a>'
+        else:
+            n = p.otra if p.modo == "chat_de_otra" else p.numero
+            href = f"{BASE}/{p.alias}" if p.cabecera_alias and p.alias else f"{BASE}/profile.php?id={n}"
+            cabecera = f'<a href="{href}" aria-label="{escape(p.nombre)}">{escape(p.nombre)}</a>'
+        filas = "".join(self._fila(m, p.nombre) for m in p.historial)
+        if p.modo == "cerrados":
+            abajo = "<div><span>No puedes enviar mensajes a esta cuenta.</span></div>"
+        elif p.solicitud:
+            abajo = ('<div id="sol"><p>Si respondes, podrá ver tu información.</p>'
+                     '<div role="button" id="bloquear">Bloquear</div><div role="button" id="eliminar">Eliminar</div>'
+                     '<div role="button" id="aceptar">Aceptar</div></div>')
+        else:
+            abajo = '<div role="textbox" contenteditable="true" aria-label="Mensaje"></div>'
+        pin = ('<div role="dialog" aria-modal="true" aria-label="Introduce tu PIN para restaurar tus chats">'
+               '<input type="password"></div>' if p.modo == "pin" else "")
+        lento = ""
+        if p.lento_ms and filas:
+            lento = (f"setTimeout(() => {{ document.querySelector('[role=main] [role=grid]').innerHTML = "
+                     f"{json.dumps(filas)}; }}, {p.lento_ms});")
+            filas = ""
+        cuerpo = (self._lista_chats(False) +
+                  f'<div role="main" aria-label="Conversación con {escape(p.nombre)}"><div role="banner">{cabecera}</div>'
+                  f'<div role="grid" aria-label="Mensajes en la conversación">{filas}</div>{abajo}</div>{pin}')
+        script = """<script>%(gql)s
+const NUMERO = %(numero)s;
+%(lento)s
+function activarEditor() {
+  const ed = document.querySelector('[role=main] [role=textbox]');
+  if (!ed) return;
+  ed.addEventListener('keydown', async (e) => {
+    if (e.key !== 'Enter' || e.shiftKey) return;
+    e.preventDefault();
+    const texto = ed.innerText;
+    ed.innerHTML = '';
+    const r = await gql('EnviarMensaje', {numero: NUMERO, texto});
+    if (!r.data.mensaje.eco) return;
+    const fila = document.createElement('div'); fila.setAttribute('role', 'row');
+    fila.innerHTML = '<h5>Enviaste</h5><div dir="auto"></div>';
+    fila.querySelector('[dir=auto]').textContent = texto;
+    if (r.data.mensaje.aviso) { const n = document.createElement('div'); n.setAttribute('role', 'note');
+      n.textContent = r.data.mensaje.aviso; fila.appendChild(n); }
+    document.querySelector('[role=main] [role=grid]').appendChild(fila);
+  });
+}
+activarEditor();
+const sol = document.getElementById('sol');
+if (sol) {
+  document.getElementById('bloquear').onclick = () => gql('MalSolicitud', {que: 'bloquear'});
+  document.getElementById('eliminar').onclick = () => gql('MalSolicitud', {que: 'eliminar'});
+  document.getElementById('aceptar').onclick = async () => {
+    await gql('AceptarSolicitud', {numero: NUMERO});
+    sol.outerHTML = '<div role="textbox" contenteditable="true" aria-label="Mensaje"></div>';
+    activarEditor();
+  };
+}
+</script>""" % {"gql": self._gql_js(), "numero": json.dumps(numero), "lento": lento}  # noqa: UP031
+        return self._pagina(cuerpo, script)
+
+    # --- perfiles, biografía, notificaciones
+
+    def _perfil(self, p: Persona | None) -> str:
+        if p is None:
+            return self._pagina('<div role="main"><h2>Este contenido no está disponible en este momento</h2></div>')
+        datos = json.dumps({"props": {"userID": p.numero, "viewerID": self.cuenta}})
+        return self._pagina(f'<script type="application/json">{datos}</script><div role="main"><h1>'
+                            f'{escape(p.nombre)}</h1><a href="{BASE}/messages/t/{p.numero}">Enviar mensaje</a></div>')
+
+    def _biografia(self, reels: bool) -> str:
+        pubs = [p for p in self.publicaciones.values() if p.reel == reels]
+        enlaces = "".join(
+            f'<div role="article" aria-label="Publicación"><a href="{BASE}/reel/{p.id}">Reel</a></div>' if reels else
+            f'<div role="article" aria-label="Publicación"><a href="{BASE}/{self.cuenta}/posts/{p.id}">hace 1 h</a></div>'
+            for p in pubs)
+        return self._pagina(f'<div role="main"><h1>{escape(self.nombre_cuenta)}</h1><div role="feed">{enlaces}</div></div>')
+
+    def _notificaciones(self) -> str:
+        items = []
+        for p in self.publicaciones.values():
+            for c in p.comentarios[:1]:
+                items.append(f'<div role="row"><a href="{BASE}/{self.cuenta}/posts/{p.id}?comment_id={c.cid}">'
+                             f'{escape(c.nombre)} y 3 personas más comentaron tu publicación.</a></div>')
+        items.append(f'<div role="row"><a href="{BASE}/{self.cuenta}/posts/1">A Ana le gusta tu publicación.</a></div>')
+        return self._pagina(f'<div role="main"><div role="grid">{"".join(items)}</div></div>')
+
+    # --- publicación y comentarios
+
+    def _publicacion(self, post: str, foco: str | None) -> str:
+        pub = self.publicaciones.get(post)
+        if pub is None or pub.borrada:
+            return self._pagina('<div role="main"><h2>Este contenido no está disponible en este momento</h2></div>')
+        c = self._comentario(post, foco) if foco else None
+        if foco and c is None:
+            return self._pagina('<div role="main"><div role="article" aria-label="Publicación"><div dir="auto">'
+                                f'Publicación {post}</div></div><p>Este comentario se eliminó.</p></div>')
+        cerrada = '<p>Los comentarios están desactivados.</p>' if pub.cerrada else ""
+        cuerpo = (f'<div role="main"><div role="article" aria-label="Publicación de {escape(self.nombre_cuenta)}">'
+                  f'<div dir="auto">Publicación {post}</div></div>{cerrada}'
+                  + ('' if foco else '<div role="button" id="filtro" tabindex="0">Más relevantes</div>')
+                  + '<div id="lista"></div><div role="button" id="mas" tabindex="0" style="display:none">'
+                  'Ver más comentarios</div></div>')
+        script = """<script>%(gql)s
+const POST = %(post)s, CERRADA = %(cerrada)s, FOCO = %(foco)s;
+const lista = document.getElementById('lista'), mas = document.getElementById('mas');
+let orden = 'relevantes', cursor = 0;
+function articulo(n, padre) {
+  const a = document.createElement('div'); a.setAttribute('role', 'article');
+  const nombre = n.author ? n.author.name : 'Usuario de Facebook';
+  a.setAttribute('aria-label', (padre ? 'Respuesta de ' : 'Comentario de ') + nombre);
+  const perma = 'https://www.facebook.com/' + POST + '?comment_id=' + (padre || n.legacy_fbid) +
+                (padre ? '&reply_comment_id=' + n.legacy_fbid : '');
+  a.innerHTML = '<a class="autor"></a> <div dir="auto"></div> <a class="perma">hace 5 min</a>';
+  const autor = a.querySelector('.autor'); autor.textContent = nombre;
+  if (n.author) autor.href = n.author.url;
+  a.querySelector('[dir=auto]').textContent = n.body.text;
+  a.querySelector('.perma').href = perma;
+  if (!padre) {
+    if (!CERRADA) {
+      const r = document.createElement('div'); r.setAttribute('role', 'button'); r.textContent = 'Responder';
+      r.onclick = () => responder(a, n, nombre); a.appendChild(r);
+    }
+    const resp = document.createElement('div'); resp.className = 'respuestas';
+    if (n.reply_count) {
+      const v = document.createElement('div'); v.setAttribute('role', 'button');
+      v.textContent = n.reply_count === 1 ? 'Ver 1 respuesta' : 'Ver ' + n.reply_count + ' respuestas';
+      v.onclick = async () => { const d = await gql('RespuestasLista', {post: POST, cid: n.legacy_fbid});
+        d.data.node.comment_rendering_instance.comments.edges.forEach(e => resp.appendChild(articulo(e.node, n.legacy_fbid)));
+        v.remove(); };
+      a.appendChild(v);
+    }
+    a.appendChild(resp);
+    const caja = document.createElement('div'); caja.className = 'caja'; a.appendChild(caja);
+  }
+  return a;
+}
+function responder(a, n, nombre) {
+  const caja = a.querySelector('.caja');
+  caja.innerHTML = '<div role="textbox" contenteditable="true"></div>';
+  const ed = caja.firstChild; ed.setAttribute('aria-label', 'Responder a ' + nombre);
+  ed.innerHTML = '<span>' + nombre + '</span>&nbsp;';
+  ed.focus();
+  ed.addEventListener('keydown', async (e) => {
+    if (e.key !== 'Enter' || e.shiftKey) return;
+    e.preventDefault();
+    const texto = ed.innerText;
+    let d;
+    try { d = await gql('CrearComentario', {post: POST, padre: n.legacy_fbid, texto}); } catch (err) { return; }
+    if (d.errors) {
+      const al = document.createElement('div'); al.setAttribute('role', 'alert');
+      al.textContent = 'Parece que es spam. No se pudo publicar tu comentario.'; document.body.appendChild(al); return;
+    }
+    caja.innerHTML = '';
+    a.querySelector('.respuestas').appendChild(articulo(d.data.comment_create.comment, n.legacy_fbid));
+  });
+}
+async function cargar(reiniciar) {
+  if (reiniciar) { lista.innerHTML = ''; cursor = 0; }
+  const d = await gql('ComentariosLista', {post: POST, orden, cursor});
+  const c = d.data.node.comment_rendering_instance.comments;
+  c.edges.forEach(e => lista.appendChild(articulo(e.node, null)));
+  cursor = Number(c.page_info.end_cursor || 0);
+  mas.style.display = c.page_info.has_next_page ? '' : 'none';
+}
+mas.onclick = () => cargar(false);
+const filtro = document.getElementById('filtro');
+if (filtro) filtro.onclick = () => {
+  const m = document.createElement('div'); m.setAttribute('role', 'menu');
+  m.innerHTML = '<div role="menuitem">Más relevantes</div><div role="menuitem">Más recientes</div>' +
+                '<div role="menuitem">Todos los comentarios</div>';
+  m.children[2].onclick = () => { orden = 'todos'; filtro.textContent = 'Todos los comentarios'; m.remove(); cargar(true); };
+  m.children[1].onclick = () => { orden = 'todos'; filtro.textContent = 'Más recientes'; m.remove(); cargar(true); };
+  document.body.appendChild(m);
+};
+if (FOCO) lista.appendChild(articulo(FOCO, null)); else cargar(true);
+</script>""" % {"gql": self._gql_js(), "post": json.dumps(post), "cerrada": json.dumps(pub.cerrada),  # noqa: UP031
+                "foco": json.dumps(self._nodo(c) if c else None)}
+        return self._pagina(cuerpo, script)

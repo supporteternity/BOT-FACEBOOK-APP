@@ -1,0 +1,398 @@
+"""Comentarios de una publicación: leer, responder y comprobar si ya se respondió (DISENO-PERFIL.md §3.1 y §3.4).
+
+Patrón de `studio_comentarios.py` / `reel.py` de TikTok: se escucha el JSON que pide la propia página
+(`/api/graphql/`, con `Escucha`) y se confirma una respuesta por la respuesta del servidor. El DOM es el plan B.
+
+- Sin id estable del comentario → no se devuelve. Nunca se inventa un id.
+- Leer: se cambia el filtro a «Todos los comentarios» (el de por defecto esconde comentarios) y se carga más hasta
+  llegar a un comentario ya conocido (o hasta el final, en un repaso).
+- Responder: se localiza el comentario por su id, «Responder», se BORRA la mención automática, se teclea, se
+  comprueba el texto y `pulsar_intro`. Confirmación: el id nuevo en la respuesta del servidor; si no llega, se recarga
+  y se busca nuestra respuesta bajo el comentario.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import time
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+from bot.agente.pantallas import ErrorPantalla, NoDisponible
+from bot.agente.pantallas.comun import (
+    Contexto,
+    Escucha,
+    escrito_bien,
+    normalizar,
+    pulsar_intro,
+    teclear,
+    vaciar,
+)
+from bot.agente.selectores import (
+    NO_DISPONIBLE,
+    OPERACIONES_COMENTARIOS,
+    OPERACIONES_CREAR_COMENTARIO,
+    RE_ENLACE_NUMERO,
+    RE_FILTRO_RELEVANTES,
+    RE_FILTRO_TODOS,
+    RE_RESPONDER,
+    RE_VER_MAS,
+    RE_VER_RESPUESTAS,
+    RUTA_GRAPHQL,
+    sel,
+    url_comentario,
+)
+
+log = logging.getLogger("bot.agente.pantallas.comentarios")
+
+MAX_PAGINAS = 30  # «Ver más comentarios» como mucho por lectura
+PREFIJO_VERIFICAR = 30
+PASO_MS = 250
+ESPERA_CARGA_MS = 4_000
+
+
+# ---------------------------------------------------------------- JSON de la página
+
+
+def nodos_comentario(obj: Any) -> list[dict]:
+    """Todos los objetos que parecen un comentario (tienen `legacy_fbid`, `author` y `body`), en orden."""
+    salida: list[dict] = []
+    pila = [obj]
+    while pila:
+        x = pila.pop()
+        if isinstance(x, dict):
+            if "legacy_fbid" in x and "body" in x and "author" in x:
+                salida.append(x)
+            pila.extend(reversed(list(x.values())))
+        elif isinstance(x, list):
+            pila.extend(reversed(x))
+    return salida
+
+
+def _digitos(v: Any) -> str | None:
+    v = str(v or "")
+    return v if re.fullmatch(r"\d{1,25}", v) else None
+
+
+def _alias(url: str) -> str | None:
+    try:
+        u = urlparse(url or "")
+    except ValueError:
+        return None
+    if u.hostname not in ("www.facebook.com", "facebook.com", "m.facebook.com"):
+        return None
+    ruta = u.path.strip("/")
+    if not ruta or "/" in ruta or ruta == "profile.php":
+        return None
+    return ruta if re.fullmatch(r"[A-Za-z0-9.\-_]{1,80}", ruta) else None
+
+
+def comentario_de_nodo(n: dict) -> dict | None:
+    """El formato que devuelve el agente (§2.7). None si no tiene un id estable."""
+    cid = _digitos(n.get("legacy_fbid"))
+    if cid is None:
+        return None
+    autor = n.get("author") if isinstance(n.get("author"), dict) else {}
+    cuerpo = n.get("body") if isinstance(n.get("body"), dict) else {}
+    padre = n.get("comment_parent") or n.get("parent_comment")
+    respuesta_a = _digitos(padre.get("legacy_fbid")) if isinstance(padre, dict) else None
+    if respuesta_a is None and (n.get("depth") or 0) > 0:
+        respuesta_a = "desconocido"
+    fecha = n.get("created_time")
+    return {
+        "id": cid,
+        "autor_id": _digitos(autor.get("id")),
+        "autor_nombre": normalizar(str(autor.get("name") or ""))[:200] or None,
+        "autor_alias": _alias(str(autor.get("url") or "")),
+        "texto": str(cuerpo.get("text") or "")[:5000],
+        "fecha": fecha if isinstance(fecha, int) and not isinstance(fecha, bool) else None,
+        "respuesta_a": respuesta_a,
+    }
+
+
+def _es_lista_comentarios(op: str, datos: Any) -> bool:
+    return op in OPERACIONES_COMENTARIOS or (not op and bool(nodos_comentario(datos)))
+
+
+def _id_creado(datos: Any) -> str | None:
+    """Id del comentario nuevo en la respuesta de «crear comentario»."""
+    if not isinstance(datos, dict):
+        return None
+    if datos.get("errors"):
+        return None
+    pila = [datos]
+    while pila:
+        x = pila.pop()
+        if isinstance(x, dict):
+            if "comment_create" in x and isinstance(x["comment_create"], dict):
+                for n in nodos_comentario(x["comment_create"]) or [x["comment_create"].get("comment") or {}]:
+                    cid = _digitos((n or {}).get("legacy_fbid"))
+                    if cid:
+                        return cid
+            pila.extend(x.values())
+        elif isinstance(x, list):
+            pila.extend(x)
+    return None
+
+
+# ---------------------------------------------------------------- DOM
+
+
+_LEER_ARTICULOS = """() => Array.from(document.querySelectorAll('[role="article"]')).map((a, i) => {
+  const propios = Array.from(a.querySelectorAll('a[href]')).filter(l => l.closest('[role="article"]') === a);
+  const perma = propios.map(l => l.href).filter(h => h.includes('comment_id='));
+  const textos = Array.from(a.querySelectorAll('[dir="auto"]')).filter(t => t.closest('[role="article"]') === a);
+  return {i, enlaces: propios.map(l => l.href), perma, texto: textos.length ? (textos[0].innerText || '') : '',
+          dentro: !!a.parentElement && !!a.parentElement.closest('[role="article"]')};
+})"""
+
+
+def articulos(ctx: Contexto) -> list[dict]:
+    return ctx.pagina.evaluate(_LEER_ARTICULOS)
+
+
+def _id_de_articulo(art: dict) -> tuple[str | None, str | None]:
+    """(comment_id, reply_comment_id) del enlace permanente del propio artículo."""
+    for h in art.get("perma") or []:
+        q = parse_qs(urlparse(h).query)
+        cid = (q.get("comment_id") or [None])[0]
+        rid = (q.get("reply_comment_id") or [None])[0]
+        if _digitos(cid):
+            return cid, _digitos(rid)
+    return None, None
+
+
+def _indice(ctx: Contexto, cid: str) -> int | None:
+    for art in articulos(ctx):
+        c, r = _id_de_articulo(art)
+        if c == cid and r is None:
+            return art["i"]
+    return None
+
+
+def _no_disponible(ctx: Contexto) -> bool:
+    try:
+        texto = normalizar(ctx.pagina.locator("body").inner_text(timeout=2_000)).casefold()
+    except Exception:  # noqa: BLE001
+        return False
+    return any(f in texto for f in NO_DISPONIBLE)
+
+
+def _es_de_cuenta(enlaces: list[str], cuenta_id: str, cuenta_alias: str = "") -> bool:
+    patron = re.compile(RE_ENLACE_NUMERO.format(numero=re.escape(cuenta_id))) if cuenta_id else None
+    for h in enlaces[:2]:  # el autor es el primer enlace del comentario
+        if patron and patron.search(h or ""):
+            return True
+        if cuenta_alias and _alias(h) and _alias(h).casefold() == cuenta_alias.casefold():
+            return True
+    return False
+
+
+def _boton(ctx: Contexto, dentro, patron: str):
+    return dentro.locator(sel("comentario_responder").css).filter(has_text=re.compile(patron, re.IGNORECASE))
+
+
+# ---------------------------------------------------------------- leer
+
+
+def _poner_todos(ctx: Contexto) -> bool:
+    """Cambia el filtro a «Todos los comentarios». True si quedó puesto (o ya lo estaba)."""
+    pagina = ctx.pagina
+    filtro = pagina.locator(sel("comentario_filtro").css).filter(has_text=re.compile(RE_FILTRO_RELEVANTES, re.IGNORECASE))
+    if not ctx.aparece(filtro, ESPERA_CARGA_MS):
+        ya = pagina.locator(sel("comentario_filtro").css).filter(has_text=re.compile(RE_FILTRO_TODOS, re.IGNORECASE))
+        return ya.count() > 0
+    filtro.first.click()
+    ctx.revisar()
+    opcion = pagina.locator(sel("menu_opcion").css).filter(has_text=re.compile(RE_FILTRO_TODOS, re.IGNORECASE))
+    if not ctx.aparece(opcion):
+        return False
+    opcion.first.click()
+    ctx.revisar()
+    return True
+
+
+def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False,
+         max_paginas: int = MAX_PAGINAS) -> dict:
+    """Comentarios de una publicación. Para al ver uno conocido (salvo `completo`: repaso de toda la publicación)."""
+    vistos: dict[str, dict] = {}
+    with Escucha(ctx.pagina, RUTA_GRAPHQL) as escucha:
+        ctx.ir(url)
+        if _no_disponible(ctx):
+            raise NoDisponible("La publicación no está disponible")
+        filtro = _poner_todos(ctx)
+        paginas, fin, conocido = 0, False, False
+
+        def recoger() -> int:
+            nuevos = 0
+            for op, datos in escucha.nuevos():
+                if not _es_lista_comentarios(op, datos):
+                    continue
+                for n in nodos_comentario(datos):
+                    c = comentario_de_nodo(n)
+                    if c is not None and c["id"] not in vistos:
+                        vistos[c["id"]] = c
+                        nuevos += 1
+            return nuevos
+
+        ctx.pagina.wait_for_timeout(500)
+        while True:
+            fin_espera = time.monotonic() + ESPERA_CARGA_MS / 1000
+            while recoger() == 0 and time.monotonic() < fin_espera and paginas == 0 and not vistos:
+                ctx.pagina.wait_for_timeout(PASO_MS)
+            conocido = any(c in conocidos for c in vistos)
+            if conocido and not completo:
+                break
+            mas = ctx.pagina.locator(sel("comentario_ver_mas").css).filter(has_text=re.compile(RE_VER_MAS, re.IGNORECASE))
+            if paginas >= max_paginas or not (mas.count() and mas.first.is_visible()):
+                fin = not (mas.count() and mas.first.is_visible())
+                break
+            antes = len(vistos)
+            mas.first.click()
+            ctx.revisar()
+            paginas += 1
+            fin_espera = time.monotonic() + ESPERA_CARGA_MS / 1000
+            while len(vistos) == antes and time.monotonic() < fin_espera:
+                recoger()
+                ctx.pagina.wait_for_timeout(PASO_MS)
+        recoger()
+    origen = "json"
+    if not vistos:
+        # Plan B: el DOM (artículos con enlace permanente). Sin JSON no hay número de autor fiable: solo el enlace.
+        origen = "dom"
+        for art in articulos(ctx):
+            cid, rid = _id_de_articulo(art)
+            if cid is None or art.get("dentro"):
+                continue
+            autor = next((h for h in art.get("enlaces") or [] if "comment_id=" not in h), "")
+            m = re.search(r"[?&]id=(\d+)", autor)
+            vistos[cid] = {"id": cid, "autor_id": m.group(1) if m else None, "autor_nombre": None,
+                           "autor_alias": _alias(autor), "texto": normalizar(art.get("texto") or "")[:5000],
+                           "fecha": None, "respuesta_a": rid and cid}
+    ctx.revisar()
+    return {"comentarios": list(vistos.values()), "filtro": filtro, "fin": fin, "conocido": conocido,
+            "origen": origen}
+
+
+# ---------------------------------------------------------------- responder
+
+
+def _abrir_comentario(ctx: Contexto, url: str, cid: str):
+    """Abre el enlace del comentario y devuelve su artículo. NoDisponible si ya no está."""
+    ctx.ir(url_comentario(url, cid))
+    fin = time.monotonic() + ctx.carga_ms / 1000
+    while True:
+        i = _indice(ctx, cid)
+        if i is not None:
+            ctx.revisar()
+            return ctx.loc(sel("comentario")).nth(i)
+        if _no_disponible(ctx):
+            ctx.revisar()
+            raise NoDisponible(f"El comentario {cid} no está disponible")
+        if time.monotonic() >= fin:
+            ctx.revisar()
+            raise ctx.error(f"No se encontró el comentario {cid} en su publicación")
+        ctx.pagina.wait_for_timeout(PASO_MS)
+
+
+def _editor(ctx: Contexto, articulo):
+    dentro = articulo.locator(sel("comentario_editor").css)
+    if ctx.aparece(dentro, ctx.elemento_ms):
+        return dentro.first
+    enfocado = ctx.pagina.locator(sel("comentario_editor").css + ":focus")
+    if enfocado.count():
+        return enfocado.first
+    raise ctx.error("No apareció el cuadro para responder al comentario")
+
+
+def _escribir(ctx: Contexto, editor, texto: str) -> None:
+    for intento in range(2):
+        vaciar(ctx, editor)  # fuera la mención «@Nombre» que pone Facebook (§3.4 paso 3)
+        teclear(ctx, editor, texto)
+        ctx.revisar()
+        if escrito_bien(editor, texto):
+            return
+        log.warning("Intento %s: el texto de la respuesta no coincide", intento + 1)
+    raise ctx.error("El texto de la respuesta no coincide con el que había que escribir")
+
+
+def responder(ctx: Contexto, url: str, cid: str, texto: str, cuenta_alias: str = "") -> tuple[str, str | None]:
+    """(«ok», id nuevo o None) | («no_confirmado», None). NoDisponible / ErrorPantalla / AvisoFacebook si falla."""
+    if not normalizar(texto):
+        raise ErrorPantalla("Texto vacío: no se publica nada")
+    articulo = _abrir_comentario(ctx, url, cid)
+    boton = _boton(ctx, articulo, RE_RESPONDER)
+    if not ctx.aparece(boton):
+        if _no_disponible(ctx):
+            raise NoDisponible(f"No se puede responder al comentario {cid}")
+        raise ctx.error(f"No aparece «Responder» en el comentario {cid}")
+    boton.first.click()
+    ctx.revisar()
+    editor = _editor(ctx, articulo)
+    _escribir(ctx, editor, texto)
+    with Escucha(ctx.pagina, RUTA_GRAPHQL) as escucha:
+        pulsar_intro(ctx)  # ← desde aquí, la respuesta pudo publicarse
+        fin = time.monotonic() + ctx.verificar_ms / 1000
+        while time.monotonic() < fin:
+            for op, datos in escucha.nuevos():
+                if op and op not in OPERACIONES_CREAR_COMENTARIO and "comment_create" not in str(datos)[:5000]:
+                    continue
+                nuevo = _id_creado(datos)
+                if nuevo:
+                    ctx.revisar()
+                    return "ok", nuevo
+            ctx.revisar()  # «Estás comentando demasiado rápido», spam… → AvisoFacebook (parada)
+            ctx.pagina.wait_for_timeout(PASO_MS)
+    # Plan B: recargar y buscar nuestra respuesta bajo el comentario.
+    ctx.pagina.wait_for_timeout(ctx.asentar_ms)
+    hecho = _respuesta_propia(ctx, url, cid, cuenta_alias, normalizar(texto)[:PREFIJO_VERIFICAR])
+    if hecho:
+        return "ok", hecho if hecho != "?" else None
+    return "no_confirmado", None
+
+
+def _desplegar(ctx: Contexto, articulo) -> bool:
+    """Pulsa «Ver N respuestas» hasta que no quede ninguno. False si había y no se pudo."""
+    for _ in range(6):
+        boton = _boton(ctx, articulo, RE_VER_RESPUESTAS)
+        if not boton.count():
+            return True
+        try:
+            boton.first.click()
+        except Exception:  # noqa: BLE001
+            return False
+        ctx.revisar()
+        ctx.pagina.wait_for_timeout(800)
+    return not _boton(ctx, articulo, RE_VER_RESPUESTAS).count()
+
+
+def _respuesta_propia(ctx: Contexto, url: str, cid: str, cuenta_alias: str = "", prefijo: str = "") -> str | None:
+    """Id de una respuesta NUESTRA bajo el comentario («?» si la hay pero sin id legible); None si no hay."""
+    _abrir_comentario(ctx, url, cid)
+    articulo = ctx.loc(sel("comentario")).nth(_indice(ctx, cid))
+    if not _desplegar(ctx, articulo):
+        raise ctx.error(f"No se pudieron desplegar las respuestas del comentario {cid}")
+    fin = time.monotonic() + ESPERA_CARGA_MS / 1000
+    while True:
+        for art in articulos(ctx):
+            c, r = _id_de_articulo(art)
+            if c != cid or r is None:
+                continue
+            if _es_de_cuenta(art.get("enlaces") or [], ctx.cuenta_id, cuenta_alias) and \
+                    normalizar(art.get("texto") or "").startswith(prefijo):
+                return r or "?"
+        if time.monotonic() >= fin:
+            return None
+        ctx.pagina.wait_for_timeout(PASO_MS)
+
+
+def ya_respondido(ctx: Contexto, url: str, cid: str, cuenta_alias: str = "") -> bool | None:
+    """`ya_respondido` (§3.4): ¿hay una respuesta de la propia cuenta bajo el comentario? None = no se puede saber."""
+    try:
+        return _respuesta_propia(ctx, url, cid, cuenta_alias) is not None
+    except NoDisponible:
+        return None
+    except ErrorPantalla as e:
+        log.warning("No se pudo comprobar si ya se respondió al comentario %s: %s", cid, e.detalle)
+        return None

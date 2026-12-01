@@ -1,0 +1,132 @@
+# Protocolo computadora ↔ VPS (lado del agente)
+
+Versión del protocolo: **1**. Base: DISENO-PERFIL.md §2.7 y §3.
+Aquí está lo que el agente hace **de verdad** y cómo se leyó lo que §2.7 deja abierto.
+La fase P2 (API y `PerfilRemoto` en el VPS) tiene que cumplir esto, o cambiarlo aquí primero.
+
+Regla para leer lo dudoso: ante dos lecturas, la que más protege I1 (nunca dos DMs) e I2 (nunca «revisa tus mensajes» sin DM confirmado).
+
+## 1. Conexión
+
+- Dirección y token en `agente.env` de la carpeta de datos del agente: `PERFIL_VPS_URL` y `PERFIL_AGENTE_TOKEN`.
+- Carpeta de datos: `~/Library/Application Support/Bot Facebook Perfil` (Mac), `%LOCALAPPDATA%\Bot Facebook Perfil` (Windows). La variable `BOT_FB_AGENTE_DATOS` manda sobre todo.
+- Solo `https://`. `http://` solo para `127.0.0.1` / `localhost` (pruebas).
+- Todas las llamadas llevan:
+  - `Authorization: Bearer <token>` (menos `alta`);
+  - cabeceras `X-Perfil-Protocolo: 1` y `X-Perfil-Version: <versión>`;
+  - en los cuerpos JSON, también `"protocolo": 1` y `"version": "<versión>"`.
+- El token nunca sale en un log ni en un error.
+
+## 2. Llamadas
+
+| Llamada | Cuerpo que manda el agente | Qué espera |
+|---|---|---|
+| `POST /api/perfil/alta` | `{"codigo": "...", ...}` | 200 `{"token": "<≥32 caracteres>"}` |
+| `POST /api/perfil/latido` | ver §5 | 200 JSON (o 204) |
+| `GET /api/perfil/trabajo?espera=25` | — | 200 con un trabajo, o 204 |
+| `POST /api/perfil/trabajo/{id}` | `{"resultado": {...}}` | 200/201/204 |
+| `POST /api/perfil/trabajo/{id}/captura` | PNG (`image/png`), ≤ 2 MB | 200/201/204 |
+
+Códigos:
+
+- 401 / 403 → token no válido. El agente no toca Facebook y vuelve a probar cada 5 min.
+- 5xx, 429, sin conexión o tiempo agotado → «VPS caído». Espera 5 s, 10 s, 20 s… hasta 5 min. Si además no hay internet (1.1.1.1, 8.8.8.8 y www.facebook.com fallan), espera 1 min. Nunca toca Facebook por su cuenta.
+- Resultado con 404 / 409 / 410 → el VPS ya no lo quiere: se da por entregado.
+
+## 3. Trabajo (lo que entrega el VPS)
+
+```json
+{"id": 41, "tipo": "enviar_dm", "datos": {...}, "quedan_s": 175.0}
+```
+
+- `id`: entero > 0. Sin id válido, el agente no hace nada (no puede ni contestar).
+- **`quedan_s`** (decisión): segundos que le quedan al trabajo según el reloj del VPS (`vence_en − ahora`). §2.7 dice «los segundos que le quedan» sin nombre. Se cuenta desde que llega, con el reloj de la computadora. **Sin `quedan_s` (o no numérico) = 0 → `no_empezado`.**
+- `datos.cuenta_id` (opcional, en cualquier trabajo): número de la cuenta del perfil (`perfil_cuenta_id`). El vigía para si la cookie `c_user` es otra. También vale en la respuesta del latido.
+- Los ids de personas y comentarios pueden venir con o sin `perfil:` delante. El agente lo quita.
+- Todo `datos` se valida como dato no fiable. Si algo no cuadra → `antes_de_enviar` y no se toca Facebook. Solo se abren URL `https://www.facebook.com/...`.
+
+### Tipos y sus datos
+
+| Tipo | `datos` | `ok` devuelve |
+|---|---|---|
+| `enviar_dm` | `numero` (o `alias`), `texto`, **`marca`** (obligatoria), `alias` opcional | `recipient_id: "perfil:<n>"`, `message_id: <firma>`, `ya_estaba: bool` |
+| `enviar_mensaje` | `numero`, `texto`, `marca` opcional | igual que `enviar_dm` |
+| `dm_ya_enviado` | `numero`, `marca`, `alias` opcional | `enviado: true \| false \| null` |
+| `responder` | `post_id`, `comentario_id`, `texto`, `url` opcional, `cuenta_alias` opcional | `respuesta_id: str \| null` |
+| `ya_respondido` | `post_id`, `comentario_id`, `url` opcional, `cuenta_alias` opcional | `respondido: true \| false \| null` |
+| `leer_comentarios` | `post_id`, `url` opcional, `conocidos: [ids]`, `completo: bool` | `post_id`, `comentarios: [...]`, `filtro`, `fin`, `conocido`, `origen` |
+| `leer_publicaciones` | `cuenta_id` opcional, `reels: bool` | `publicaciones: [{id, url, tipo}]` |
+| `leer_notificaciones` | — | `publicaciones: [{id, url}]` |
+| `leer_bandeja` | `firmas: {numero: ultimo_visto}`, `max_chats` (1–50, por defecto 15) | ver §6 |
+| `comprobar_sesion` | — | `cuenta_id: str \| null`, `sesion: bool` |
+| `autoprueba` | — | `correcta: bool`, `fallos: [str]` |
+| `abrir_sesion` | — | `ventana: true` |
+| `cerrar_sesion` | — | `cerrada: bool` |
+| `actualizar` | lo que defina la fase P4 | lo que devuelva `bot.agente.actualizar.desde_trabajo(datos)`; sin esa función → `no_empezado` |
+
+- **`marca`** (decisión): el trozo de texto que identifica el DM de **esa** publicación, p. ej. `utm_content=perfil-<post>`. Lo manda el VPS. El agente no lo inventa. Sirve para el paso 4 de §3.3 (`ya_estaba`) y para `dm_ya_enviado`. Sin marca, `enviar_dm` no se hace y `dm_ya_enviado` devuelve `null`.
+- `url` de la publicación: si no viene, `https://www.facebook.com/<post_id>`. El enlace al comentario es esa URL con `comment_id=<id>`.
+- Comentario devuelto: `{"id", "autor_id", "autor_nombre", "autor_alias", "texto", "fecha", "respuesta_a"}`. Ids sin prefijo: el VPS pone `perfil:<post>_<id>`. Sin `legacy_fbid` no se devuelve. `autor_id` null = solo alias o «Usuario de Facebook». `respuesta_a` = id del comentario padre (o `"desconocido"`).
+- `conocidos` puede llevar `perfil:<post>_<id>` o solo `<id>`.
+
+## 4. Resultado (regla 8)
+
+Uno de:
+
+- `{"ok": true, ...}`
+- `{"error": "antes_de_enviar", "detalle"?}` — seguro que no se pulsó Intro.
+- `{"error": "tras_enviar", "detalle"?}` — se pulsó Intro y no se pudo confirmar. **Nunca se reintenta.**
+- `{"error": "cerrado"}`, `{"error": "chat_sin_confirmar"}`, `{"error": "no_disponible"}`
+- `{"error": "parada", "clase": "...", "sin_enviar": bool, "detalle": "..."}`. Clases: `sesion_cerrada`, `verificacion`, `captcha`, `demasiado_rapido`, `restringido`, `suspendida`, `contenido`, `desconocido`.
+- `{"error": "no_empezado", "detalle"?}`, `{"error": "ya_empezado"}`
+
+Decisiones:
+
+- **Cualquier fallo después de pulsar Intro es `tras_enviar`**, aunque la pantalla dijera otra cosa (`no_disponible`, `chat_sin_confirmar`, `antes_de_enviar`). Excepciones: `cerrado` (Facebook puso «no puede recibir» bajo nuestro mensaje: no le llegó) y `parada` con `sin_enviar: false`.
+- `contenido` (enlace denunciado) es una clase de parada nueva: §3.3 la manda a `parado_revision`. El VPS la trata como `desconocido` si no la conoce.
+- `no_empezado` también sale si: el tipo es desconocido, el diario no se puede escribir, la ventana de inicio de sesión está abierta o `actualizar` no existe aún.
+- **`detalle` puede llevar el número de la persona** (para soporte). Nunca textos de mensajes.
+
+## 5. Latido (cada 60 s, en un hilo aparte)
+
+```json
+{"protocolo": 1, "version": "0.1.0", "sistema": "Darwin 25.0", "python": "3.12.x", "disco_libre_gb": 120.5,
+ "cuenta": "<c_user o null>", "trabajo_en_curso": 41, "internet": true, "ventana_sesion": false, "cuelgues_24h": 0}
+```
+
+- Respuesta: si trae `cuenta_id` (número), el agente la usa para el vigía. El resto (`version_minima`, `actualizar`) es del VPS: el agente no deja de pedir trabajo por ello (el VPS no le dará).
+- La versión de Chrome no va aún (hace falta abrir el navegador para saberla). Pendiente.
+
+## 6. Bandeja (`leer_bandeja`)
+
+- Firma de un mensaje: SHA-256 (32 hex) de `número`, quién lo escribió y su texto **más los dos mensajes anteriores**. La misma cada vez que se lee el mismo chat.
+- El agente devuelve, por cada chat abierto:
+  `{"numero", "nombre", "solicitud": bool, "mensajes": [{"firma", "propio", "texto", "aviso"}], "firma_ultima", "firma_encontrada"}`.
+  `mensajes` = todo lo que va **después** de la firma del VPS (todo, si no la encuentra), 50 como mucho.
+- Además: `saltados: [{"numero", "motivo"}]` (grupos y chats que no son de una persona: no se leen) y `pendientes` (chats que no cupieron en `max_chats`).
+- **El VPS debe guardar `ultimo_visto = firma_ultima`** después de guardar los mensajes (también si el último es nuestro). Si no, el agente volverá a abrir ese chat cada vez.
+- Para no abrir todos los chats, el agente guarda en `bandeja.json` (local, solo resúmenes): por número, el resumen de la vista previa y la `firma_ultima` que devolvió. No abre un chat si la vista no cambió **y** la firma del VPS es esa. Si el resultado se perdió, la firma del VPS no coincide y el chat se vuelve a leer: el teléfono no se pierde.
+- Las solicitudes nunca se aceptan al leer. Se leen todos los chats de personas (también amigos), como pidió el dueño. Los grupos no.
+- Límite conocido: dos mensajes idénticos seguidos más de tres veces tienen la misma firma. Repetir «info» no pierde nada útil.
+
+## 7. Garantías del lado de la computadora (I1 / I2)
+
+1. **Diario** (`diario.jsonl`, con `fsync`): `empezado` antes de tocar Facebook; `pulsado` justo antes de Intro; `resultado`; `entregado`.
+2. **Un id ya visto → `ya_empezado`**, sin tocar Facebook. También tras reiniciar el agente. Si el VPS reusara ids (base restaurada de una copia), el agente se negaría: es lo conservador. Nunca se reenvía el resultado viejo de ese id (podría ser de otro trabajo).
+3. **Margen**: con menos de 20 s → `no_empezado`. Justo antes de Intro se mira otra vez: con 3 s o menos, **no se pulsa** → `antes_de_enviar`. Lo que el VPS da por caducado nunca se envía a sus espaldas.
+4. Si no se puede apuntar `pulsado` en el diario, no se pulsa.
+5. Un trabajo de lectura no puede pulsar Intro (se corta antes).
+6. **Corte del agente a mitad**: al volver, el trabajo sin resultado se devuelve como `tras_enviar` si consta `pulsado`, o `antes_de_enviar` si no. Nunca se repite.
+7. Resultados sin entregar se mandan antes de pedir otro trabajo. Repetirlos no hace nada en el VPS.
+8. **DM confirmado (I2)**: el mensaje está en el chat **después de recargarlo**, es nuestro, empieza por los 30 primeros caracteres, hay uno más que antes de enviar y no tiene aviso. Si no → `tras_enviar`.
+9. **Chat de otra persona**: la dirección tiene que ser `/messages/(e2ee/)t/<número>` y la cabecera tiene que enlazar a su perfil (número, o el `alias` que mande el VPS). Si no → `chat_sin_confirmar`, sin escribir.
+10. Paradas: la página se deja tal cual con verificación, captcha o sesión. Con `demasiado_rapido` / `restringido`, a una pestaña en blanco.
+11. Capturas: solo sube la copia **borrosa** (`-correo.png`). La nítida y el HTML se quedan en la computadora 30 días.
+
+## 8. Dudas abiertas (para P2 o para el dueño)
+
+- Grupos: el dueño dijo «todos los chats». El agente **no** lee grupos (no son de una persona y `confirmar_numero` en un grupo sería raro). ¿Se confirma?
+- Cabeceras con alias: si Facebook enlaza la cabecera del chat al alias y no al número, hace falta que el VPS mande `alias` en `enviar_dm` / `dm_ya_enviado`. Sin él → `chat_sin_confirmar` → `respuesta_alt`. Se verá en la fase 0.
+- `ya_respondido` y la respuesta confirmada «por recarga» buscan una respuesta de la cuenta bajo el comentario. Si la cuenta se muestra con alias, el VPS debe mandar `cuenta_alias`.
+- Todos los selectores y textos están `POR_CALIBRAR` (fase 0). Los nombres de operación de `/api/graphql/` también.
+- El VPS debe entender `quedan_s`, `marca` y `contenido` como aquí. Si P2 elige otros nombres, se cambia aquí primero.

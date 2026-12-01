@@ -7,13 +7,18 @@
   cada 10 min (el webhook, por lead; el correo, para todos a la vez: si falla, es el correo y no el lead).
 - `avisar_equipo`: la persona necesita que le conteste alguien del equipo → correo al equipo.
 - `marcar_hablado`: el equipo ya habló con la persona → etapa D. (En Facebook no hay seguimiento automático: el
-  resto de la conversación la lleva el equipo desde Meta Business Suite.)
+  resto de la conversación la lleva el equipo desde Meta Business Suite, o desde el Messenger del perfil.)
+
+Dos canales (`bot/canal.py`): el correo dice de cuál viene el lead («Canal: …») y el JSON del webhook lleva
+`plataforma` (`facebook` / `facebook_perfil`). En el perfil los ids son `perfil:<número>` o `perfil:u:<alias>`: no
+hay enlace de Messenger de la Página; el correo enlaza al perfil de Facebook de la persona si se puede.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 import smtplib
 import sqlite3
 import urllib.error
@@ -21,6 +26,7 @@ import urllib.request
 from datetime import datetime, timedelta
 
 from bot import alertas, config, redaccion
+from bot.canal import PAGINA, PERFIL
 from bot.ritmo import _fecha, iso
 
 log = logging.getLogger("bot.leads")
@@ -35,9 +41,10 @@ def _destinatarios(conn: sqlite3.Connection) -> list[str]:
     return config.leer(conn, "emails_leads") or config.leer(conn, "emails_alerta")
 
 
-def _evento(conn: sqlite3.Connection, tipo: str, detalle: str, ahora: datetime) -> None:
+def _evento(conn: sqlite3.Connection, tipo: str, detalle: str, ahora: datetime, plataforma: str | None = None) -> None:
     with conn:
-        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES (?, ?, ?)", (tipo, detalle, iso(ahora)))
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES (?, ?, ?, ?)",
+                     (tipo, detalle, iso(ahora), plataforma or PAGINA.plataforma))
 
 
 def telefono_legible(telefono: str) -> str:
@@ -50,12 +57,38 @@ def telefono_legible(telefono: str) -> str:
 # ---------------------------------------------------------------- registrar
 
 
+PREFIJO_PERFIL = "perfil:"
+CANAL_TEXTO = {PAGINA.plataforma: "Página de Facebook", PERFIL.plataforma: "Perfil personal de Facebook"}
+# Lo que se acepta para construir el enlace al perfil de una persona (alias de Facebook: letras, números y puntos).
+_ALIAS = re.compile(r"[A-Za-z0-9.]{5,50}")
+_NUMERO = re.compile(r"\d{5,25}")
+
+
 def url_publicacion(conn: sqlite3.Connection, post_id: str | None) -> str:
-    """Enlace a la publicación: el guardado (`publicaciones.enlace`) o el de Facebook a partir del id."""
+    """Enlace a la publicación: el guardado (`publicaciones.enlace`) o el de Facebook a partir del id (en el perfil,
+    sin el prefijo `perfil:`)."""
     if not post_id:
         return ""
     fila = conn.execute("SELECT enlace FROM publicaciones WHERE id = ?", (post_id,)).fetchone()
-    return (fila["enlace"] if fila and fila["enlace"] else None) or f"https://www.facebook.com/{post_id}"
+    return (fila["enlace"] if fila and fila["enlace"] else None) or \
+        f"https://www.facebook.com/{post_id.removeprefix(PREFIJO_PERFIL)}"
+
+
+def url_persona(user_id: str | None) -> str:
+    """Enlace al perfil de Facebook de una persona del canal perfil (`perfil:<número>` o `perfil:u:<alias>`). En la
+    Página no hay (el PSID no sirve para abrir un perfil): cadena vacía. Si el id no tiene buena pinta, tampoco."""
+    uid = (user_id or "").strip()
+    if not uid.startswith(PREFIJO_PERFIL):
+        return ""
+    resto = uid.removeprefix(PREFIJO_PERFIL)
+    if resto.startswith("u:"):
+        alias = resto.removeprefix("u:")
+        return f"https://www.facebook.com/{alias}" if _ALIAS.fullmatch(alias) and not alias.isdigit() else ""
+    return f"https://www.facebook.com/profile.php?id={resto}" if _NUMERO.fullmatch(resto) else ""
+
+
+def canal_texto(plataforma: str | None) -> str:
+    return CANAL_TEXTO.get(plataforma or PAGINA.plataforma, CANAL_TEXTO[PAGINA.plataforma])
 
 
 def _origen(conn: sqlite3.Connection, user_id: str) -> str | None:
@@ -85,10 +118,10 @@ def apuntar(conn: sqlite3.Connection, user_id: str, telefono: str, ahora: dateti
 
 def avisar(conn: sqlite3.Connection, lead_id: int, ahora: datetime) -> None:
     """Evento «lead» y envío al equipo (correo y webhook). Fuera de cualquier transacción: puede tardar."""
-    lead = conn.execute("SELECT usuario FROM leads WHERE id = ?", (lead_id,)).fetchone()
+    lead = conn.execute("SELECT usuario, plataforma FROM leads WHERE id = ?", (lead_id,)).fetchone()
     usuario = lead["usuario"] or "Una persona"
     log.info("Lead nuevo: %s", alertas.sin_telefonos(usuario))
-    _evento(conn, "lead", f"{usuario} dejó su número", ahora)
+    _evento(conn, "lead", f"{usuario} dejó su número", ahora, lead["plataforma"])
     # También en modo de prueba: el número lo escribió de verdad una persona y el equipo tiene que llamarla.
     enviar(conn, lead_id, ahora)
 
@@ -107,11 +140,19 @@ def datos(conn: sqlite3.Connection, lead_id: int) -> dict:
     return {
         "nombre": lead["usuario"] or lead["nombre"] or "", "id_facebook": lead["user_id"], "telefono": lead["telefono"],
         "publicacion": url_publicacion(conn, lead["post_id"]), "fecha": lead["creado_en"], "origen": "Facebook (bot)",
+        # Añadido en P5 (solo se añade: GoHighLevel ignora lo que no conoce). `facebook` o `facebook_perfil`.
+        "plataforma": lead["plataforma"] or PAGINA.plataforma,
     }
+
+
+_DONDE_SIGUE_PAGINA = "La conversación sigue en Meta Business Suite (bandeja de entrada de la Página)."
+_DONDE_SIGUE_PERFIL = "La conversación sigue en el Messenger del perfil personal de Facebook."
 
 
 def _correo(conn: sqlite3.Connection, lead_id: int, ahora: datetime) -> bool:
     d = datos(conn, lead_id)
+    perfil = d["plataforma"] == PERFIL.plataforma
+    enlace = url_persona(d["id_facebook"]) if perfil else ""
     # Sin el número en el asunto (sale en las notificaciones del móvil).
     asunto = redaccion.asunto(LEAD, f"Lead nuevo: {d['nombre'] or 'sin nombre'}")
     cuerpo = (
@@ -119,10 +160,12 @@ def _correo(conn: sqlite3.Connection, lead_id: int, ahora: datetime) -> bool:
         "WhatsApp: escríbele lo antes posible.\n\n"
         f"Número: {telefono_legible(d['telefono'])}\n"
         f"Nombre en Facebook: {d['nombre'] or '—'}\n"
-        f"Publicación donde comentó: {d['publicacion'] or '—'}\n"
+        + (f"Su perfil de Facebook: {enlace}\n" if enlace else "")
+        + f"Publicación donde comentó: {d['publicacion'] or '—'}\n"
+        f"Canal: {canal_texto(d['plataforma'])}\n"
         f"Cuándo: {redaccion.cuando(_fecha(d['fecha']), ahora)}\n\n"
-        "La conversación sigue en Meta Business Suite (bandeja de entrada de la Página). Cuando ya hayas hablado con "
-        "la persona, márcalo en «Panel del bot» → Leads → «Ya hablé con la persona»."
+        + (_DONDE_SIGUE_PERFIL if perfil else _DONDE_SIGUE_PAGINA)
+        + " Cuando ya hayas hablado con la persona, márcalo en «Panel del bot» → Leads → «Ya hablé con la persona»."
     )
     try:
         return alertas._enviar(asunto, cuerpo, _destinatarios(conn))
@@ -209,11 +252,12 @@ def reintentar(conn: sqlite3.Connection, ahora: datetime) -> None:
 
 
 def avisar_equipo(conn: sqlite3.Connection, user_id: str, motivo: str, ahora: datetime) -> None:
-    k = conn.execute("SELECT usuario, nombre FROM contactos WHERE user_id = ?", (user_id,)).fetchone()
-    _evento(conn, "pasado_a_persona", alertas.sin_telefonos(f"{k['usuario']}: {motivo}"), ahora)
+    k = conn.execute("SELECT usuario, nombre, plataforma FROM contactos WHERE user_id = ?", (user_id,)).fetchone()
+    _evento(conn, "pasado_a_persona", alertas.sin_telefonos(f"{k['usuario']}: {motivo}"), ahora, k["plataforma"])
     asunto = redaccion.asunto(redaccion.TE_NECESITA, f"Contesta a {k['usuario']} por Messenger")
-    cuerpo = (f"{k['usuario']} {motivo}.\n\n"
-              "El bot ya no le contesta: escríbele tú desde Meta Business Suite (bandeja de entrada de la Página).")
+    donde = ("desde el Messenger del perfil personal de Facebook." if k["plataforma"] == PERFIL.plataforma
+             else "desde Meta Business Suite (bandeja de entrada de la Página).")
+    cuerpo = f"{k['usuario']} {motivo}.\n\nEl bot ya no le contesta: escríbele tú {donde}"
     try:
         alertas._enviar(asunto, cuerpo, _destinatarios(conn))
     except (OSError, smtplib.SMTPException, UnicodeError) as e:  # auditoría 29 nov #16
@@ -235,4 +279,5 @@ def marcar_hablado(conn: sqlite3.Connection, lead_id: int, vendedor: str, ahora:
                         (iso(ahora), vendedor, lead_id)).rowcount != 1:
             return
         conn.execute("UPDATE contactos SET etapa = 'D' WHERE user_id = ?", (lead["user_id"],))
-    _evento(conn, "hablado", f"{lead['usuario']}: el equipo ya habló" + (f" ({vendedor})" if vendedor else ""), ahora)
+    _evento(conn, "hablado", f"{lead['usuario']}: el equipo ya habló" + (f" ({vendedor})" if vendedor else ""), ahora,
+            lead["plataforma"])

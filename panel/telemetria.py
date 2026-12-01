@@ -15,6 +15,10 @@ todo el texto pasa por `Anonimizador` (fase 5):
 Los códigos de error de Meta (code=…, subcode=…, «(100/33)») se dejan a la vista: hacen falta para el diagnóstico.
 Nunca salen mensajes, comentarios, nombres, ids de Facebook, teléfonos, contraseñas ni cookies.
 
+Perfil personal (DISENO-PERFIL §2.6 y §6.5): si el perfil se usa, el latido lleva `datos.perfil` = {modo, cola,
+dm_24h, pc_conectada} (solo cifras y estados) y las cifras de arriba (`cola`, `dm_24h`) son solo de la Página. Si no
+se usa, el latido es el de siempre. Los eventos `perfil_*` salen como los demás, con `datos.plataforma`.
+
 Se activa desde Administración › Salud con la dirección del servidor y un código de alta de un solo uso. La clave que
 devuelve el servidor se guarda en el `.env` (nunca en la base ni en git). Interruptor `telemetria` en la config.
 """
@@ -36,6 +40,7 @@ from urllib.parse import urlsplit
 
 import bot
 from bot import alertas, config, db
+from bot.canal import PAGINA, PERFIL
 from bot.ritmo import ZONA, iso
 from panel import admin
 
@@ -50,6 +55,14 @@ _USUARIO = re.compile(r"@([\w.]+)")
 # Modos del latido (CONTRATOS §5). Lo que no sea uno de estos se traduce (TikTok, «apagado» del panel…).
 MODOS = ("activo", "pausado", "parado_revision", "token_invalido", "limite_meta")
 _MODO_EQUIVALENTE = {"apagado": "pausado", "frenado": "limite_meta", "sesion_cerrada": "token_invalido"}
+# Modos del perfil (fila 2 de `estado_bot`) con los nombres que el central ya entiende del bot de TikTok.
+MODOS_PERFIL = ("activo", "descansando", "pausado", "frenado", "parado_revision", "sesion_cerrada", "apagado",
+                "sin_internet", "sin_senal", "falta_configurar")
+_MODO_PERFIL_EQUIVALENTE = {"sin_computadora": "falta_configurar", "computadora_desconectada": "sin_senal",
+                            "sin_internet_pc": "sin_internet", "actualizar_computadora": "parado_revision"}
+# Nivel de los eventos del perfil que el panel aún no conoce (`admin.EVENTOS` manda si los conoce).
+NIVEL_PERFIL = {"perfil_caida": "aviso", "perfil_frenado": "aviso", "perfil_autoprueba": "aviso",
+                "perfil_sin_id": "aviso", "perfil_sesion": "critico", "perfil_revision": "critico"}
 # Códigos de error de Meta que se dejan a la vista (si no, el subcódigo de 7 cifras parecería un teléfono).
 _CODIGOS_META = re.compile(r"\b(?:status|code|subcode)=\d+|\(\d{1,6}/\d{1,8}\)")
 # Palabras de un nombre: letras, números, guion, apóstrofo y puntos internos («J.R.», «ana.lopez»).
@@ -269,8 +282,10 @@ def anonimizador(conn: sqlite3.Connection, ahora: datetime | None = None) -> Ano
     for sql in consultas:
         for fila in conn.execute(sql):
             nombres.update(str(v) for v in fila if v)
-    for clave in ("usuarios_prueba", "cuentas_equipo"):
+    for clave in ("usuarios_prueba", "perfil_usuarios_prueba", "cuentas_equipo"):
         nombres.update(str(v) for v in (config.leer(conn, clave) or []))
+    # Ids del perfil («perfil:123», «perfil:u:ana.lopez»): también el número o el alias sueltos.
+    nombres.update(n.removeprefix("perfil:").removeprefix("u:") for n in list(nombres) if n.startswith("perfil:"))
     desde = iso((ahora or datetime.now(ZONA)) - timedelta(days=DIAS_TEXTOS))
     textos = [f[0] for f in conn.execute("SELECT texto FROM comentarios WHERE recibido_en >= ?", (desde,))]
     textos += [f[0] for f in conn.execute("SELECT texto FROM mensajes WHERE creado_en >= ?", (desde,))]
@@ -300,12 +315,30 @@ def modo_latido(modo: str | None, apagado: bool = False) -> str:
     return modo if modo in MODOS else "parado_revision"
 
 
+def modo_perfil(modo: str | None, apagado: bool = False) -> str:
+    """El modo del perfil con un nombre que el central ya entiende (los de TikTok). Uno desconocido sale como
+    parado_revision."""
+    if apagado:
+        return "apagado"
+    modo = _MODO_PERFIL_EQUIVALENTE.get(modo or "", modo or "")
+    return modo if modo in MODOS_PERFIL else "parado_revision"
+
+
+def _nivel(tipo: str) -> str:
+    if tipo.startswith("perfil_") and tipo not in admin.EVENTOS:
+        return NIVEL_PERFIL.get(tipo, "info")
+    return admin.nivel_evento(tipo)
+
+
 def _datos_evento(e: sqlite3.Row) -> dict:
-    return {"nombre": admin.nombre_evento(e["tipo"]), "con_captura": bool(e["captura"])}
+    datos = {"nombre": admin.nombre_evento(e["tipo"]), "con_captura": bool(e["captura"])}
+    if e["plataforma"] == PERFIL.plataforma:
+        datos["plataforma"] = PERFIL.plataforma  # el de la Página sigue igual que antes
+    return datos
 
 
 def _del_bot(conn: sqlite3.Connection, desde: int, cuenta: str, an: Anonimizador | None = None) -> list[dict]:
-    return [{"origen": "bot", "id_local": e["id"], "tipo": e["tipo"], "nivel": admin.nivel_evento(e["tipo"]),
+    return [{"origen": "bot", "id_local": e["id"], "tipo": e["tipo"], "nivel": _nivel(e["tipo"]),
              "detalle": anonimo(e["detalle"], cuenta, an)[:1000], "creado_en": e["creado_en"], "datos": _datos_evento(e)}
             for e in conn.execute("SELECT * FROM eventos WHERE id > ? ORDER BY id LIMIT ?", (desde, LOTE))]
 
@@ -334,10 +367,36 @@ def _del_panel(conn: sqlite3.Connection, desde: int, cuenta: str, an: Anonimizad
     return filas
 
 
+def _cuentas(conn: sqlite3.Connection, plataforma: str, ahora: datetime) -> tuple[int, int]:
+    """Cola y DMs de las últimas 24 h de un canal."""
+    cola = conn.execute("SELECT COUNT(*) FROM comentarios WHERE estado IN ('pendiente', 'reintentar') "
+                        "AND plataforma = ?", (plataforma,)).fetchone()[0]
+    dm = conn.execute("SELECT COUNT(*) FROM acciones WHERE tipo = 'dm' AND resultado = 'ok' AND hecho_en >= ? "
+                      "AND plataforma = ?", (iso(ahora - timedelta(hours=24)), plataforma)).fetchone()[0]
+    return cola, dm
+
+
+def datos_perfil(conn: sqlite3.Connection, ahora: datetime) -> dict | None:
+    """`datos.perfil` del latido: solo cifras y estados (sin nombres, ids, teléfonos ni textos). None si el perfil
+    no se usa (ni computadora vinculada ni filas del perfil)."""
+    if not alertas.perfil_en_uso(conn):
+        return None
+    from bot.perfil import computadora
+
+    fila = conn.execute("SELECT modo FROM estado_bot WHERE id = ?", (PERFIL.fila_estado,)).fetchone()
+    cola, dm = _cuentas(conn, PERFIL.plataforma, ahora)
+    return {"modo": modo_perfil(fila["modo"] if fila else None, bool(config.leer(conn, "perfil_apagado"))),
+            "cola": cola, "dm_24h": dm, "pc_conectada": computadora.estado(conn, ahora) == "conectada"}
+
+
 def _latido(conn: sqlite3.Connection, ahora: datetime, an: Anonimizador | None = None) -> dict:
     s = admin.salud(conn, ahora)
     mensaje = anonimo(s["mensaje"], "", an)[:300]
     apagado = bool(config.leer(conn, "apagado"))
+    perfil = datos_perfil(conn, ahora)
+    if perfil is not None:  # con perfil, las cifras de arriba son solo de la Página (sin él, salen iguales)
+        s = {**s}
+        s["cola"], s["dm_24h"] = _cuentas(conn, PAGINA.plataforma, ahora)
     return {"origen": "latido", "id_local": int(ahora.timestamp() // 60), "tipo": "latido", "nivel": "info",
             "detalle": mensaje, "creado_en": iso(ahora),
             "datos": {"modo": modo_latido(s["modo"], apagado), "apagado": apagado,
@@ -348,7 +407,7 @@ def _latido(conn: sqlite3.Connection, ahora: datetime, an: Anonimizador | None =
                       "acciones_24h": s["acciones_24h"], "errores_24h": s["errores_24h"],
                       "modo_prueba": bool(config.leer(conn, "modo_prueba")), "version": s["version"],
                       "esquema": s["esquema"], "sistema": s["sistema"], "disco": s["disco"],
-                      "poco_disco": s["poco_disco"]}}
+                      "poco_disco": s["poco_disco"], **({"perfil": perfil} if perfil is not None else {})}}
 
 
 def _resumen(conn: sqlite3.Connection, ahora: datetime, cuenta: str, an: Anonimizador | None = None) -> dict | None:

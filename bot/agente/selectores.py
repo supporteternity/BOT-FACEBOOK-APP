@@ -1,0 +1,219 @@
+"""TODOS los selectores, URLs, claves de JSON y textos de pantalla de Facebook del agente (patrón del bot de TikTok).
+
+Nada de esto se escribe en otro archivo: si Facebook cambia su web, se toca solo aquí.
+
+Cada selector lleva su estado:
+- CONFIRMADO: visto en la web real (fase 0, DISENO-PERFIL.md §7.3).
+- POR_CALIBRAR: la mejor suposición hasta la fase 0. Hoy lo son TODOS: aún no se ha visto Facebook real con la
+  cuenta del cliente. Se calibran con `scripts/probar_selectores_perfil.py` y se cambia aquí su estado.
+
+Orden de preferencia (Facebook no tiene `data-e2e`): `role` + `aria-label` → texto visible → `data-*` estables.
+Nunca clases CSS (Facebook las genera y cambian en cada versión).
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Literal
+from urllib.parse import urlencode, urlparse
+
+Estado = Literal["confirmado", "por_calibrar"]
+CONFIRMADO: Estado = "confirmado"
+POR_CALIBRAR: Estado = "por_calibrar"
+
+
+@dataclass(frozen=True)
+class Selector:
+    nombre: str
+    css: str  # selector de Playwright (`{x}` se rellena con .con(x=...))
+    pantalla: str
+    estado: Estado
+    nota: str = ""
+
+    def con(self, **valores: str) -> str:
+        return self.css.format(**valores)
+
+
+# --------------------------------------------------------------------------------------------- URLs
+
+DOMINIO = "www.facebook.com"
+URL_BASE = f"https://{DOMINIO}"
+URL_INICIO_SESION = f"{URL_BASE}/login"
+URL_MENSAJES = f"{URL_BASE}/messages/t/"  # lista de chats (sin chat abierto)
+URL_SOLICITUDES = f"{URL_BASE}/messages/requests/"  # POR_CALIBRAR: «Solicitudes de mensajes»
+URL_NOTIFICACIONES = f"{URL_BASE}/notifications"
+URL_EN_BLANCO = "about:blank"
+COOKIE_CUENTA = "c_user"  # número de la cuenta con la sesión iniciada
+
+
+def url_chat(numero: str) -> str:
+    """Chat con una persona por su número (Facebook puede llevar a /messages/e2ee/t/<número>)."""
+    return f"{URL_BASE}/messages/t/{numero}"
+
+
+def url_perfil(numero_o_alias: str) -> str:
+    v = numero_o_alias.strip().lstrip("@")
+    return f"{URL_BASE}/profile.php?{urlencode({'id': v})}" if v.isdigit() else f"{URL_BASE}/{v}"
+
+
+def url_reels(numero: str) -> str:
+    return f"{URL_BASE}/profile.php?{urlencode({'id': numero, 'sk': 'reels_tab'})}"
+
+
+def url_publicacion(post_id: str) -> str:
+    return f"{URL_BASE}/{post_id}"
+
+
+def es_de_facebook(url: str) -> bool:
+    """Solo se abren direcciones https de www.facebook.com (lo que manda el VPS se trata como dato no fiable)."""
+    try:
+        u = urlparse(url)
+    except ValueError:
+        return False
+    return u.scheme == "https" and u.hostname == DOMINIO
+
+
+def url_comentario(url_post: str, comentario_id: str) -> str:
+    """Enlace al comentario: el de la publicación con `comment_id=<id>` (§3.4 paso 2)."""
+    sep = "&" if "?" in url_post else "?"
+    return f"{url_post}{sep}{urlencode({'comment_id': comentario_id})}"
+
+
+# Rutas de chat: /messages/t/<n> o /messages/e2ee/t/<n>.
+RE_RUTA_CHAT = re.compile(r"/messages/(?:e2ee/)?t/(\d+)/?$")
+# Un enlace al PERFIL de una persona por su número (profile.php?id=<n> o facebook.com/<n>). Un enlace a un chat
+# (/messages/t/<n>) no cuenta: así un grupo nunca pasa por el chat de una persona.
+RE_ENLACE_NUMERO = r"(?:profile\.php\?(?:[^#]*&)?id={numero}(?:[&#]|$)|facebook\.com/{numero}/?(?:[?#]|$))"
+# Lo mismo con un alias (facebook.com/<alias>), para perfiles con nombre de usuario propio.
+RE_ENLACE_ALIAS = r"facebook\.com/{alias}/?(?:[?#]|$)"
+# Ids de publicaciones en enlaces (biografía, notificaciones): /posts/<id>, /reel/<id>, /videos/<id>, story_fbid=<id>.
+RE_ENLACE_POST = re.compile(r"/(?:posts|reel|videos|permalink)/(\d+)|[?&]story_fbid=(\d+)|[?&]fbid=(\d+)")
+RE_COMMENT_ID = re.compile(r"[?&]comment_id=(\d+)")
+RE_REPLY_ID = re.compile(r"[?&]reply_comment_id=(\d+)")
+# Número de una persona en el HTML de su perfil (POR_CALIBRAR con la fase 0).
+RE_USER_ID_PERFIL = re.compile(r'"userID"\s*:\s*"(\d+)"')
+
+# --------------------------------------------------------------------------------------------- API de la página
+
+RUTA_GRAPHQL = "/api/graphql/"
+# Nombres de operación de /api/graphql/ (campo `fb_api_req_friendly_name`). POR_CALIBRAR (fase 0, §7.3 punto 4).
+OPERACIONES_COMENTARIOS = ("CommentsListComponentsPaginationQuery", "CommentListQuery", "ComentariosLista")
+OPERACIONES_CREAR_COMENTARIO = ("useCometUFICreateCommentMutation", "CrearComentario")
+
+# --------------------------------------------------------------------------------------------- selectores
+
+_S: dict[str, Selector] = {}
+
+
+def _def(nombre: str, css: str, pantalla: str, estado: Estado = POR_CALIBRAR, nota: str = "") -> None:
+    _S[nombre] = Selector(nombre, css, pantalla, estado, nota)
+
+
+# Chat (Messenger web, §3.3)
+_def("chat_principal", '[role="main"]', "chat")
+_def("chat_cabecera", '[role="main"] [role="banner"]', "chat", nota="cabecera del chat: enlaza al perfil de la persona")
+_def("chat_cabecera_enlace", '[role="main"] [role="banner"] a[href]', "chat")
+_def("chat_lista_mensajes", '[role="main"] [role="grid"]', "chat")
+_def("chat_mensaje", '[role="main"] [role="grid"] [role="row"]', "chat")
+_def("chat_mensaje_texto", '[dir="auto"]', "chat", nota="dentro de un mensaje")
+_def("chat_marca_propio", "h5, h6", "chat", nota="texto oculto «Enviaste» / «You sent» dentro de nuestro mensaje")
+_def("chat_aviso_mensaje", '[role="note"]', "chat", nota="aviso rojo bajo un mensaje («No se envió»…)")
+_def("chat_editor", '[role="main"] [role="textbox"][contenteditable="true"]', "chat")
+_def("chat_aceptar_solicitud", '[role="main"] [role="button"]', "chat", nota=f"solo con texto exacto {r'Aceptar|Accept'}")
+
+# Bandeja (§3.5)
+_def("bandeja_lista", '[role="navigation"] [role="grid"]', "bandeja")
+_def("bandeja_chat", '[role="navigation"] [role="grid"] [role="row"] a[href*="/messages/"]', "bandeja")
+
+# Comentarios (§3.1 y §3.4)
+_def("comentario", '[role="article"]', "comentarios")
+_def("comentario_filtro", '[role="button"]', "comentarios", nota="el que dice «Más relevantes» / «Most relevant»")
+_def("menu_opcion", '[role="menuitem"]', "comentarios")
+_def("comentario_ver_mas", '[role="button"]', "comentarios", nota="«Ver más comentarios» / «View more comments»")
+_def("comentario_responder", '[role="button"]', "comentarios", nota="«Responder» / «Reply» dentro del comentario")
+_def("comentario_ver_respuestas", '[role="button"]', "comentarios", nota="«Ver 1 respuesta» / «View all 3 replies»")
+_def("comentario_editor", '[role="textbox"][contenteditable="true"]', "comentarios")
+
+# Biografía y notificaciones
+_def("publicacion_enlace", 'a[href*="/posts/"], a[href*="/reel/"], a[href*="/videos/"], a[href*="story_fbid="]',
+     "biografia")
+_def("notificacion", '[role="main"] a[href]', "notificaciones")
+
+
+def sel(nombre: str) -> Selector:
+    return _S[nombre]
+
+
+def todos() -> dict[str, Selector]:
+    return dict(_S)
+
+
+# --------------------------------------------------------------------------------------------- textos (por calibrar)
+
+RE_FILTRO_RELEVANTES = r"^\s*(más relevantes|most relevant|los más relevantes)\s*$"
+RE_FILTRO_TODOS = r"^\s*(todos los comentarios|all comments|más recientes|newest)\s*$"
+RE_VER_MAS = r"^\s*(ver más comentarios|view more comments|ver comentarios anteriores|view previous comments)\s*$"
+RE_RESPONDER = r"^\s*(responder|reply)\s*$"
+RE_VER_RESPUESTAS = r"(ver( las)? \d+ respuestas?|ver 1 respuesta|view (all )?\d+ repl(y|ies)|respuestas|replies)"
+RE_BOTON_ACEPTAR = r"^\s*(aceptar|accept)\s*$"  # nunca «Bloquear» / «Eliminar»
+MARCAS_PROPIO = ("enviaste", "you sent", "tú enviaste")
+
+# Comentario o publicación que ya no está (§3.4).
+NO_DISPONIBLE = (
+    "este contenido no está disponible", "this content isn't available", "este comentario se eliminó",
+    "comentario eliminado", "this comment has been deleted", "los comentarios están desactivados",
+    "comments are turned off", "se desactivaron los comentarios",
+)
+
+# Chat en el que no se puede escribir (§3.3 paso 5) → `cerrado`.
+CHAT_CERRADO = (
+    "no puedes enviar mensajes a esta cuenta", "you can't message this account", "esta persona no está disponible",
+    "this person isn't available", "no puedes responder a esta conversación", "you can't reply to this conversation",
+    "no está disponible en messenger", "isn't available on messenger",
+)
+
+# Avisos bajo NUESTRO mensaje (§3.3, como AVISOS_CHAT de TikTok). Clase → frases (minúsculas).
+AVISOS_CHAT: dict[str, tuple[str, ...]] = {
+    "cerrado": ("no puede recibir", "can't receive", "no está disponible", "isn't available",
+                "no acepta mensajes", "not accepting messages"),
+    "demasiado_rapido": ("vas demasiado rápido", "estás yendo demasiado rápido", "going too fast",
+                         "limitamos la frecuencia", "we limit how often"),
+    "restringido": ("no puedes enviar mensajes durante", "you can't send messages for", "bloqueado temporalmente",
+                    "temporarily blocked", "se ha bloqueado temporalmente"),
+    "contenido": ("incluye contenido que otras personas denunciaron", "contains content that others have reported",
+                  "enlace bloqueado", "link is blocked", "infringe nuestras normas comunitarias"),
+}
+# Marcas de «no se envió» genéricas: si solo hay esto, el aviso es desconocido (se para, D67).
+NO_ENVIADO = ("no se envió", "no se pudo enviar", "not sent", "failed to send", "couldn't send")
+
+# Avisos del vigía (§4): solo dentro de ZONAS DE AVISO. Español e inglés. Clase → frases (minúsculas).
+AVISOS: dict[str, tuple[str, ...]] = {
+    "verificacion": ("confirma tu identidad", "verifica que eres tú", "introduce el código", "sube una foto tuya",
+                     "confirm your identity", "confirm it's you", "enter the code", "upload a photo of yourself"),
+    "suspendida": ("hemos suspendido tu cuenta", "tu cuenta está inhabilitada", "we suspended your account",
+                   "your account has been disabled", "your account is disabled"),
+    "demasiado_rapido": ("estás yendo demasiado rápido", "vas demasiado rápido", "estás comentando demasiado rápido",
+                         "limitamos la frecuencia", "you're going too fast", "you’re going too fast",
+                         "we limit how often", "commenting too fast"),
+    "restringido": ("se ha bloqueado temporalmente", "bloqueado temporalmente", "no puedes enviar mensajes durante",
+                    "you're temporarily blocked", "you’re temporarily blocked", "you can't send messages for",
+                    "parece que es spam", "looks like spam", "se marcó como spam", "marked as spam"),
+}
+
+RUTAS_VERIFICACION = ("/checkpoint", "two_step_verification", "/recover/", "/two_factor")
+RUTAS_SIN_SESION = ("/login", "/login.php")
+MARCAS_CAPTCHA = ("captcha", "arkoselabs", "recaptcha", "hcaptcha")
+
+# Ventanas (role=dialog / aria-modal) que NO paran al bot: por el PRINCIPIO de su aria-label (minúsculas), o por el
+# final en DIALOGOS_CONOCIDOS_FIN. El bot nunca las cierra ni pulsa nada en ellas (salvo las de CERRABLES).
+DIALOGOS_CONOCIDOS = (
+    "publicación de", "post de", "comentarios", "comments", "notificaciones", "notifications",
+    "menú", "menu", "permitir cookies", "allow the use of cookies",
+)
+DIALOGOS_CONOCIDOS_FIN = ("'s post", "’s post")
+CERRABLES: dict[str, str] = {
+    # aria-label del diálogo (minúsculas, principio) → texto exacto del botón que lo cierra sin aceptar nada.
+    "activar notificaciones": "Ahora no",
+    "turn on notifications": "Not now",
+}

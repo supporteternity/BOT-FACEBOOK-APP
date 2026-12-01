@@ -4,6 +4,7 @@
 - `trabajar`: el proceso de la cola (bot.trabajador.bucle).
 - `migrar`: prepara la carpeta de datos y la base, y sale.
 - `clave-soporte`: crea o cambia la clave de soporte.
+- `agente`: el agente del perfil, en la computadora del cliente (bot.agente.bucle; DISENO-PERFIL.md §2.7).
 """
 
 from __future__ import annotations
@@ -33,7 +34,13 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("trabajar", help="Arranca el proceso que atiende la cola de comentarios y mensajes")
     sub.add_parser("migrar", help="Crea la carpeta de datos y la base (o la pone al día) y sale")
     sub.add_parser("clave-soporte", help="Crea o cambia la clave de soporte")
+    sub.add_parser("agente", help="Arranca el agente del perfil (en la computadora del cliente, con Chrome)")
     args = parser.parse_args(argv)
+
+    if args.orden == "agente":
+        from bot.agente.bucle import main as agente
+
+        return agente()
 
     if args.orden == "clave-soporte":
         return crear_clave_soporte()

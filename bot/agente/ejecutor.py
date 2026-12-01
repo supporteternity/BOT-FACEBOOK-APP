@@ -1,0 +1,267 @@
+"""Ejecutor: hace UN trabajo en Facebook con las pantallas y devuelve los datos del resultado (`ok`) o lanza.
+
+Lo usa el bucle del agente (bucle.py), que es quien convierte excepciones en resultados según conste en el diario si
+se pulsó Intro. Aquí solo se valida lo que manda el VPS (dato no fiable: ids con su formato, textos con tope, URLs
+solo de www.facebook.com) y se llama a la pantalla que toca. Importa Playwright solo al abrir el navegador.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from bot.agente import carpeta_datos, sesion
+from bot.agente.pantallas import AntesDeEnviar, NoDisponible
+from bot.agente.selectores import es_de_facebook, url_publicacion
+from bot.agente.trabajos import MAX_TEXTO, Trabajo, ok
+
+log = logging.getLogger("bot.agente.ejecutor")
+
+RE_NUMERO = re.compile(r"\d{1,25}")
+RE_ALIAS = re.compile(r"[A-Za-z0-9.\-_]{1,80}")
+ARCHIVO_BANDEJA = "bandeja.json"
+
+
+class DatosNoValidos(AntesDeEnviar):
+    """Lo que mandó el VPS no tiene el formato esperado: no se toca Facebook."""
+
+
+class NoEmpezado(Exception):
+    """El trabajo no se puede empezar ahora (→ `no_empezado`). No se ha tocado Facebook."""
+
+
+class SesionAbierta(NoEmpezado):
+    """La ventana de inicio de sesión está abierta: no se puede usar el perfil de Chrome."""
+
+
+def _numero(datos: dict, clave: str = "numero", obligatorio: bool = True) -> str | None:
+    v = datos.get(clave)
+    if v is None and not obligatorio:
+        return None
+    v = str(v or "").removeprefix("perfil:")
+    if not RE_NUMERO.fullmatch(v):
+        raise DatosNoValidos(f"«{clave}» no es un número de Facebook")
+    return v
+
+
+def _texto(datos: dict, clave: str = "texto") -> str:
+    v = datos.get(clave)
+    if not isinstance(v, str) or not v.strip() or len(v) > MAX_TEXTO:
+        raise DatosNoValidos(f"«{clave}» vacío o demasiado largo")
+    return v
+
+
+def _url_post(datos: dict) -> str:
+    url = datos.get("url")
+    if url:
+        if not isinstance(url, str) or not es_de_facebook(url):
+            raise DatosNoValidos("«url» no es una dirección de www.facebook.com")
+        return url
+    return url_publicacion(_numero(datos, "post_id"))
+
+
+def _marca(datos: dict) -> str:
+    v = datos.get("marca") or ""
+    if not isinstance(v, str) or len(v) > 300:
+        raise DatosNoValidos("«marca» no válida")
+    return v.strip()
+
+
+def _alias(datos: dict, clave: str = "cuenta_alias") -> str:
+    v = str(datos.get(clave) or "").lstrip("@")
+    return v if RE_ALIAS.fullmatch(v) else ""
+
+
+class Ejecutor:
+    """Abre el navegador cuando hace falta y reparte cada trabajo a su pantalla."""
+
+    def __init__(self, abrir_pantallas: Callable[[], Any] | None = None, carpeta: Path | None = None):
+        self._abrir_pantallas = abrir_pantallas or _pantallas_reales
+        self.carpeta = carpeta or carpeta_datos(crear=True)
+        self.pantallas = None
+        self.cuenta_id = ""  # la que dice el VPS (latido o datos del trabajo)
+        self.ultima_cuenta: str | None = None  # c_user visto la última vez (va en el latido)
+        self.sesion_abierta = False
+
+    # ------------------------------------------------------------ navegador
+
+    def _p(self):
+        if self.sesion_abierta and sesion.ventana_abierta():
+            raise SesionAbierta("La ventana de inicio de sesión está abierta")
+        self.sesion_abierta = False
+        if self.pantallas is None:
+            self.pantallas = self._abrir_pantallas()
+        self.pantallas.cuenta_id = self.cuenta_id
+        return self.pantallas
+
+    def cerrar(self) -> None:
+        if self.pantallas is not None:
+            try:
+                self.pantallas.nav.cerrar()
+            except Exception as e:  # noqa: BLE001
+                log.warning("No se pudo cerrar el navegador: %s", e)
+            self.pantallas = None
+
+    def tras_trabajo(self) -> None:
+        if self.pantallas is not None:
+            try:
+                self.ultima_cuenta = self.pantallas.c_user()
+            except Exception as e:  # noqa: BLE001 — solo es para el latido
+                log.debug("No se pudo leer la cuenta con sesión: %s", e)
+
+    def en_blanco(self) -> None:
+        if self.pantallas is not None:
+            try:
+                self.pantallas.en_blanco()
+            except BaseException as e:  # noqa: BLE001 — también NavegadorCerrado: solo es dejarlo en blanco
+                log.info("No se pudo dejar el navegador en blanco: %s", e)
+
+    # ------------------------------------------------------------ bandeja (archivo local, solo resúmenes)
+
+    def _recuerdo(self) -> dict:
+        try:
+            datos = json.loads((self.carpeta / ARCHIVO_BANDEJA).read_text(encoding="utf-8"))
+            return datos if isinstance(datos, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _guardar_recuerdo(self, recuerdo: dict) -> None:
+        archivo = self.carpeta / ARCHIVO_BANDEJA
+        tmp = archivo.with_suffix(".tmp")
+        tmp.write_text(json.dumps(recuerdo), encoding="utf-8")
+        os.replace(tmp, archivo)
+
+    # ------------------------------------------------------------ trabajos
+
+    def hacer(self, t: Trabajo, antes_de_pulsar: Callable[[], None]) -> dict:
+        d = t.datos
+        if isinstance(d.get("cuenta_id"), str) and RE_NUMERO.fullmatch(d["cuenta_id"]):
+            self.cuenta_id = d["cuenta_id"]
+        metodo = getattr(self, "_" + t.tipo, None)
+        if metodo is None:
+            raise DatosNoValidos(f"Tipo de trabajo desconocido: {t.tipo!r}")
+        return metodo(t, antes_de_pulsar)
+
+    def _destinatario(self, d: dict) -> str:
+        numero = _numero(d, obligatorio=False)
+        if numero:
+            return numero
+        alias = str(d.get("alias") or "").lstrip("@")
+        if not RE_ALIAS.fullmatch(alias):
+            raise DatosNoValidos("Falta «numero» (o «alias») de la persona")
+        return self._p().numero_de(alias)
+
+    def _enviar(self, t: Trabajo, antes_de_pulsar, marca: str) -> dict:
+        numero = self._destinatario(t.datos)
+        texto = _texto(t.datos)
+        envio = self._p().enviar(numero, texto, marca, antes_de_pulsar, _alias(t.datos, "alias"))
+        if envio.estado in ("enviado", "ya_estaba"):
+            return ok(recipient_id=f"perfil:{numero}", message_id=envio.firma, ya_estaba=envio.estado == "ya_estaba")
+        if envio.estado == "cerrado":
+            return {"error": "cerrado"}
+        return {"error": "tras_enviar", "detalle": envio.detalle or "no se pudo confirmar"}
+
+    def _enviar_dm(self, t: Trabajo, antes_de_pulsar) -> dict:
+        marca = _marca(t.datos)
+        if not marca:
+            raise DatosNoValidos("Un DM de un comentario necesita «marca» (utm_content de la publicación)")
+        return self._enviar(t, antes_de_pulsar, marca)
+
+    def _enviar_mensaje(self, t: Trabajo, antes_de_pulsar) -> dict:
+        return self._enviar(t, antes_de_pulsar, _marca(t.datos))
+
+    def _dm_ya_enviado(self, t: Trabajo, _antes) -> dict:
+        numero = self._destinatario(t.datos)
+        return ok(enviado=self._p().dm_ya_enviado(numero, _marca(t.datos), _alias(t.datos, "alias")))
+
+    def _responder(self, t: Trabajo, antes_de_pulsar) -> dict:
+        cid = _numero(t.datos, "comentario_id")
+        url = _url_post(t.datos)
+        estado, nuevo = self._p().responder(url, cid, _texto(t.datos), antes_de_pulsar, _alias(t.datos))
+        if estado == "ok":
+            return ok(respuesta_id=nuevo)
+        return {"error": "tras_enviar", "detalle": "no se pudo confirmar la respuesta"}
+
+    def _ya_respondido(self, t: Trabajo, _antes) -> dict:
+        cid = _numero(t.datos, "comentario_id")
+        return ok(respondido=self._p().ya_respondido(_url_post(t.datos), cid, _alias(t.datos)))
+
+    def _leer_comentarios(self, t: Trabajo, _antes) -> dict:
+        post_id = _numero(t.datos, "post_id")
+        conocidos = t.datos.get("conocidos") or []
+        if not isinstance(conocidos, list):
+            raise DatosNoValidos("«conocidos» no es una lista")
+        conocidos = {str(c).rsplit("_", 1)[-1] for c in conocidos[:5000]}
+        datos = self._p().leer_comentarios(_url_post(t.datos), conocidos, bool(t.datos.get("completo")))
+        return ok(post_id=post_id, **datos)
+
+    def _leer_publicaciones(self, t: Trabajo, _antes) -> dict:
+        cuenta = _numero(t.datos, "cuenta_id", obligatorio=False) or self.cuenta_id or self._p().c_user()
+        if not cuenta or not RE_NUMERO.fullmatch(cuenta):
+            raise DatosNoValidos("No se sabe el número de la cuenta del perfil")
+        return ok(publicaciones=self._p().leer_publicaciones(cuenta, t.datos.get("reels", True) is not False))
+
+    def _leer_notificaciones(self, t: Trabajo, _antes) -> dict:
+        return ok(publicaciones=self._p().leer_notificaciones())
+
+    def _leer_bandeja(self, t: Trabajo, _antes) -> dict:
+        crudas = t.datos.get("firmas") or {}
+        if not isinstance(crudas, dict):
+            raise DatosNoValidos("«firmas» no es un objeto")
+        firmas = {str(k).removeprefix("perfil:"): v for k, v in crudas.items()
+                  if isinstance(v, str) and RE_NUMERO.fullmatch(str(k).removeprefix("perfil:"))}
+        max_chats = t.datos.get("max_chats", 15)
+        max_chats = max_chats if isinstance(max_chats, int) and 1 <= max_chats <= 50 else 15
+        recuerdo = self._recuerdo()
+        try:
+            datos = self._p().leer_bandeja(firmas, recuerdo, max_chats)
+        finally:
+            self._guardar_recuerdo(recuerdo)
+        return ok(**datos)
+
+    def _comprobar_sesion(self, t: Trabajo, _antes) -> dict:
+        cuenta = self._p().cuenta_en_sesion()
+        self.ultima_cuenta = cuenta
+        return ok(cuenta_id=cuenta, sesion=cuenta is not None)
+
+    def _autoprueba(self, t: Trabajo, _antes) -> dict:
+        bien, fallos = self._p().autoprueba()
+        return ok(correcta=bien, fallos=fallos)
+
+    def _abrir_sesion(self, t: Trabajo, _antes) -> dict:
+        self.cerrar()  # el perfil de Chrome no se puede abrir dos veces
+        sesion.abrir_ventana()
+        self.sesion_abierta = True
+        return ok(ventana=True)
+
+    def _cerrar_sesion(self, t: Trabajo, _antes) -> dict:
+        cerrada = sesion.cerrar_ventana()
+        self.sesion_abierta = False
+        return ok(cerrada=cerrada)
+
+    def _actualizar(self, t: Trabajo, _antes) -> dict:
+        try:
+            from bot.agente import actualizar  # fase P4 (otro archivo, otro dueño)
+        except ImportError:
+            actualizar = None
+        hacer = getattr(actualizar, "desde_trabajo", None)
+        if hacer is None:
+            raise NoEmpezado("Esta versión del agente aún no sabe actualizarse desde el panel")
+        self.cerrar()
+        return hacer(t.datos)
+
+
+def _pantallas_reales():  # pragma: no cover — abre Chrome de verdad
+    from bot.agente.navegador import Navegador, abrir_con_espera
+    from bot.agente.pantallas.facebook import PantallasFacebook
+
+    nav = abrir_con_espera(Navegador(visible=True, minimizada=True), espera_perfil_s=30)
+    return PantallasFacebook(nav)
+
+
+__all__ = ["DatosNoValidos", "Ejecutor", "NoDisponible", "NoEmpezado", "SesionAbierta"]

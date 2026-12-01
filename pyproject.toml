@@ -19,6 +19,10 @@ dev = [
     "aiosmtpd>=1.4.6",
     "trustme>=1.2.1",
 ]
+# Solo la computadora del perfil (python -m bot agente): Chrome con Playwright. El VPS no lo instala.
+perfil = [
+    "playwright>=1.50",
+]
 
 [tool.uv]
 package = false

@@ -28,7 +28,7 @@ OK = (200, {"id": "respuesta_1"})
 
 class GraphFalso:
     """`poner(clave, r1, r2, …)`: respuestas en orden (la última se repite). Claves: dm, mensaje, respuesta, like,
-    me, suscribir, suscribir_app. Una respuesta es (status, json), (status, "texto crudo") o una excepción de httpx."""
+    me, suscribir, suscribir_app, cuentas (/me/accounts), oauth (/oauth/access_token). Una respuesta es (status, json), (status, "texto crudo") o una excepción de httpx."""
 
     def __init__(self):
         self.llamadas: list[dict] = []
@@ -47,6 +47,10 @@ class GraphFalso:
             return "comprobar" if request.method == "GET" else "respuesta"
         if ruta.endswith("/likes"):
             return "like"
+        if ruta.endswith("/me/accounts"):
+            return "cuentas"
+        if ruta.endswith("/oauth/access_token"):
+            return "oauth"
         if ruta.endswith("/me"):
             return "me"
         if ruta.endswith("/subscribed_apps"):

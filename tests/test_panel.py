@@ -433,7 +433,7 @@ def test_ajustes_cambiar_el_modo_de_prueba_queda_apuntado(cliente, conn):
 
 
 def test_conexion_y_publicaciones_esqueleto(cliente, conn):
-    assert "Sin conectar" in cliente.get("/conexion").text
+    assert "Conecta tu Página en 3 pasos" in cliente.get("/conexion").text  # sin Página: los pasos para conectarla
     config.guardar_secretos({"META_PAGE_ID": "111222333", "META_PAGE_TOKEN": "EAAGsecretodelapagina9876"})
     with conn:
         conn.execute("INSERT INTO avisos_meta (recibido_en, campo, resumen, firma_ok) VALUES (?, 'feed', 'comentario', 1)",

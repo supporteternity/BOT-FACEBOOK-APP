@@ -920,3 +920,20 @@ html.con-js #form-correo.plegado { display: none; }
 .pc-sha { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; }
 .codigo-vinculo { font-size: 1.5rem; letter-spacing: .08em; overflow-wrap: anywhere; }
 .captura-perfil img { display: block; max-width: 100%; height: auto; margin-top: var(--e2); border: 1px solid var(--borde); border-radius: 10px; }
+
+/* Conexión: «Conectar con Facebook» (CONTRATOS §7.1) */
+.pasos-conectar { margin-top: var(--e4); }
+#t-conectar-sec > .boton-grande, .aviso .boton-grande { margin-top: var(--e2); }
+#t-conectar-sec > .ayuda { margin-top: var(--e4); }
+.lista-paginas { list-style: none; margin: var(--e4) 0 0; padding: 0; display: grid; gap: var(--e3); }
+.tarjeta-pagina { display: flex; flex-wrap: wrap; gap: var(--e3); align-items: center; justify-content: space-between;
+                  border: 1px solid var(--borde); border-radius: 14px; padding: var(--e3) var(--e4); }
+.tarjeta-pagina > div { min-width: 0; flex: 1 1 220px; overflow-wrap: anywhere; }
+.plegable > summary { display: flex; align-items: center; gap: var(--e2); cursor: pointer; list-style: none; }
+.plegable > summary::-webkit-details-marker { display: none; }
+.plegable > summary h2 { margin: 0; }
+.plegable > summary::after { content: ""; margin-left: auto; width: 8px; height: 8px; border-right: 2px solid; border-bottom: 2px solid;
+                             transform: rotate(45deg); transition: transform var(--rapido); flex: none; }
+.plegable[open] > summary::after { transform: rotate(-135deg); }
+.plegable[open] > summary { margin-bottom: var(--e3); }
+.plegable h3 { margin-top: var(--e6); }

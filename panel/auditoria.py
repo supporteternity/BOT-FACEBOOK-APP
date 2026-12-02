@@ -49,6 +49,8 @@ ACCIONES: list[tuple[re.Pattern, str]] = [(re.compile(p), n) for p, n in (
     (r"^/conexion$", "Guardar la conexión con la Página"),
     (r"^/conexion/comprobar$", "Comprobar el token de la Página"),
     (r"^/conexion/suscribir$", "Suscribir la Página al webhook"),
+    (r"^/conexion/token-usuario$", "Buscar las Páginas con un token de usuario"),
+    (r"^/conexion/facebook/usar$", "Conectar una Página con «Conectar con Facebook»"),
     (r"^/publicaciones/(.+)/activa$", "Activar o desactivar una publicación"),
     (r"^/leads/persona/(.+)/devolver$", "Lead: que la atienda el bot"),
     (r"^/leads/persona/(.+)/atendida$", "Lead: ya le contesté"),

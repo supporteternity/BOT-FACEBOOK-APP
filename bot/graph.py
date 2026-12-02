@@ -340,6 +340,91 @@ def suscribir_app(app_id: str, app_secret: str, callback_url: str, verify_token:
     return datos
 
 
+# ---------------------------------------------------------------- «Conectar con Facebook» (CONTRATOS §7.1)
+
+# Lo que el bot necesita de la Página (README §2). pages_show_list: ver las Páginas para elegir la del cliente.
+PERMISOS = ("pages_show_list", "pages_messaging", "pages_manage_metadata", "pages_read_engagement",
+            "pages_manage_engagement")
+# Tareas de la Página que hacen falta para contestar comentarios y mensajes (nueva experiencia de Páginas: la persona
+# necesita «acceso a Facebook con control total», o al menos estas tareas).
+TAREAS_NECESARIAS = ("MESSAGING", "MODERATE")
+DIALOGO = "https://www.facebook.com"
+
+
+def _token_valido(token: str) -> bool:
+    return bool(token) and token.isascii() and token.isprintable() and not any(c.isspace() for c in token)
+
+
+def url_dialogo(app_id: str, redirect_uri: str, state: str, version: str = VERSION_POR_DEFECTO) -> str:
+    """El diálogo de inicio de sesión de Facebook, que pide los PERMISOS y vuelve a `redirect_uri` con ?code&state."""
+    if not str(app_id).isdigit():
+        raise SinSecretos("META_APP_ID no es un id de app válido (solo números)")
+    consulta = httpx.QueryParams({"client_id": app_id, "redirect_uri": redirect_uri, "state": state,
+                                  "response_type": "code", "scope": ",".join(PERMISOS)})
+    return f"{DIALOGO}/{version}/dialog/oauth?{consulta}"
+
+
+def _oauth(app_id: str, app_secret: str, params: dict, version: str, transport, timeout: float) -> str:
+    """GET /oauth/access_token → access_token. El secreto y los tokens nunca salen en un error."""
+    if not app_id or not str(app_id).isdigit() or len(str(app_id)) > 30:
+        raise SinSecretos("META_APP_ID no es un id de app válido (solo números)")
+    if not _token_valido(app_secret or ""):
+        raise SinSecretos("META_APP_SECRET vacío o no válido")
+    ocultar = [app_secret, *(v for v in params.values() if isinstance(v, str) and len(v) > 20)]
+    with Graph(str(app_id), f"{app_id}|{app_secret}", version, transport=transport, timeout=timeout) as g:
+        try:
+            datos = g._llamar("GET", "/oauth/access_token",
+                              params={"client_id": app_id, "client_secret": app_secret, **params})
+        except (GraphError, ErrorRed) as e:
+            for s in ocultar:
+                e.mensaje = e.mensaje.replace(s, "***")
+            e.args = (e.mensaje,)
+            raise
+    token = datos.get("access_token")
+    if not isinstance(token, str) or not _token_valido(token):
+        raise ErrorRed("Meta no devolvió el token", quiza_enviado=False)
+    return token
+
+
+def token_por_codigo(app_id: str, app_secret: str, redirect_uri: str, codigo: str,
+                     version: str = VERSION_POR_DEFECTO, transport: httpx.BaseTransport | None = None,
+                     timeout: float = 20.0) -> str:
+    """El `code` que trae la vuelta del diálogo → token de usuario (de corta duración)."""
+    return _oauth(app_id, app_secret, {"redirect_uri": redirect_uri, "code": codigo}, version, transport, timeout)
+
+
+def token_largo(app_id: str, app_secret: str, token_usuario: str, version: str = VERSION_POR_DEFECTO,
+                transport: httpx.BaseTransport | None = None, timeout: float = 20.0) -> str:
+    """Token de usuario → el de larga duración (~60 días). Los tokens de Página que se sacan con él no caducan."""
+    if not _token_valido(token_usuario):
+        raise SinSecretos("El token pegado no es válido (sin espacios ni caracteres raros)")
+    return _oauth(app_id, app_secret, {"grant_type": "fb_exchange_token", "fb_exchange_token": token_usuario},
+                  version, transport, timeout)
+
+
+def paginas_del_usuario(token_usuario: str, version: str = VERSION_POR_DEFECTO,
+                        transport: httpx.BaseTransport | None = None, timeout: float = 20.0) -> list[dict]:
+    """GET /me/accounts: las Páginas que administra la persona, con su token. Cada una: id, nombre, categoría,
+    token y las tareas que le faltan (de TAREAS_NECESARIAS). Las Páginas de creador salen igual que las demás."""
+    if not _token_valido(token_usuario):
+        raise SinSecretos("El token pegado no es válido (sin espacios ni caracteres raros)")
+    with Graph("me", token_usuario, version, transport=transport, timeout=timeout) as g:
+        datos = g._llamar("GET", "/me/accounts",
+                          params={"fields": "id,name,category,access_token,tasks", "limit": "100"})
+    paginas = []
+    for p in datos.get("data") or []:
+        if not isinstance(p, dict):
+            continue
+        ident, token = str(p.get("id") or ""), p.get("access_token")
+        if not _ID.match(ident) or not ident.isdigit() or not isinstance(token, str) or not _token_valido(token):
+            continue
+        tareas = p.get("tasks") if isinstance(p.get("tasks"), list) else None
+        faltan = [t for t in TAREAS_NECESARIAS if t not in tareas] if tareas is not None else []
+        paginas.append({"id": ident, "nombre": str(p.get("name") or "")[:200] or ident,
+                        "categoria": str(p.get("category") or "")[:100], "token": token, "faltan": faltan})
+    return paginas
+
+
 def desde_entorno(transport: httpx.BaseTransport | None = None) -> Graph:
     """Graph con META_PAGE_ID, META_PAGE_TOKEN y GRAPH_VERSION de los secretos (`config.cargar_secretos()`).
     Lanza `SinSecretos` si falta alguno."""

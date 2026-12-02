@@ -6,7 +6,7 @@
 <div class="encabezado">
   <div>
     <h1>Conexión con la Página</h1>
-    <p>La Página de Facebook con la que el bot contesta a los comentarios, y los datos de la app de Meta. Lo configura soporte.</p>
+    <p>La Página de Facebook con la que el bot contesta a los comentarios. Sirve también una Página de creador.</p>
   </div>
 </div>
 
@@ -18,9 +18,48 @@
 {% endif %}
 {% if modo == 'token_invalido' %}
 <div class="aviso aviso-rojo">{{ c.icono('alerta') }}<div><h2>El bot está parado: Meta dice que el token no vale</h2>
-  <p>Genera un token nuevo de la Página en la app de Meta y pégalo abajo, en «Token de la Página». Al guardarlo se comprueba y, si funciona, el bot sigue solo.</p></div></div>
+  <p>Pulsa «Conectar con Facebook», entra con tu usuario y elige otra vez la Página. Si funciona, el bot sigue solo.</p>
+  {% if app_lista %}<a class="boton boton-grande" href="/conexion/facebook">{{ c.icono('conexion') }}<span>Conectar con Facebook</span></a>{% endif %}</div></div>
 {% endif %}
 
+{% if elegir %}
+<section class="tarjeta" id="t-elegir-sec" aria-labelledby="t-elegir">
+  <h2 id="t-elegir">Elige la Página del bot</h2>
+  <p class="tenue">Estas son las Páginas que administra tu usuario. Elige con la que tiene que trabajar el bot.</p>
+  <ul class="lista-paginas" role="list">
+    {% for p in elegir %}
+    <li class="tarjeta-pagina">
+      <div>
+        <strong>{{ p.nombre }}</strong>
+        <p class="tenue pequena">{{ p.categoria or 'Página' }} · {{ p.id }}</p>
+        {% if p.faltan %}<p class="texto-error pequena">{{ c.icono('alerta') }}<span>A tu usuario le faltan permisos en esta Página ({{ p.faltan | join(', ') }}). Dale «control total» en la Página › Configuración › Acceso a la Página.</span></p>{% endif %}
+      </div>
+      <form method="post" action="/conexion/facebook/usar">
+        <input type="hidden" name="s" value="{{ elegir_s }}"><input type="hidden" name="page_id" value="{{ p.id }}">
+        <button data-ocupado="Conectando…">{{ c.icono('check') }}<span>Usar esta Página</span></button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% elif not conectada %}
+<section class="tarjeta" id="t-conectar-sec" aria-labelledby="t-conectar">
+  <h2 id="t-conectar">Conecta tu Página en 3 pasos</h2>
+  <ol class="pasos pasos-conectar">
+    <li>Pulsa <strong>«Conectar con Facebook»</strong> y entra con <strong>tu usuario personal</strong> de Facebook, el que administra la Página. No cambies a la Página antes.</li>
+    <li>Acepta los permisos que pide y <strong>deja marcada tu Página</strong> (si te pregunta cuáles).</li>
+    <li>De vuelta aquí, <strong>elige tu Página</strong>. El bot hace el resto solo: guarda la conexión, la comprueba y se suscribe a los comentarios y los mensajes.</li>
+  </ol>
+  {% if app_lista %}
+  <a class="boton boton-grande" href="/conexion/facebook">{{ c.icono('conexion') }}<span>Conectar con Facebook</span></a>
+  {% else %}
+  <p class="aviso aviso-ambar">{{ c.icono('alerta') }}<span>Antes, soporte tiene que poner una vez los datos de la app de Meta (App ID y clave secreta) en «Otras formas de conectar», abajo.</span></p>
+  {% endif %}
+  <p class="ayuda"><strong>¿Tu Página es de creador?</strong> Funciona igual. Tu usuario necesita «acceso a Facebook con control total» en la Página (Página › Configuración › Acceso a la Página).</p>
+</section>
+{% endif %}
+
+{% if conectada %}
 <section class="tarjeta" aria-labelledby="t-pagina">
   <h2 id="t-pagina">
     {% if conectada %}<span class="etiqueta tono-verde">Conectada</span> <span>Página {{ page_id }}</span>
@@ -38,14 +77,20 @@
   <div class="conexion-botones">
     <form method="post" action="/conexion/comprobar"><button class="secundario" data-ocupado="Comprobando…">{{ c.icono('check') }}<span>Comprobar token</span></button></form>
     <form method="post" action="/conexion/suscribir"><button class="secundario" data-ocupado="Suscribiendo…">{{ c.icono('conexion') }}<span>Suscribir la Página al webhook</span></button></form>
+    {% if app_lista %}<a class="boton boton-secundario" href="/conexion/facebook">{{ c.icono('externo') }}<span>Volver a conectar o cambiar de Página</span></a>{% endif %}
   </div>
-  {% else %}
-  <p class="tenue">El bot todavía no tiene ninguna Página. No hace nada hasta que se guarden abajo el Page ID y el token de la Página.</p>
   {% endif %}
 </section>
+{% endif %}
 
-<section class="tarjeta" aria-labelledby="t-webhook">
-  <h2 id="t-webhook">Datos para la app de Meta</h2>
+<details class="tarjeta plegable"{% if not app_lista %} open{% endif %}>
+<summary><h2 id="t-webhook">Datos para la app de Meta <span class="tenue pequena">(lo hace soporte)</span></h2></summary>
+<section aria-labelledby="t-webhook">
+  <div class="campo">
+    <p class="etiqueta-campo"><strong>URI de redireccionamiento de OAuth válido</strong></p>
+    <div class="copiar-campo"><code>{{ redirect_uri }}</code></div>
+    <p class="ayuda">En la app de Meta › Inicio de sesión con Facebook › Configuración. Sin ella no funciona «Conectar con Facebook».{% if not dominio %} Es la dirección del panel en esta computadora: ábrelo siempre con la misma (no mezcles «localhost» y «127.0.0.1»).{% endif %}</p>
+  </div>
   <p class="tenue">En la app de Meta: Webhooks › Página › «Editar suscripción». Copia estos dos datos y suscribe los campos <code>feed</code> y <code>messages</code>.</p>
   <div class="campo">
     <p class="etiqueta-campo"><strong>URL de devolución de llamada (callback)</strong></p>
@@ -85,9 +130,21 @@
     {% endif %}
   </div>
 </section>
+</details>
 
-<form method="post" action="/conexion" class="tarjeta ajustes" aria-labelledby="t-datos" autocomplete="off" data-vigilar>
-  <h2 id="t-datos">{{ 'Cambiar los datos de la Página' if conectada else 'Conectar la Página' }}</h2>
+<details class="tarjeta plegable"{% if not app_lista %} open{% endif %}>
+<summary><h2 id="t-otras">Otras formas de conectar <span class="tenue pequena">(soporte)</span></h2></summary>
+<form method="post" action="/conexion/token-usuario" class="ajustes" autocomplete="off">
+  <div class="campo">
+    <label for="token-usuario">Token de usuario (sin el diálogo)</label>
+    <input id="token-usuario" name="token" type="password" autocomplete="new-password" spellcheck="false" placeholder="Pega un token de usuario con los permisos de la app">
+    <p class="ayuda">Del Explorador de la Graph API, con tu app y los permisos {{ 'pages_show_list, pages_messaging, pages_manage_metadata, pages_read_engagement y pages_manage_engagement' }}. El bot lo cambia por uno de larga duración y te enseña tus Páginas para elegir.</p>
+  </div>
+  <button class="secundario" data-ocupado="Buscando Páginas…">{{ c.icono('check') }}<span>Ver mis Páginas</span></button>
+</form>
+
+<form method="post" action="/conexion" class="ajustes" aria-labelledby="t-datos" autocomplete="off" data-vigilar>
+  <h3 id="t-datos">Datos de la app y de la Página a mano</h3>
   <p class="tenue">Lo que dejes vacío no se cambia. Los tokens y la clave secreta nunca se enseñan enteros.</p>
   <div class="campo">
     <label for="page-id">Page ID</label>
@@ -118,6 +175,7 @@
     <button data-ocupado="Guardando…">{{ c.icono('check') }}<span>Guardar</span></button>
   </div>
 </form>
+</details>
 
 <div class="tarjeta tarjeta-tabla">
   <div class="tabla-cabeza"><h2>Últimos avisos de Meta</h2><p class="tenue pequena">Los 20 últimos que llegaron al webhook (se guardan 7 días).</p></div>

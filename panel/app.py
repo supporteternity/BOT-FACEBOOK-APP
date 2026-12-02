@@ -65,7 +65,9 @@ NOMBRES_LOCALES = {"127.0.0.1", "localhost", "::1"}
 PROXIES_CONFIABLES = {"127.0.0.1", "::1"}
 METODOS_SIN_CAMBIOS = {"GET", "HEAD", "OPTIONS"}
 # Rutas públicas (CONTRATOS §7): sin login ni comprobación de origen. /webhook tampoco se apunta en la auditoría.
-RUTAS_PUBLICAS = ("/webhook", "/privacidad", "/terminos", "/borrado-datos", "/salud")
+# /conexion/facebook/vuelta: la vuelta del diálogo de Facebook (CONTRATOS §7.1). La cookie es SameSite=strict y
+# no llega desde facebook.com; la protege el `state` de un solo uso.
+RUTAS_PUBLICAS = ("/webhook", "/privacidad", "/terminos", "/borrado-datos", "/salud", "/conexion/facebook/vuelta")
 FALLOS_ANTES_DE_ESPERAR = 5  # contraseñas falsas seguidas (de un usuario) antes de hacer esperar
 # Desde una misma IP: más margen (una oficina con varias personas sale por la misma IP), pero con tope.
 FALLOS_IP_ANTES_DE_ESPERAR = 20
@@ -928,7 +930,8 @@ def crear_app() -> FastAPI:
             conectada = pagina_conectada()
             primeros = [{"hecho": conectada,
                          "texto": "Página de Facebook conectada" if conectada else "Conecta la Página de Facebook",
-                         "enlace": "/conexion", "boton": "Ir a Conexión", "opcional": False}]
+                         "enlace": "/conexion", "boton": "Ir a Conexión" if conectada else "Conectar con Facebook",
+                         "opcional": False}]
         pasos = [*primeros,
                  {"hecho": correo, "texto": "Correo de alertas configurado" if correo else
                   "Falta configurar el correo de alertas",
@@ -1077,6 +1080,8 @@ def crear_app() -> FastAPI:
                  "legales": [(n, f"{base}{r}") for n, r in (("Privacidad", "/privacidad"), ("Términos", "/terminos"),
                                                            ("Borrado de datos", "/borrado-datos"))] if base else [],
                  "avisos": avisos, "token": ultimo_token(conn, ahora()), "modo": modo,
+                 "app_lista": bool(secretos.get("META_APP_ID") and secretos.get("META_APP_SECRET")),
+                 "redirect_uri": uri_vuelta(request), "elegir": None, "elegir_s": "",
                  "resultado": None, "error": None, **extra}
         return pagina(request, "conexion.html", conn, codigo=codigo, **datos)
 
@@ -1202,6 +1207,180 @@ def crear_app() -> FastAPI:
         _evento(conn, "webhook_suscrito", "Página suscrita al webhook (comentarios y mensajes)")
         return ver_conexion_(request, conn, resultado="Página suscrita: Meta mandará aquí los comentarios y los "
                              "mensajes. Comenta en una publicación de prueba y mira «Últimos avisos de Meta».")
+
+    # ------------------------------------------------------------ «Conectar con Facebook» (CONTRATOS §7.1)
+    # Pensado para el cliente con una Página de creador: entra con su usuario, elige la Página y listo. Nada de Page ID
+    # ni tokens a mano. Las Páginas (con sus tokens) viven solo en memoria, 15 min, atadas a quien empezó.
+
+    conectando: dict[str, dict] = {}
+    VIGENCIA_CONECTAR = timedelta(minutes=15)
+
+    def _vigentes() -> None:
+        momento = ahora()
+        for clave in [k for k, v in conectando.items() if v["expira"] < momento]:
+            conectando.pop(clave, None)
+        while len(conectando) > 20:  # nunca crece sin límite
+            conectando.pop(next(iter(conectando)))
+
+    def _nuevo_intento(usuario_id: int, redirect_uri: str = "") -> str:
+        _vigentes()
+        s = secrets.token_urlsafe(24)
+        conectando[s] = {"usuario": usuario_id, "expira": ahora() + VIGENCIA_CONECTAR, "uri": redirect_uri,
+                         "paginas": None, "error": None, "usado": False}
+        return s
+
+    def uri_vuelta(request: Request) -> str:
+        """Adónde vuelve el diálogo de Facebook. Con dominio, el de internet (HTTPS); sin él, la dirección con la
+        que se abrió el panel en esta computadora (http://127.0.0.1:8766)."""
+        if dominio():
+            return f"https://{dominio()}/conexion/facebook/vuelta"
+        return f"{request.url.scheme}://{request.url.netloc}/conexion/facebook/vuelta"
+
+    def _version() -> str:
+        from bot import graph
+
+        return config.cargar_secretos().get("GRAPH_VERSION") or graph.VERSION_POR_DEFECTO
+
+    def _texto_error_conectar(e: Exception) -> str:
+        from bot import graph
+
+        if isinstance(e, graph.GraphError) and e.code == 190:
+            return "Facebook no aceptó el inicio de sesión (el token o el código no valen o caducaron). Vuelve a pulsar «Conectar con Facebook»."
+        return _explicar_error_graph(e)
+
+    def _cargar_paginas(intento: dict, token_usuario: str) -> None:
+        """Token de usuario → de larga duración → sus Páginas. Lo que salga (Páginas o error) queda en el intento."""
+        from bot import graph
+
+        secretos = config.cargar_secretos()
+        try:
+            largo = graph.token_largo(secretos.get("META_APP_ID") or "", secretos.get("META_APP_SECRET") or "",
+                                      token_usuario, _version())
+            intento["paginas"] = graph.paginas_del_usuario(largo, _version())
+        except Exception as e:  # noqa: BLE001 — se explica a la persona, nunca un 500
+            intento["error"] = _texto_error_conectar(e)
+
+    def _intento_de(request: Request, s: str) -> dict | None:
+        _vigentes()
+        intento = conectando.get(s or "")
+        return intento if intento and intento["usuario"] == request.state.usuario.id else None
+
+    @app.get("/conexion/facebook")
+    def conectar_facebook(request: Request, conn=Depends(conexion)):
+        from bot import graph
+
+        solo_admin(request)
+        secretos = config.cargar_secretos()
+        if not (secretos.get("META_APP_ID") and secretos.get("META_APP_SECRET")):
+            return ver_conexion_(request, conn, codigo=400, error="Falta configurar la app de Meta (App ID y clave "
+                                 "secreta). Lo hace soporte una sola vez, abajo en «Otras formas».")
+        uri = uri_vuelta(request)
+        s = _nuevo_intento(request.state.usuario.id, uri)
+        return RedirectResponse(graph.url_dialogo(secretos.get("META_APP_ID") or "", uri, s, _version()), status_code=303)
+
+    @app.get("/conexion/facebook/vuelta", response_class=HTMLResponse)
+    def vuelta_facebook(state: str = "", code: str = "", error: str = ""):
+        """Pública (la cookie no llega desde facebook.com). Sin un `state` vigente no hace nada."""
+        from bot import graph
+
+        _vigentes()
+        intento = conectando.get(state)
+        if not intento or intento["usado"]:
+            return HTMLResponse("Este enlace ya no vale. Vuelve al panel y pulsa otra vez «Conectar con Facebook».",
+                                status_code=400)
+        intento["usado"] = True
+        secretos = config.cargar_secretos()
+        if error or not code:
+            intento["error"] = ("Has cancelado el inicio de sesión o no diste los permisos. Para conectar la Página "
+                                "hay que aceptarlos todos.")
+        else:
+            try:
+                corto = graph.token_por_codigo(secretos.get("META_APP_ID") or "", secretos.get("META_APP_SECRET") or "",
+                                               intento["uri"], code, _version())
+                _cargar_paginas(intento, corto)
+            except Exception as e:  # noqa: BLE001
+                intento["error"] = _texto_error_conectar(e)
+        destino = f"/conexion/facebook/elegir?s={state}"
+        # Navegación desde una página del propio panel: así sí va la cookie de sesión (SameSite=strict).
+        return HTMLResponse(
+            f'<!doctype html><html lang="es"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url={destino}">'
+            f'<title>Volviendo al panel…</title></head><body><p>Volviendo al panel… '
+            f'<a href="{destino}">Continuar</a></p></body></html>')
+
+    @app.post("/conexion/token-usuario", response_class=HTMLResponse)
+    def token_usuario(request: Request, token: str = Form(""), conn=Depends(conexion)):
+        solo_admin(request)
+        token = "".join(token.split())
+        if not token:
+            return ver_conexion_(request, conn, codigo=400, error="Pega el token de usuario.")
+        s = _nuevo_intento(request.state.usuario.id)
+        intento = conectando[s]
+        intento["usado"] = True
+        _cargar_paginas(intento, token)
+        return RedirectResponse(f"/conexion/facebook/elegir?s={s}", status_code=303)
+
+    @app.get("/conexion/facebook/elegir", response_class=HTMLResponse)
+    def elegir_pagina(request: Request, s: str = "", conn=Depends(conexion)):
+        solo_admin(request)
+        intento = _intento_de(request, s)
+        if intento is None:
+            return ver_conexion_(request, conn, codigo=400, error="Pasó demasiado tiempo. Pulsa otra vez «Conectar "
+                                 "con Facebook».")
+        if intento["error"]:
+            conectando.pop(s, None)
+            return ver_conexion_(request, conn, codigo=400, error=intento["error"])
+        if not intento["paginas"]:
+            conectando.pop(s, None)
+            return ver_conexion_(request, conn, codigo=400, error=(
+                "Facebook no devolvió ninguna Página. Entra con el usuario personal que administra la Página (no "
+                "cambies a la Página) y, al dar permisos, deja marcada la Página. Si es de creador, ese usuario "
+                "necesita «acceso a Facebook con control total» (Página › Configuración › Acceso a la Página)."))
+        paginas = [{k: v for k, v in p.items() if k != "token"} for p in intento["paginas"]]
+        return ver_conexion_(request, conn, elegir=paginas, elegir_s=s)
+
+    @app.post("/conexion/facebook/usar", response_class=HTMLResponse)
+    def usar_pagina(request: Request, s: str = Form(""), page_id: str = Form(""), conn=Depends(conexion)):
+        from bot import graph
+
+        solo_admin(request)
+        intento = _intento_de(request, s)
+        elegida = next((p for p in (intento or {}).get("paginas") or [] if p["id"] == page_id), None)
+        if elegida is None:
+            return ver_conexion_(request, conn, codigo=400, error="Pasó demasiado tiempo o esa Página no estaba en "
+                                 "la lista. Pulsa otra vez «Conectar con Facebook».")
+        conectando.pop(s, None)
+        cambios = {"META_PAGE_ID": elegida["id"], "META_PAGE_TOKEN": elegida["token"]}
+        if not config.cargar_secretos().get("META_VERIFY_TOKEN"):
+            cambios["META_VERIFY_TOKEN"] = secrets.token_urlsafe(24)
+        config.guardar_secretos(cambios)
+        _evento(conn, "conexion_guardada", f"Página elegida con «Conectar con Facebook»: {elegida['id']}")
+        bueno, texto = comprobar_token_(conn)
+        if not bueno:
+            return ver_conexion_(request, conn, codigo=400, error=f"Guardada, pero el token no funciona: {texto}")
+        try:
+            respuesta = graph.desde_entorno().suscribir_pagina()
+            suscrita = not (isinstance(respuesta, dict) and respuesta.get("success") is False)
+            aviso_suscripcion = "" if suscrita else "Meta no confirmó la suscripción"
+        except Exception as e:  # noqa: BLE001
+            suscrita, aviso_suscripcion = False, _explicar_error_graph(e)
+        if suscrita:
+            _evento(conn, "webhook_suscrito", "Página suscrita al webhook (comentarios y mensajes)")
+        else:
+            _evento(conn, "webhook_error", "no se pudo suscribir la Página: " + aviso_suscripcion)
+        resultado = f"Conectada: «{elegida['nombre']}». "
+        resultado += ("Ya recibe los comentarios y los mensajes." if suscrita else
+                      f"Pero no se pudo suscribir al webhook ({aviso_suscripcion}). Pulsa «Suscribir la Página al webhook».")
+        if elegida["faltan"]:
+            resultado += (" Ojo: a tu usuario le faltan permisos en la Página (" + ", ".join(elegida["faltan"]) +
+                          "): dale «control total» en Configuración › Acceso a la Página.")
+        modo = (conn.execute("SELECT modo FROM estado_bot WHERE id = 1").fetchone() or [""])[0]
+        if modo == "token_invalido":
+            config.guardar(conn, "orden_pausa", False)
+            Freno(conn).reanudar_manual(ahora())
+            resultado += " El bot estaba parado por el token y ya sigue trabajando."
+        if not suscrita:
+            return ver_conexion_(request, conn, codigo=400, error=resultado)
+        return ver_conexion_(request, conn, resultado=resultado)
 
     # ------------------------------------------------------------ textos
 

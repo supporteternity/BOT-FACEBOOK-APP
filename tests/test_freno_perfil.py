@@ -39,8 +39,9 @@ def test_paradas_que_necesitan_a_una_persona(conn, correos, clase, esperado):
     assert modo(conn)["modo"] == esperado
     assert dict(modo(conn, 1)) == pagina_antes  # la Página no se toca
     assert len(correos) == 1 and correos[0].tipo == "necesita_persona"
-    # No se quita solo con el tiempo.
-    assert freno.revisar(conn, AHORA + timedelta(days=3)) == esperado
+    # CONTRATOS §12.5: se prueba otra vez solo a los 15 min (antes esperaba a una persona).
+    assert freno.revisar(conn, AHORA + timedelta(minutes=14)) == esperado
+    assert freno.revisar(conn, AHORA + timedelta(minutes=15)) == "activo"
 
 
 def test_suspendida_avisa_como_critica(conn, correos):
@@ -58,8 +59,10 @@ def test_demasiado_rapido_24h_despues_48h_despues_revision(conn, correos):
     assert freno.aplicar(conn, ParadaCanal("restringido", False), segundo) == "frenado"
     assert modo(conn)["frenado_hasta"] == iso(segundo + timedelta(hours=48))
     tercero = AHORA + timedelta(days=5)
-    assert freno.aplicar(conn, ParadaCanal("demasiado_rapido", True), tercero) == "parado_revision"
-    assert [a.tipo for a in correos] == ["frenado", "frenado", "necesita_persona"]
+    # §12.5: el 3.º ya no para esperando a una persona: espera 48 h y sigue solo.
+    assert freno.aplicar(conn, ParadaCanal("demasiado_rapido", True), tercero) == "frenado"
+    assert modo(conn)["frenado_hasta"] == iso(tercero + timedelta(hours=48))
+    assert [a.tipo for a in correos] == ["frenado", "frenado", "frenado"]
 
 
 def test_el_freno_viejo_de_mas_de_7_dias_no_cuenta(conn, correos):

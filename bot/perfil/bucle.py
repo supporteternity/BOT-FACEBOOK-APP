@@ -95,6 +95,11 @@ class Cerebro:
         if self.colgadas_en is None or ahora - self.colgadas_en >= CADA_COLGADAS:
             self.colgadas_en = ahora
             procesar.confirmaciones_colgadas(self.conn, ahora, PERFIL)
+            try:  # §12.5: «el bot volvió a funcionar solo» y personas que necesitan atención
+                procesar.revisar_recuperacion(self.conn, ahora, PERFIL)
+                procesar.avisar_atencion(self.conn, ahora, PERFIL)
+            except Exception:
+                log.exception("Fallo al revisar los avisos del perfil")
 
     def _modo(self, ahora: datetime, pc: str) -> str:
         """El modo de la fila 2 tras aplicar el freno, el panel, la computadora y el descanso."""
@@ -285,6 +290,7 @@ class Cerebro:
         modo = freno_perfil.aplicar(self.conn, p, ahora, f"trabajo {tipo}" if tipo else "", desborde, tid)
         log.warning("Parada del perfil (%s) en el trabajo %s: %s", p.clase_parada, tipo or "—", modo)
         self.proximo_paso = None
+        self.sesion_en = None  # §12.5: al reintentar solo, lo primero es comprobar la sesión
 
     # ------------------------------------------------------------ una vuelta
 

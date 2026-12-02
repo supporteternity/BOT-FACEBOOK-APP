@@ -198,8 +198,9 @@ def test_el_cortacircuitos_de_un_canal_no_para_al_otro(base):
     _acciones(base, 5, resultado="temporal", plataforma="facebook_perfil", hace=timedelta(minutes=1))
     assert procesar.revisar_cortacircuitos(base, AHORA) is False  # la Página no ve los errores del perfil
     assert procesar.circuito_abierto(base, AHORA) is None
-    assert procesar.revisar_cortacircuitos(base, AHORA, PERFIL) is True
-    assert procesar.circuito_abierto(base, AHORA, PERFIL) is not None
+    # CONTRATOS §12.5: el perfil tampoco pausa; solo apunta su aviso (en su plataforma).
+    assert procesar.revisar_cortacircuitos(base, AHORA, PERFIL) is False
+    assert procesar.circuito_abierto(base, AHORA, PERFIL) is None
     assert procesar.circuito_abierto(base, AHORA) is None
     ev = base.execute("SELECT tipo, plataforma FROM eventos WHERE tipo LIKE '%caida'").fetchall()
     assert [tuple(e) for e in ev] == [("perfil_caida", "facebook_perfil")]
@@ -225,7 +226,8 @@ def test_errores_del_perfil_cuentan_en_su_cortacircuitos(base):
     for i in range(5):
         meter_perfil(base, i, persona=str(800 + i))
     procesar.procesar_lote(base, canal, AHORA, rng(), canal=PERFIL)
-    assert procesar.circuito_abierto(base, AHORA, PERFIL) is not None
+    # §12.5: sin pausa; el aviso de caída queda en el perfil y nunca en la Página.
+    assert base.execute("SELECT plataforma FROM eventos WHERE tipo LIKE '%caida'").fetchall()[0][0] == "facebook_perfil"
     assert procesar.circuito_abierto(base, AHORA) is None
     assert {f[0] for f in base.execute("SELECT plataforma FROM acciones")} == {"facebook_perfil"}
 
@@ -292,13 +294,14 @@ def test_un_error_de_permisos_en_el_perfil_nunca_para_la_pagina(base):
     perfil = meter_perfil(base, 1)
     canal = CanalFalso().poner("enviar_dm_comentario", GraphError("sin permiso", 400, 200))
     procesar.procesar_lote(base, canal, AHORA, rng(), canal=PERFIL)
-    assert fila(base, perfil)["estado"] == "fallido"
+    assert fila(base, perfil)["estado"] == "reintentar"  # §12.5: vuelve a la cola, no fallido
     assert modos(base) == ["activo", "parado_revision"]
     canal2 = CanalFalso().poner("enviar_dm_comentario", GraphError("espera", 400, 368))
     otro = meter_perfil(base, 2, persona="888")
     Freno(base, PERFIL).reanudar_manual(AHORA)
     procesar.procesar_lote(base, canal2, AHORA, rng(), canal=PERFIL)
-    assert fila(base, otro)["estado"] == "reintentar"
+    # El primero sigue en la cola (§12.5) y va delante: él recibe el límite; el otro espera.
+    assert fila(base, perfil)["estado"] == "reintentar" and fila(base, otro)["estado"] == "pendiente"
     assert modos(base) == ["activo", "frenado"]
     assert base.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'meta_limite'").fetchone()[0] == 0
     assert base.execute("SELECT plataforma FROM eventos WHERE tipo = 'perfil_frenado'").fetchone()[0] == \

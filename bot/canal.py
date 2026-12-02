@@ -30,13 +30,14 @@ class Canal:
     desborde_por_freno: bool  # ¿sigue el desborde mientras la plataforma frena los DMs?
     modo_freno: str  # modo de `estado_bot` de «la plataforma pidió esperar»
     # «Que el bot no se frene» (CONTRATOS §12): sin pausa de 30 min por caída, DM con 3 intentos al minuto y
-    # reintento solo cada 15 min tras un error de token o permisos. Solo la Página.
+    # reintento solo cada 15 min tras una parada. La Página y, desde el 1 dic, el perfil (§12.5).
     sigue_solo: bool = False
 
 
 PAGINA = Canal("pagina", "facebook", 1, "", "meta_caida", "meta_limite", True, True, "limite_meta", sigue_solo=True)
 # desborde_por_freno = True: respuesta del dueño (1 dic, pregunta 4): con el perfil frenado, el desborde sigue.
-PERFIL = Canal("perfil", "facebook_perfil", 2, "perfil_", "perfil_caida", "perfil_frenado", False, True, "frenado")
+PERFIL = Canal("perfil", "facebook_perfil", 2, "perfil_", "perfil_caida", "perfil_frenado", False, True, "frenado",
+               sigue_solo=True)
 CANALES = (PAGINA, PERFIL)
 
 # Ajustes que cada canal tiene por separado (en el perfil, con el prefijo `perfil_`). Los demás son compartidos.

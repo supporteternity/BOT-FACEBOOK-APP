@@ -200,7 +200,7 @@ def test_checkpoint_corta_el_lote_y_no_pasa_al_siguiente(conn, vps, correos):
     agente.posts[POST] = [comentario(str(i), str(700 + i), INICIO) for i in (1, 2)]
     agente.parar_en("enviar_dm", 1, "verificacion", sin_enviar=True)
     c = cerebro(conn, agente, reloj)
-    correr(c, agente, reloj, 20 * 60)
+    correr(c, agente, reloj, 10 * 60)  # antes de los 15 min del reintento solo (CONTRATOS §12.5)
     assert modo(conn) == "parado_revision"
     assert conn.execute("SELECT COUNT(*) FROM trabajos_perfil WHERE tipo = 'enviar_dm'").fetchone()[0] == 1
     estados = dict(conn.execute("SELECT id, estado FROM comentarios").fetchall())

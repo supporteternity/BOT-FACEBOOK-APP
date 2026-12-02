@@ -1,4 +1,9 @@
-"""Freno del perfil (DISENO-PERFIL.md §4; CONTRATOS.md §9.5). Ante la duda, parar; nunca resolver nada solo.
+"""Freno del perfil (DISENO-PERFIL.md §4; CONTRATOS.md §9.5 y §12.5).
+
+«Que el bot no se frene» (decisión del usuario, 1 dic, CONTRATOS §12.5): las paradas que antes esperaban a una persona
+(`sesion_cerrada`, `parado_revision`) se reintentan solas cada 15 min (la vuelta siguiente comprueba la sesión antes de
+escribir a nadie); el correo sale al pararse y, si sigue, uno al día. El freno de Facebook se respeta siempre: el 3.º
+en 7 días espera 48 h en vez de parar. «Reanudar» sigue valiendo.
 
 Recibe las `ParadaCanal` que devuelve el agente y decide el modo de la fila 2 de `estado_bot`:
 
@@ -32,6 +37,7 @@ ESPERAS = (timedelta(hours=24), timedelta(hours=48))
 VENTANA_FRENOS = timedelta(days=7)
 CLASES_FRENO = ("demasiado_rapido", "restringido")
 MODOS_PERSONA = ("parado_revision", "sesion_cerrada")
+REPROBAR = timedelta(minutes=15)  # §12.5: las paradas se prueban otra vez solas
 QUE_HACER_VENTANA = ("En la computadora del bot, abre la ventana de Chrome del bot, resuelve lo que pide Facebook y "
                      "pulsa «Reanudar» en el panel (Inicio del perfil).")
 EXPLICACION = {
@@ -67,62 +73,76 @@ def _captura(conn: sqlite3.Connection, trabajo_id: int | None) -> str | None:
     return fila[0] if fila else None
 
 
+def _alertar_parada(conn: sqlite3.Connection, alerta: Alerta, ahora: datetime) -> None:
+    """Correo de una parada que se reintenta sola: al pararse y, si sigue igual, como mucho uno al día (§12.5)."""
+    from bot import procesar
+
+    if not procesar._toca_correo_parada(conn, ahora, PERFIL):
+        return
+    alertar(conn, alerta, ahora)
+    with db.junto(conn):
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES ('correo_parada', ?, ?, ?)",
+                     (alerta.asunto[:200], iso(ahora), PERFIL.plataforma))
+
+
 def aplicar(conn: sqlite3.Connection, p: ParadaCanal, ahora: datetime, que: str = "",
             desborde: bool = False, trabajo_id: int | None = None) -> str:
     """Para el perfil según la clase de la parada. Devuelve el modo en que queda."""
     clase = p.clase_parada
+    reprobar = ahora + REPROBAR
+    solo = " El bot lo vuelve a intentar solo cada 15 minutos y sigue en cuanto Facebook lo deje."
     freno = Freno(conn, PERFIL)
     detalle = f"{QUE_DESBORDE + ': ' if desborde else ''}{que + ': ' if que else ''}{clase}: {p.mensaje}"[:500]
     captura = _captura(conn, trabajo_id)
     if clase == "sesion_cerrada":
-        freno.poner("sesion_cerrada", ahora, "Facebook cerró la sesión del perfil", "perfil_sesion", detalle)
-        alertar(conn, Alerta("necesita_persona", redaccion.asunto(redaccion.TE_NECESITA,
-                                                                   "Hay que volver a entrar en Facebook (perfil)"),
-                              "La sesión de Facebook del perfil se cerró (o hay otra cuenta dentro). El perfil se paró "
-                              "y no escribe a nadie. La Página sigue.\n\nQué hay que hacer: en la computadora del bot, "
-                              "abre «Iniciar sesión de Facebook del bot», entra con la cuenta del perfil y pulsa "
-                              "«Reanudar» en el panel." + redaccion.tecnico(detalle), captura), ahora)
+        freno.poner("sesion_cerrada", ahora, "Facebook cerró la sesión del perfil (se prueba otra vez cada 15 min)",
+                    "perfil_sesion", detalle, reprobar)
+        _alertar_parada(conn, Alerta("necesita_persona", redaccion.asunto(
+            redaccion.TE_NECESITA, "Hay que volver a entrar en Facebook (perfil)"),
+            "La sesión de Facebook del perfil se cerró (o hay otra cuenta dentro). El perfil no escribe a nadie." + solo
+            + " La Página sigue.\n\nQué hay que hacer: en la computadora del bot, abre «Iniciar sesión de Facebook "
+            "del bot» y entra con la cuenta del perfil (o pulsa «Reanudar» en el panel para que siga al momento)."
+            + redaccion.tecnico(detalle), captura), ahora)
         return "sesion_cerrada"
     if clase in CLASES_FRENO:
         previos = conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = ? AND plataforma = ? AND creado_en > ?",
                                (PERFIL.ev_limite, PERFIL.plataforma, iso(ahora - VENTANA_FRENOS))).fetchone()[0]
-        if previos < len(ESPERAS):
-            espera = ESPERAS[previos]
-            horas = int(espera.total_seconds() // 3600)
-            with db.junto(conn):
-                freno.poner(PERFIL.modo_freno, ahora, f"Facebook frenó al perfil: pausa de {horas} h",
-                            PERFIL.ev_limite, detalle, ahora + espera)
-                conn.execute("UPDATE estado_bot SET nivel_ritmo = ? WHERE id = ?", (previos + 1, PERFIL.fila_estado))
-            alertar(conn, Alerta("frenado", redaccion.asunto(redaccion.SOLO_AVISO,
-                                                              f"Facebook frenó al perfil: pausa de {horas} h"),
-                                  f"Facebook pidió al perfil que vaya más despacio. El perfil no manda mensajes "
-                                  f"privados durante {horas} h y después sigue solo. Mientras tanto responde en público "
-                                  "con el texto de desborde (si Facebook frena también eso, espera). La Página sigue."
-                                  + redaccion.tecnico(detalle), captura), ahora)
-            return PERFIL.modo_freno
-        # 3.º aviso en 7 días: que decida una persona.
-        freno.poner("parado_revision", ahora, "Facebook frenó al perfil 3 veces en 7 días", "perfil_revision", detalle)
-        alertar(conn, Alerta("necesita_persona", redaccion.asunto(redaccion.TE_NECESITA,
-                                                                   "Facebook frenó al perfil 3 veces esta semana"),
-                              "Facebook frenó al perfil por tercera vez en 7 días. El perfil se paró y no escribe a "
-                              "nadie hasta que una persona decida. Lo más prudente es bajar el tope diario del perfil "
-                              "antes de pulsar «Reanudar». La Página sigue." + redaccion.tecnico(detalle), captura),
-                 ahora)
-        return "parado_revision"
+        # §12.5: el 3.º freno en 7 días ya no para: espera 48 h (la más larga) y sigue solo.
+        espera = ESPERAS[min(previos, len(ESPERAS) - 1)]
+        horas = int(espera.total_seconds() // 3600)
+        with db.junto(conn):
+            freno.poner(PERFIL.modo_freno, ahora, f"Facebook frenó al perfil: pausa de {horas} h",
+                        PERFIL.ev_limite, detalle, ahora + espera)
+            conn.execute("UPDATE estado_bot SET nivel_ritmo = ? WHERE id = ?", (previos + 1, PERFIL.fila_estado))
+        consejo = ("\n\nFacebook ya frenó al perfil varias veces esta semana: lo más prudente es bajar el tope "
+                   "diario del perfil en Ajustes." if previos >= len(ESPERAS) else "")
+        alertar(conn, Alerta("frenado", redaccion.asunto(redaccion.SOLO_AVISO,
+                                                          f"Facebook frenó al perfil: pausa de {horas} h"),
+                              f"Facebook pidió al perfil que vaya más despacio. El perfil no manda mensajes "
+                              f"privados durante {horas} h y después sigue solo. Mientras tanto responde en público "
+                              "con el texto de desborde (si Facebook frena también eso, espera). La Página sigue."
+                              + consejo + redaccion.tecnico(detalle), captura), ahora)
+        return PERFIL.modo_freno
     explicacion = EXPLICACION.get(clase, EXPLICACION["desconocido"])
-    freno.poner("parado_revision", ahora, f"Parado: {explicacion}", "perfil_revision", detalle)
+    freno.poner("parado_revision", ahora, f"Parado: {explicacion} (se prueba otra vez cada 15 min)",
+                "perfil_revision", detalle, reprobar)
     critico = clase == "suspendida"
-    alertar(conn, Alerta("necesita_persona", redaccion.asunto(
+    _alertar_parada(conn, Alerta("necesita_persona", redaccion.asunto(
         redaccion.TE_NECESITA, "La cuenta del perfil está suspendida" if critico else "El perfil necesita a una persona"),
-        f"{explicacion}. El perfil se paró y no escribe a nadie. La Página sigue.\n\nQué hay que hacer: "
+        f"{explicacion}. El perfil no escribe a nadie.{solo} La Página sigue.\n\nQué hay que hacer: "
         + ("avisa a soporte cuanto antes." if critico else QUE_HACER_VENTANA) + redaccion.tecnico(detalle), captura),
         ahora)
     return "parado_revision"
 
 
 def revisar(conn: sqlite3.Connection, ahora: datetime) -> str:
-    """Modo actual del perfil. `frenado` vuelve solo a `activo` al acabar la espera."""
+    """Modo actual del perfil. `frenado` vuelve solo a `activo` al acabar la espera; las paradas de §12.5
+    (`sesion_cerrada`, `parado_revision`), al pasar su `frenado_hasta` (15 min), para probar otra vez."""
     e = conn.execute("SELECT modo, frenado_hasta FROM estado_bot WHERE id = ?", (PERFIL.fila_estado,)).fetchone()
+    if e["modo"] in MODOS_PERSONA and e["frenado_hasta"] and ahora >= _fecha(e["frenado_hasta"]):
+        Freno(conn, PERFIL).poner("activo", ahora, "Activo", "reintento_meta",
+                                  f"se prueba otra vez solo ({e['modo']})")
+        return "activo"
     if e["modo"] == PERFIL.modo_freno and (not e["frenado_hasta"] or ahora >= _fecha(e["frenado_hasta"])):
         Freno(conn, PERFIL).poner("activo", ahora, "Activo", "reanudar", "fin de la espera del freno del perfil")
         return "activo"

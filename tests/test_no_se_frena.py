@@ -160,11 +160,6 @@ def test_reanudar_a_mano_sigue_valiendo_al_momento(base, falso):
     assert freno.Freno(base).estado(AHORA + MINUTO).modo == "activo"
 
 
-def test_el_perfil_no_reintenta_solo(base):
-    freno.Freno(base, PERFIL).poner("parado_revision", AHORA, "x", "perfil_revision", "x", AHORA + MINUTO)
-    assert freno.Freno(base, PERFIL).estado(AHORA + timedelta(days=1)).modo == "parado_revision"
-
-
 # ---------------------------------------------------------------- 3. Meta no responde
 
 
@@ -210,14 +205,14 @@ def test_avisos_de_atencion_agrupados_como_mucho_cada_15_min(base, correos):
     assert "Luis" in correos[-1][1] and "Eva" in correos[-1][1] and "Ana" not in correos[-1][1]
 
 
-def test_la_pagina_ya_no_pausa_30_min_pero_el_perfil_si(base):
+def test_ni_la_pagina_ni_el_perfil_pausan_30_min(base):
     with base:
         base.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('meta_caida', 'x', ?)",
                      (iso(AHORA - MINUTO),))
         base.execute("INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES ('perfil_caida', 'x', ?, "
                      "'facebook_perfil')", (iso(AHORA - MINUTO),))
     assert procesar.circuito_abierto(base, AHORA) is None
-    assert procesar.circuito_abierto(base, AHORA, PERFIL) is not None
+    assert procesar.circuito_abierto(base, AHORA, PERFIL) is None  # §12.5: el perfil, igual
 
 
 def test_racha_de_errores_avisa_como_mucho_una_vez_por_hora_y_no_para(base, falso, correos):
@@ -346,15 +341,6 @@ def test_quien_recibio_el_privado_nunca_recibe_la_info(base, falso):
     mensaje(base, "psid-1", "ACADEMIA")
     procesar.procesar_mensajes(base, falso.graph(), AHORA + MINUTO)
     assert info_mandada(falso) == []
-
-
-def test_en_el_perfil_la_info_sigue_dependiendo_de_su_desborde(base, falso):
-    config.guardar(base, "perfil_desborde", False)
-    with base:
-        base.execute("INSERT INTO mensajes (user_id, de, texto, creado_en, mid, plataforma) VALUES "
-                     "('perfil:1', 'persona', 'ACADEMIA', ?, 'perfil:m1', 'facebook_perfil')", (iso(AHORA),))
-    procesar.procesar_mensajes(base, None, AHORA, canal=PERFIL)
-    assert base.execute("SELECT resultado FROM contactos WHERE user_id = 'perfil:1'").fetchone()[0] is None
 
 
 # ---------------------------------------------------------------- 7. descanso de noche

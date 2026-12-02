@@ -180,8 +180,10 @@ def avisar_atencion(conn: sqlite3.Connection, ahora: datetime, canal: Canal = PA
     for f in filas:
         cid, _, resto = (f["detalle"] or "").partition(" · ")
         nombre, _, por = resto.partition(" · ")
-        lineas.append(f"- {nombre} ({por}). Comentario {cid}: https://www.facebook.com/{cid}")
-    cuerpo = ("Estas personas comentaron en la Página y el bot no pudo contestarles, o no sabe si les llegó el mensaje "
+        enlace = f": https://www.facebook.com/{cid}" if canal is PAGINA else ""
+        lineas.append(f"- {nombre} ({por}). Comentario {cid}{enlace}")
+    donde = "la Página" if canal is PAGINA else "el perfil personal"
+    cuerpo = (f"Estas personas comentaron en {donde} y el bot no pudo contestarles, o no sabe si les llegó el mensaje "
               "privado. Para no escribirles dos veces, el bot no hace nada más con ellas: atiéndelas a mano desde "
               "Meta Business Suite (o «Panel del bot» → Registro → «Necesitan atención»).\n\n" + "\n".join(lineas))
     asunto = redaccion.asunto(redaccion.TE_NECESITA, f"{len(filas)} persona(s) necesitan que alguien las atienda")
@@ -342,9 +344,11 @@ def revisar_recuperacion(conn: sqlite3.Connection, ahora: datetime, canal: Canal
                         (canal.plataforma, reintento)).fetchone():
         return False
     _evento(conn, "meta_recuperado", "Meta volvió a aceptar los envíos: el bot sigue solo", ahora, canal)
-    _alertar(conn, Alerta("frenado", redaccion.asunto(redaccion.SOLO_AVISO, "El bot volvió a funcionar solo"),
-                          "Meta vuelve a aceptar los mensajes de la Página y el bot ya sigue trabajando. No tienes que "
-                          "hacer nada. Los comentarios que esperaban se están atendiendo."), ahora, canal)
+    donde = "la Página" if canal is PAGINA else "el perfil"
+    _alertar(conn, Alerta("frenado", redaccion.asunto(redaccion.SOLO_AVISO,
+                                                      f"El bot volvió a funcionar solo ({donde})"),
+                          f"Facebook vuelve a aceptar los mensajes de {donde} y el bot ya sigue trabajando. No tienes "
+                          "que hacer nada. Los comentarios que esperaban se están atendiendo."), ahora, canal)
     return True
 
 
@@ -411,15 +415,18 @@ def revisar_cortacircuitos(conn: sqlite3.Connection, ahora: datetime, canal: Can
         return False
     minutos = int(CORTE_PAUSA.total_seconds() // 60)
     if canal.sigue_solo:  # §12: sin pausa; solo el aviso. Cada comentario sigue con sus 3 intentos.
-        _evento(conn, canal.ev_caida, f"{CORTE_ERRORES} errores temporales seguidos de Meta: el bot sigue "
+        quien = "Meta" if canal is PAGINA else "El perfil"
+        que = ("Las últimas llamadas a Meta fallaron (sin conexión o Meta caído)" if canal is PAGINA else
+               "Las últimas acciones del perfil fallaron (la computadora del perfil o Facebook no responden)")
+        _evento(conn, canal.ev_caida, f"{CORTE_ERRORES} errores temporales seguidos ({canal.nombre}): el bot sigue "
                                       "intentándolo cada minuto", ahora, canal)
-        log.error("Meta no responde: el bot sigue intentándolo")
+        log.error("%s no responde: el bot sigue intentándolo", quien)
         _alertar(conn, Alerta(
-            "frenado", redaccion.asunto(redaccion.SOLO_AVISO, "Meta no responde: el bot sigue intentándolo cada minuto"),
-            "Las últimas llamadas a Meta fallaron (sin conexión o Meta caído). El bot no se para: reintenta cada "
-            "minuto y, si un mensaje privado no puede salir, contesta en el comentario que escriban la palabra clave "
-            "por Messenger.\n\nSi este aviso se repite durante horas, revisa el internet de la computadora o "
-            "reenvía este correo a soporte."), ahora, canal)
+            "frenado", redaccion.asunto(redaccion.SOLO_AVISO,
+                                        f"{quien} no responde: el bot sigue intentándolo cada minuto"),
+            f"{que}. El bot no se para: reintenta cada minuto y, si un mensaje privado no puede salir, contesta en "
+            "el comentario que escriban la palabra clave por Messenger.\n\nSi este aviso se repite durante horas, "
+            "revisa el internet de la computadora o reenvía este correo a soporte."), ahora, canal)
         return False
     if canal is not PAGINA:
         _evento(conn, canal.ev_caida, f"{CORTE_ERRORES} errores temporales seguidos del perfil: el perfil espera "
@@ -875,6 +882,7 @@ def _comprobar_dm(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora:
     _cambiar(conn, cid, ahora, estado="fallido", motivo=DM_INCIERTO, listo_desde=None,
              ultimo_error=f"DM en el aire: {que}")
     _evento(conn, "error", f"{cid}: no se sabe si el DM llegó ({que}): no se publica nada", ahora, canal)
+    _atencion(conn, cid, c["nombre"], f"no se sabe si le llegó el mensaje privado ({que})", ahora, canal)
     return "fallido"
 
 

@@ -76,6 +76,9 @@ def test_token_invalido_en_una_vuelta(base):
 
 
 def test_limite_meta_espera_y_vuelve_a_activo(base):
+    from bot import config
+
+    config.guardar(base, "desborde", False)  # con desborde, el 613 va por el desborde (test_no_se_frena.py)
     meter_comentario(base, "c1", "Ana")
     t, falso = nuevo(base, GraphFalso().poner("dm", error(613), OK_DM))
     t.vuelta(AHORA)
@@ -87,21 +90,17 @@ def test_limite_meta_espera_y_vuelve_a_activo(base):
     assert base.execute("SELECT estado FROM comentarios").fetchone()[0] == "completado"
 
 
-def test_cortacircuitos_30_minutos_sin_procesar(base):
-    from bot import config
-
-    config.guardar(base, "desborde", False)  # el comportamiento sin desborde (con desborde: test_desborde.py)
+def test_meta_caida_no_pausa_la_pagina_y_sigue_al_minuto(base):
+    # CONTRATOS §12: ya no hay pausa de 30 min; al minuto se reintenta y, si Meta vuelve, sigue.
     for i in range(6):
         meter_comentario(base, f"c{i}", f"Persona{i}", hace_min=30 - i)
     t, falso = nuevo(base, GraphFalso().poner("dm", error(None, None, 500)))
     t.vuelta(AHORA)
     assert base.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'meta_caida'").fetchone()[0] == 1
     falso.poner("dm", OK_DM)
-    llamadas = len(falso.llamadas)
-    t.vuelta(AHORA + timedelta(minutes=20))
-    assert len(falso.llamadas) == llamadas and estado(base)["modo"] == "activo"
-    t.vuelta(AHORA + timedelta(minutes=31))
-    assert len(falso.llamadas) > llamadas
+    t.vuelta(AHORA + timedelta(minutes=1))
+    assert base.execute("SELECT COUNT(*) FROM comentarios WHERE estado = 'completado'").fetchone()[0] == 6
+    assert estado(base)["modo"] == "activo"
 
 
 def test_sin_secretos_no_peta_y_avisa_una_vez(base):

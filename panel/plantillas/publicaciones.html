@@ -32,7 +32,7 @@
       <td role="cell" data-titulo="Qué hizo el bot"><span class="cifras-publicacion">
         <span class="etiqueta tono-verde" title="Mensaje privado y respuesta pública">{{ p.completados }} {{ 'hecho' if p.completados == 1 else 'hechos' }}</span>
         {% if p.alternativos %}<span class="etiqueta tono-ambar" title="No se le pudo escribir por privado: se contestó en público">{{ p.alternativos }} sin privado</span>{% endif %}
-        {% if p.desbordes %}<span class="etiqueta tono-azul" title="No había hueco para el mensaje privado: se le pidió en público que escriba «INFO» por Messenger">{{ p.desbordes }} en desborde</span>{% endif %}
+        {% if p.desbordes %}<span class="etiqueta tono-azul" title="No había hueco para el mensaje privado: se le pidió en público que escriba la palabra clave por Messenger">{{ p.desbordes }} en desborde</span>{% endif %}
         {% if p.fallidos %}<a class="etiqueta tono-rojo" href="/registro?estado=fallido">{{ p.fallidos }} {{ 'fallido' if p.fallidos == 1 else 'fallidos' }}</a>{% endif %}
         {% if p.en_cola %}<span class="etiqueta tono-azul">{{ p.en_cola }} en curso</span>{% endif %}
       </span></td>

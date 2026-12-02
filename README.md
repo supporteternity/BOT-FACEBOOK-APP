@@ -5,7 +5,8 @@ Este programa trabaja para tu **Página de Facebook**. Cada vez que alguien come
 1. Le manda **un mensaje privado por Messenger** con la información y el enlace a tu landing.
 2. **Solo si ese mensaje llegó**, le responde en el comentario: «te lo mandé, revisa tus mensajes».
 3. Si el mensaje no se pudo entregar (la persona no acepta mensajes, o Facebook no deja responder a ese comentario), le responde en público con **otro texto**, que le invita a escribir. **Nunca** le dice «revisa tus mensajes» si el mensaje no llegó.
-4. **Modo desborde.** Si no hay hueco para el mensaje privado (se llegó al máximo del día, Meta limitó los envíos o Meta no responde), no deja a nadie esperando: le responde en el comentario que escriba **«INFO» por Messenger**. Cuando escribe, el bot le manda la información. Sale como mucho una respuesta de desborde cada 20 segundos, con su propio máximo al día. Se apaga en Ajustes.
+4. **Modo desborde.** Si no hay hueco para el mensaje privado (se llegó al máximo del día, Meta limitó los envíos o Meta no responde), no deja a nadie esperando: le responde en el comentario que escriba **la palabra clave por Messenger** (ACADEMIA de fábrica; se cambia en Ajustes). Cuando escribe, el bot le manda la información. Sale como mucho una respuesta de desborde cada 20 segundos, con su propio máximo al día. Se apaga en Ajustes.
+5. **El bot no se frena.** Si Meta no responde, reintenta cada minuto (3 veces) y, si el mensaje privado no pudo salir, contesta en el comentario que escriba la palabra clave. Si Meta rechaza el mensaje con un error raro, lo mismo. Si el token o los permisos fallan, avisa por correo y lo vuelve a intentar solo cada 15 minutos. Si no se sabe si un mensaje privado llegó, no publica nada y te manda un correo para que alguien atienda a esa persona. Solo se para si lo apagas en el panel o en su **descanso de noche** (02:00–06:00, se cambia en Ajustes).
 
 Reglas que el bot cumple siempre:
 
@@ -21,7 +22,7 @@ Reglas que el bot cumple siempre:
 - te avisa por email (y a tu GoHighLevel, si lo configuras);
 - le confirma que tienes su número.
 
-El resto de la conversación la lleva tu equipo desde Meta Business Suite. Sin número, el bot solo contesta una vez, con la información, a quien escribe «INFO» (o «información») o recibió la respuesta de desborde, y solo si aún no la tenía.
+El resto de la conversación la lleva tu equipo desde Meta Business Suite. Sin número, el bot solo contesta una vez, con la información, a quien escribe la palabra clave o recibió una respuesta pública sin mensaje privado (alternativa, desborde o error), y solo si aún no la tenía.
 
 Funciona con la **API oficial de Meta** (webhooks y respuestas privadas). No usa navegador, ni cookies, ni perfiles personales.
 

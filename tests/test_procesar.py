@@ -149,7 +149,10 @@ def test_dm_sin_permisos_o_token_para_el_bot(base, falso, correos, respuesta, mo
     meter_comentario(base, "c2", "Luis")
     falso.poner("dm", respuesta)
     assert procesar.procesar_lote(base, falso.graph(), AHORA, rng()) == 1
-    assert fila(base, "c1")["estado"] == "fallido" and falso.de("respuesta") == []
+    # CONTRATOS §12: el comentario no queda fallido; vuelve a la cola y el bot prueba otra vez solo a los 15 min.
+    assert fila(base, "c1")["estado"] == "reintentar" and falso.de("respuesta") == []
+    assert base.execute("SELECT frenado_hasta FROM estado_bot WHERE id = 1").fetchone()[0] == \
+        iso(AHORA + timedelta(minutes=15))
     assert fila(base, "c2")["estado"] == "pendiente"  # el lote se para: nadie más recibe nada
     assert modo(base) == modo_esperado and eventos(base, evento) == 1
     assert len(correos) == 1 and correos[0][0].startswith("🔴")
@@ -164,11 +167,12 @@ def test_reanudar_desde_el_panel_y_seguir(base, falso):
     falso.poner("dm", error(190), OK_DM)
     procesar_uno(base, falso, "c1")
     freno.Freno(base).reanudar_manual(AHORA)
-    assert procesar.reintentar(base, "c1", AHORA) is True
+    assert procesar.reintentar(base, "c1", AHORA) is False  # §12: ya está en la cola, no hace falta «Reintentar»
     assert procesar_uno(base, falso, "c1") == "completado"
 
 
 def test_limite_de_meta_escalera_y_vuelta_a_activo(base, falso):
+    config.guardar(base, "desborde", False)  # sin desborde: el 613 espera al fin de la pausa (con él: §12)
     meter_comentario(base, "c1", "Ana")
     falso.poner("dm", error(613), error(4), error(32), OK_DM)
     assert procesar_uno(base, falso, "c1") == "reintentar"
@@ -190,6 +194,7 @@ def test_limite_de_meta_escalera_y_vuelta_a_activo(base, falso):
 
 
 def test_la_escalera_vuelve_a_una_hora_tras_un_dia_tranquilo(base, falso):
+    config.guardar(base, "desborde", False)  # sin desborde: el 613 espera al fin de la pausa (con él: §12)
     meter_comentario(base, "c1", "Ana")
     meter_comentario(base, "c2", "Luis", hace_min=5)
     falso.poner("dm", error(613))
@@ -203,6 +208,7 @@ def test_la_escalera_vuelve_a_una_hora_tras_un_dia_tranquilo(base, falso):
 
 
 def test_limite_que_llega_tarde_caduca(base, falso):
+    config.guardar(base, "desborde", False)  # sin desborde: el 613 espera al fin de la pausa (con él: §12)
     meter_comentario(base, "c1", "Ana", hace_min=7 * 24 * 60 - 30)  # le quedan 30 min de los 7 días
     falso.poner("dm", error(613))
     assert procesar_uno(base, falso, "c1") == "saltado"
@@ -212,17 +218,19 @@ def test_limite_que_llega_tarde_caduca(base, falso):
 # ---------------------------------------------------------------- errores temporales
 
 
-def test_reintentos_1_2_5_15_30_y_fallido(base, falso):
+def test_reintentos_cada_minuto_3_intentos_y_fallido_si_quedo_en_el_aire(base, falso):
+    # CONTRATOS §12: en la Página, 3 intentos al minuto (antes 1, 2, 5, 15, 30). Un 5xx pudo entregarlo: nada público.
     meter_comentario(base, "c1", "Ana")
     falso.poner("dm", error(None, None, 500))
     momento = AHORA
-    for espera in (1, 2, 5, 15, 30):
+    for _ in range(2):
         assert procesar_uno(base, falso, "c1", momento) == "reintentar"
         c = fila(base, "c1")
-        assert c["listo_desde"] == iso(momento + timedelta(minutes=espera)) and c["codigo_error"] == "http500"
-        momento += timedelta(minutes=espera)
+        assert c["listo_desde"] == iso(momento + timedelta(minutes=1)) and c["codigo_error"] == "http500"
+        momento += timedelta(minutes=1)
     assert procesar_uno(base, falso, "c1", momento) == "fallido"
-    assert len(falso.de("dm")) == 6 and falso.de("respuesta") == [] and modo(base) == "activo"
+    assert fila(base, "c1")["motivo"] == procesar.DM_INCIERTO
+    assert len(falso.de("dm")) == 3 and falso.de("respuesta") == [] and modo(base) == "activo"
 
 
 def test_error_de_red_sin_conexion_se_reintenta(base, falso):
@@ -513,12 +521,12 @@ def test_cortacircuitos_tras_5_temporales_seguidos(base, falso, correos):
     for i in range(7):
         meter_comentario(base, f"c{i}", f"Persona{i}", hace_min=30 - i)
     falso.poner("dm", error(None, None, 503))
-    assert procesar.procesar_lote(base, falso.graph(), AHORA, rng()) == 5
+    # CONTRATOS §12: la Página avisa pero no pausa; el lote sigue con todos.
+    assert procesar.procesar_lote(base, falso.graph(), AHORA, rng()) == 7
     assert eventos(base, "meta_caida") == 1 and modo(base) == "activo"
-    assert procesar.circuito_abierto(base, AHORA) == AHORA + timedelta(minutes=30)
+    assert procesar.circuito_abierto(base, AHORA) is None
     assert any("Meta no responde" in a for a, _ in correos)
-    assert procesar.procesar_lote(base, falso.graph(), AHORA + timedelta(minutes=10), rng()) == 0
-    assert procesar.circuito_abierto(base, AHORA + timedelta(minutes=30)) is None
+    assert procesar.procesar_lote(base, falso.graph(), AHORA + timedelta(minutes=1), rng()) == 7
 
 
 def test_un_exito_pone_el_contador_a_cero(base, falso):
@@ -737,7 +745,7 @@ def test_100_33_con_el_comentario_borrado_solo_salta_ese(base, falso):
 def test_100_33_con_el_comentario_ahi_es_permisos(base, falso, correos):
     meter_comentario(base, "c1", "Ana")
     falso.poner("dm", error(100, 33))
-    assert procesar_uno(base, falso, "c1") == "fallido"
+    assert procesar_uno(base, falso, "c1") == "reintentar"  # §12: vuelve a la cola, no fallido
     assert modo(base) == "parado_revision" and len(falso.de("existe")) == 1
 
 
@@ -756,7 +764,7 @@ def test_100_33_muchos_borrados_seguidos_es_permisos(base, falso):
     falso.poner("existe", error(100, 33))
     procesar.procesar_lote(base, falso.graph(), AHORA, rng())
     assert [fila(base, f"c{i}")["motivo"] for i in range(2)] == ["comentario_borrado"] * 2
-    assert fila(base, "c2")["estado"] == "fallido" and modo(base) == "parado_revision"
+    assert fila(base, "c2")["estado"] == "reintentar" and modo(base) == "parado_revision"
 
 
 def test_100_33_en_la_publica_comentario_borrado(base, falso):
@@ -769,6 +777,7 @@ def test_100_33_en_la_publica_comentario_borrado(base, falso):
 
 @pytest.mark.parametrize("code", [80006, 368, 17])
 def test_limites_nuevos_no_martillean(base, falso, code):
+    config.guardar(base, "desborde", False)  # sin desborde: el 613 espera al fin de la pausa (con él: §12)
     meter_comentario(base, "c1", "Ana")
     falso.poner("dm", error(code))
     assert procesar_uno(base, falso, "c1") == "reintentar"
@@ -777,10 +786,11 @@ def test_limites_nuevos_no_martillean(base, falso, code):
 
 
 def test_dm_rechazado_con_claridad_no_bloquea_a_la_persona(base, falso):
+    # CONTRATOS §12: en vez de quedarse fallido, respuesta pública de error (sin DM).
     meter_comentario(base, "c1", "Ana")
     falso.poner("dm", error(100, 12345), OK_DM)
-    assert procesar_uno(base, falso, "c1") == "fallido"
-    assert fila(base, "c1")["motivo"] == "dm_rechazado" and falso.de("respuesta") == []
+    assert procesar_uno(base, falso, "c1") == "completado_error"
+    assert fila(base, "c1")["dm_en"] is None and len(falso.de("respuesta")) == 1
     meter_comentario(base, "c2", "Ana")
     assert procesar_uno(base, falso, "c2") == "completado"
 

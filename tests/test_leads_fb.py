@@ -135,13 +135,11 @@ def test_token_caducado_al_confirmar_para_el_bot_y_sale_al_reanudar(base):
     assert base.execute("SELECT confirmacion FROM leads").fetchone()[0] == "enviada"
 
 
-@pytest.mark.parametrize("modo", ["pausa", "parado_revision", "token_invalido", "limite_meta", "cortacircuitos"])
+# «cortacircuitos» ya no para a la Página (CONTRATOS §12): ver test_con_meta_caida_la_pagina_confirma_sin_esperar.
+@pytest.mark.parametrize("modo", ["pausa", "parado_revision", "token_invalido", "limite_meta"])
 def test_parado_registra_el_lead_y_confirma_al_volver(base, smtp, modo):
     if modo == "pausa":
         config.guardar(base, "orden_pausa", True)
-    elif modo == "cortacircuitos":
-        with base:
-            base.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('meta_caida', 'x', ?)", (iso(AHORA),))
     else:
         with base:
             base.execute("UPDATE estado_bot SET modo = ?", (modo,))
@@ -160,6 +158,16 @@ def test_parado_registra_el_lead_y_confirma_al_volver(base, smtp, modo):
     procesar.procesar_mensajes(base, falso.graph(), AHORA + timedelta(hours=3))
     assert len(falso.de("mensaje")) == 1
     assert base.execute("SELECT COUNT(*) FROM leads").fetchone()[0] == 1
+
+
+def test_con_meta_caida_la_pagina_confirma_sin_esperar(base, smtp):
+    with base:
+        base.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('meta_caida', 'x', ?)", (iso(AHORA),))
+    llega(base, "801 555 1234")
+    falso = GraphFalso()
+    procesar.procesar_mensajes(base, falso.graph(), AHORA)
+    assert len(falso.de("mensaje")) == 1
+    assert base.execute("SELECT confirmacion FROM leads").fetchone()[0] == "enviada"
 
 
 def test_parado_mas_de_24_horas_fuera_de_plazo(base):

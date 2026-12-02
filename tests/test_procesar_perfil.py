@@ -483,7 +483,7 @@ def test_parada_al_confirmar_el_numero_corta_y_no_lo_da_por_enviado(base, canal,
 
 
 def test_info_por_el_chat_del_perfil(base, canal):
-    _mensaje(base, "perfil:999", "info por favor", "perfil:f2")
+    _mensaje(base, "perfil:999", "ACADEMIA por favor", "perfil:f2")  # palabra clave (CONTRATOS §12)
     procesar.procesar_mensajes(base, canal, AHORA, canal=PERFIL)
     k = base.execute("SELECT * FROM contactos WHERE user_id = 'perfil:999'").fetchone()
     assert k["resultado"] == "info" and k["plataforma"] == "facebook_perfil"

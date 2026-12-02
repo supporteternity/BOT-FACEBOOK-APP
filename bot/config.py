@@ -35,6 +35,10 @@ DEFAULTS: dict[str, Any] = {
     # pública que pide escribir por Messenger; a quien escribe se le manda la información.
     "desborde": True,
     "tope_diario_desborde": 1000,  # máximo de respuestas de desborde al día
+    # «Que el bot no se frene» (CONTRATOS §12, 1 dic). Palabra(s) que la persona escribe por Messenger para recibir la
+    # información (sin distinguir mayúsculas ni acentos); la primera va en los textos con {palabra}.
+    "palabras_clave": ["ACADEMIA"],
+    "descanso": "02:00-06:00",  # descanso de noche de la Página, en la zona `perfil_zona`; "" = sin descanso
     "me_gusta": False,  # «me gusta» al comentario además del DM y la respuesta
     "responder_respuestas": False,  # atender también las respuestas a otros comentarios (no solo los de primer nivel)
     "modo_prueba": True,  # solo se actúa con `usuarios_prueba`; al resto se le apunta «lo habría enviado»
@@ -168,6 +172,10 @@ def validar(clave: str, valor: Any) -> Any:
         raise ErrorConfig(f"{clave!r} tiene que estar entre {minimo} y {maximo}, llegó {valor!r}")
     if clave in OPCIONES and valor not in OPCIONES[clave]:
         raise ErrorConfig(f"{clave!r} solo admite {', '.join(map(str, OPCIONES[clave]))}, llegó {valor!r}")
+    if clave == "descanso" and valor and not _franja_valida(valor):
+        raise ErrorConfig(f"{clave!r} tiene que ser «HH:MM-HH:MM» (o vacío: sin descanso), llegó {valor!r}")
+    if clave == "palabras_clave" and (motivo := _motivo_palabras(valor)):
+        raise ErrorConfig(motivo)
     if clave == "perfil_descanso" and not _franja_valida(valor):
         raise ErrorConfig(f"{clave!r} tiene que ser «HH:MM-HH:MM», llegó {valor!r}")
     if clave == "perfil_zona" and not _zona_valida(valor):
@@ -175,6 +183,25 @@ def validar(clave: str, valor: Any) -> Any:
     if clave == "perfil_version_minima_agente" and valor and not re.fullmatch(r"\d{1,6}(\.\d{1,6}){0,3}", valor):
         raise ErrorConfig(f"{clave!r} tiene que ser una versión como «1.2.3», llegó {valor!r}")
     return valor
+
+
+MAX_PALABRAS = 10
+
+
+def _motivo_palabras(valor: list) -> str | None:
+    """Palabras clave (CONTRATOS §12.2): 1–10, de 2 a 40 caracteres, sin llaves ni teléfonos (van en textos públicos)."""
+    from bot.conversacion import extraer_telefono
+
+    if not valor:
+        return "Hace falta al menos una palabra clave."
+    if len(valor) > MAX_PALABRAS:
+        return f"Como mucho {MAX_PALABRAS} palabras clave."
+    for p in valor:
+        if not isinstance(p, str) or not 2 <= len(p.strip()) <= 40:
+            return f"«{p}»: cada palabra clave tiene que tener entre 2 y 40 caracteres."
+        if any(ch in p for ch in "{}") or extraer_telefono(p):
+            return f"«{p}» no vale como palabra clave (sin llaves ni números de teléfono)."
+    return None
 
 
 def _franja_valida(valor: str) -> bool:

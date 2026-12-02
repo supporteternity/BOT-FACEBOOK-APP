@@ -6,13 +6,14 @@
   'dm':            ('enviar',  'verde', 'Lo que recibe por Messenger cada persona que comenta. Debe llevar {landing}. No uses acortadores de enlaces: Meta los marca rápido.'),
   'respuesta':     ('publico', 'azul',  'Respuesta en el comentario cuando el mensaje privado llegó.'),
   'respuesta_alt': ('publico', 'ambar', 'Respuesta en el comentario cuando el mensaje privado no se pudo entregar. Nunca dice «revisa tus mensajes».'),
-  'respuesta_desborde': ('publico', 'azul', 'Respuesta en el comentario cuando no hay hueco para el mensaje privado (tope del día, límite de Meta o Meta caído). Pide escribir «INFO» por Messenger: a quien escribe, el bot le manda la información. Nunca dice «revisa tus mensajes» y mejor sin enlaces: Facebook esconde los comentarios con enlaces.'),
+  'respuesta_desborde': ('publico', 'azul', 'Respuesta en el comentario cuando no hay hueco para el mensaje privado (tope del día, límite de Meta o Meta caído). Pide escribir la palabra clave ({palabra}) por Messenger: a quien escribe, el bot le manda la información. Nunca dice «revisa tus mensajes» y mejor sin enlaces: Facebook esconde los comentarios con enlaces.'),
+  'respuesta_error': ('publico', 'ambar', 'Respuesta en el comentario cuando el mensaje privado no pudo salir (un error raro de Meta, o Meta no respondió tras 3 intentos). Pide escribir la palabra clave ({palabra}) por Messenger: a quien escribe, el bot le manda la información. Nunca dice «revisa tus mensajes».'),
   'confirmar_numero': ('leads', 'verde', 'Mensaje privado en cuanto la persona deja su número. Después la atiende tu equipo.'),
 } -%}
 <div class="encabezado">
   <div>
     <h1>Textos</h1>
-    <p>El bot elige al azar una de las versiones activas. Usa <code>{nombre}</code> para el nombre de la persona y <code>{landing}</code> para el enlace de tu página (se pone en <a href="/ajustes#landing">Ajustes</a>). Los textos públicos nunca pueden llevar un número de teléfono.</p>
+    <p>El bot elige al azar una de las versiones activas. Usa <code>{nombre}</code> para el nombre de la persona, <code>{landing}</code> para el enlace de tu página y <code>{palabra}</code> para la palabra clave que deben escribir por Messenger (las dos se ponen en <a href="/ajustes#landing">Ajustes</a>). Los textos públicos nunca pueden llevar un número de teléfono.</p>
   </div>
 </div>
 

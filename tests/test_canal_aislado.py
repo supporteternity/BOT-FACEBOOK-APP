@@ -211,7 +211,9 @@ def test_el_cortacircuitos_de_un_canal_no_para_al_otro(base):
 
 def test_meta_caida_no_para_al_perfil(base):
     _acciones(base, 5, resultado="temporal", plataforma="facebook", hace=timedelta(minutes=1))
-    assert procesar.revisar_cortacircuitos(base, AHORA) is True
+    # La Página ya no pausa (CONTRATOS §12): solo apunta el aviso. El perfil no se entera.
+    assert procesar.revisar_cortacircuitos(base, AHORA) is False
+    assert base.execute("SELECT plataforma FROM eventos WHERE tipo = 'meta_caida'").fetchone()[0] == "facebook"
     assert procesar.circuito_abierto(base, AHORA, PERFIL) is None
     perfil = meter_perfil(base, 1)
     assert procesar.procesar_lote(base, CanalFalso(), AHORA, rng(), canal=PERFIL) == 1

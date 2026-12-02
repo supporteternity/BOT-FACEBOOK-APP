@@ -5,12 +5,16 @@ Modos de `estado_bot.modo` (CONTRATOS.md §5): `activo`, `pausado`, `parado_revi
 
 | Situación                                   | Modo              | Quién lo quita                                  |
 |---------------------------------------------|-------------------|-------------------------------------------------|
-| Meta: falta permiso (200, 10904, 3, 10…)     | `parado_revision` | una persona: «Reanudar» en Inicio               |
-| Meta: token inválido o caducado              | `token_invalido`  | una persona: «Reanudar» o «Guardar token»       |
+| Meta: falta permiso (200, 10904, 3, 10…)     | `parado_revision` | solo a los 15 min (Página) o «Reanudar»         |
+| Meta: token inválido o caducado              | `token_invalido`  | solo a los 15 min (Página), «Reanudar» o token  |
 | Meta: límite de envíos (613, 4, 32)          | `limite_meta`     | solo, al pasar `frenado_hasta` (`estado`)       |
 
 Quién pone cada modo lo decide `bot/procesar.py` / `bot/trabajador.py`; aquí está lo común: qué modos paran al bot,
 la vuelta sola a `activo` al acabar la espera y «Reanudar». Cada caso devuelve una `Alerta` para el email.
+
+«Que el bot no se frene» (CONTRATOS §12): en la Página (`canal.sigue_solo`), `parado_revision` y `token_invalido` se
+ponen con `frenado_hasta` (15 min) y vuelven solos a `activo` al pasar, para probar otra vez (evento
+`reintento_meta`). En el perfil siguen esperando a una persona.
 
 Cada canal tiene su fila de `estado_bot` (`Freno(conn, canal)`; la Página, la 1; el perfil, la 2) y sus eventos llevan
 su `plataforma`. El freno de un canal nunca toca la fila del otro.
@@ -70,6 +74,12 @@ class Freno:
         if e["modo"] == "limite_meta" and e["frenado_hasta"] and ahora >= _fecha(e["frenado_hasta"]):
             with self.conn:
                 self._evento("reanudar", "fin de la espera por el límite de Meta", ahora)
+                self._poner_modo("activo", None, "Activo")
+            return Resultado("activo")
+        if (self.canal.sigue_solo and e["modo"] in MODOS_PERSONA and e["frenado_hasta"]
+                and ahora >= _fecha(e["frenado_hasta"])):
+            with self.conn:
+                self._evento("reintento_meta", f"se prueba otra vez solo ({e['modo']})", ahora)
                 self._poner_modo("activo", None, "Activo")
             return Resultado("activo")
         hasta = _fecha(e["frenado_hasta"]) if e["frenado_hasta"] else None

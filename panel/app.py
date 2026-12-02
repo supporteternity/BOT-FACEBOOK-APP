@@ -85,7 +85,7 @@ DIAS_SESION = 30
 
 # Estados de `comentarios.estado` (CONTRATOS.md §2), en el orden en que se enseñan en el Registro.
 ESTADOS_COMENTARIO = ("pendiente", "reintentar", "dm_enviado", "completado", "completado_alt", "completado_desborde",
-                      "saltado", "simulado", "fallido")
+                      "completado_error", "saltado", "simulado", "fallido")
 # Eventos con lo último que se sabe del token de la Página (Inicio y Conexión).
 EVENTOS_TOKEN = ("token_ok", "token_error", "meta_token")
 RE_VERIFY = re.compile(r"[A-Za-z0-9_-]{8,100}")
@@ -93,17 +93,19 @@ RE_UTM = re.compile(r"[\w.-]{0,60}")
 # Acortadores de enlaces: Meta los marca rápido (PLAN: el editor los desaconseja).
 ACORTADORES = {"bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "cutt.ly", "is.gd", "rebrand.ly", "shorturl.at",
                "rb.gy", "t.ly", "tiny.cc", "buff.ly", "s.id", "v.gd", "shorte.st", "bl.ink", "lnkd.in"}
-ESTADOS_FINALES = ("completado", "completado_alt", "completado_desborde", "saltado", "simulado", "fallido")
+ESTADOS_FINALES = ("completado", "completado_alt", "completado_desborde", "completado_error", "saltado", "simulado",
+                   "fallido")
 # Comentarios cuya persona aún no ha recibido su mensaje (Inicio: «N personas esperando su mensaje»).
 SIN_MENSAJE = ("pendiente", "reintentar")
 PENDIENTES = "pendientes"  # filtro del Registro que muestra justo esa lista
-# «Necesitan atención»: a quien el bot no pudo escribir por privado (completado_alt) o no pudo terminar (fallido).
+# «Necesitan atención»: a quien el bot no pudo escribir por privado (completado_alt, completado_error) o no pudo
+# terminar (fallido).
 ATENDER = "atender"
-ESTADOS_ATENDER = ("completado_alt", "fallido")
+ESTADOS_ATENDER = ("completado_alt", "completado_error", "fallido")
 
 
 def _sql_atender(c: str = "c") -> str:
-    return f"{c}.estado IN ('completado_alt', 'fallido')"
+    return f"{c}.estado IN ('completado_alt', 'completado_error', 'fallido')"
 
 
 SQL_ATENDER = _sql_atender()
@@ -134,6 +136,7 @@ TIPOS_TEXTO = {
     "dm": "Mensaje privado con el enlace", "respuesta": "Respuesta pública (el mensaje privado llegó)",
     "respuesta_alt": "Respuesta pública alternativa (el mensaje privado no llegó)",
     "respuesta_desborde": "Respuesta pública de desborde (no había hueco para el mensaje privado)",
+    "respuesta_error": "Respuesta pública cuando no se pudo enviar el mensaje privado",
     "confirmar_numero": "Cuando deja su número",
 }
 TEXTOS_NECESARIOS = ("dm", "respuesta", "respuesta_alt")
@@ -521,6 +524,8 @@ def crear_app() -> FastAPI:
         faltan = bool(datos["pasos_pendientes"]) if "pasos_pendientes" in datos else None
         if modo_bot == "activo" and (faltan if faltan is not None else falta_configurar(conn, canal)):
             modo_bot = "falta_configurar"  # «Trabajando» no: no puede escribir a nadie hasta completar los pasos
+        if modo_bot == "activo" and descansa_pagina(conn, canal):
+            modo_bot = "descansando"
         if sin_computadora(canal):  # no es «no responde»: falta vincularla (capturas P5)
             sin_senal = False
             if modo_bot in ("activo", "falta_configurar"):
@@ -852,7 +857,7 @@ def crear_app() -> FastAPI:
             "simulados": contar("SELECT COUNT(*) FROM acciones WHERE plataforma = ? AND tipo='dm' "
                                 "AND resultado = 'simulado' AND hecho_en >= ?"),
             "publicas": contar("SELECT COUNT(*) FROM acciones WHERE plataforma = ? AND tipo IN ('respuesta',"
-                               "'respuesta_alt','respuesta_desborde') AND resultado IN ('ok','simulado') "
+                               "'respuesta_alt','respuesta_desborde','respuesta_error') AND resultado IN ('ok','simulado') "
                                "AND hecho_en >= ?"),
             "errores": contar("SELECT COUNT(*) FROM eventos WHERE plataforma = ? AND tipo='error' AND creado_en >= ?"),
             "leads_hoy": contar("SELECT COUNT(*) FROM leads WHERE plataforma = ? AND creado_en >= ?"),
@@ -959,6 +964,10 @@ def crear_app() -> FastAPI:
 
         return canal is not PAGINA and not vinculo.vinculada()
 
+    def descansa_pagina(conn: sqlite3.Connection, canal: Canal) -> bool:
+        """La Página está en su descanso de noche (CONTRATOS §12, punto 7). Solo se enseña: el modo no cambia."""
+        return canal is PAGINA and ritmo.fin_descanso(conn, ahora()) is not None
+
     def falta_configurar(conn: sqlite3.Connection, canal: Canal = PAGINA) -> bool:
         return any(not p["hecho"] and not p["opcional"] for p in primeros_pasos(conn, canal))
 
@@ -974,6 +983,8 @@ def crear_app() -> FastAPI:
         pendientes = [p for p in pasos if not p["hecho"] and not p["opcional"]]
         if pendientes and datos["estado"]["modo"] == "activo":
             datos["estado"]["modo"] = "falta_configurar"
+        if datos["estado"]["modo"] == "activo" and descansa_pagina(conn, canal):
+            datos["estado"]["modo"] = "descansando"
         if sin_computadora(canal) and datos["estado"]["modo"] in ("activo", "falta_configurar"):
             datos["estado"]["modo"] = "sin_computadora"
         return pagina(request, "inicio.html", conn, falta_correo=not alertas.correo_configurado(), pasos=pasos,
@@ -1388,6 +1399,7 @@ def crear_app() -> FastAPI:
     def ver_textos(request: Request, error: str = "", conn=Depends(conexion)):
         landing = config.leer(conn, "landing") or "https://tu-landing.com"
         utm = config.leer(conn, "utm")
+        palabra = (config.leer(conn, "palabras_clave") or [textos.PALABRA_DE_FABRICA])[0]
         grupos = {}
         for tipo, titulo in TIPOS_TEXTO.items():
             filas = []
@@ -1395,14 +1407,14 @@ def crear_app() -> FastAPI:
                 medio = "comentario" if tipo in textos.PUBLICOS else "dm"
                 url = textos.landing_con_utm(landing, utm, post_id="123456789_987654321", medio=medio)
                 try:
-                    vista = textos.rellenar(t["contenido"], nombre="María", landing=url)
+                    vista = textos.rellenar(t["contenido"], nombre="María", landing=url, palabra=palabra)
                 except textos.SinLanding:
                     vista = "(falta el enlace de tu página en Ajustes)"
                 aviso = "Este mensaje privado no lleva {landing}." if tipo == "dm" and "{landing}" not in t["contenido"] else None
                 if textos.numero_en_publico(tipo, t["contenido"]):
                     aviso = "Parece llevar un número de teléfono: el bot nunca lo publicará en un comentario."
                 filas.append({"t": t, "vista": vista, "aviso": aviso,
-                              "vista_sin_nombre": textos.rellenar(t["contenido"], "", url)})
+                              "vista_sin_nombre": textos.rellenar(t["contenido"], "", url, palabra)})
             grupos[tipo] = {"titulo": titulo, "filas": filas, "activos": sum(f["t"]["activo"] for f in filas),
                             "necesario": tipo in TEXTOS_NECESARIOS, "privado": tipo not in textos.PUBLICOS}
         return pagina(request, "textos.html", conn, grupos=grupos, error=error)
@@ -1537,7 +1549,14 @@ def crear_app() -> FastAPI:
             "responder_respuestas": form.get("responder_respuestas") == "1",
             "emails_leads": _lineas(form.get("emails_leads", "\n".join(cfg["emails_leads"]))),
             "webhook_leads": form.get("webhook_leads", cfg["webhook_leads"]).strip(),
+            # «Que el bot no se frene» (CONTRATOS §12): palabra(s) clave y descanso de noche de la Página.
+            "palabras_clave": _lineas(form.get("palabras_clave", "\n".join(cfg["palabras_clave"]))),
+            "descanso": cfg["descanso"],
         }
+        if "descanso_desde" in form or "descanso_hasta" in form:
+            desde_p = str(form.get("descanso_desde", "")).strip()
+            hasta_p = str(form.get("descanso_hasta", "")).strip()
+            escrito["descanso"] = f"{desde_p}-{hasta_p}" if desde_p or hasta_p else ""
         try:
             def numero(clave: str, que: str, nota: str = "") -> int:
                 """Número entre el mínimo y el máximo de config.RANGOS (auditoría 26 nov: sin máximo, un número
@@ -1564,6 +1583,9 @@ def crear_app() -> FastAPI:
             for correo in nuevos["emails_leads"]:
                 if not RE_EMAIL.match(correo):
                     raise ValueError(f"«{correo}» no parece un correo válido (correos para los leads).")
+            if nuevos["descanso"] and not config._franja_valida(nuevos["descanso"]):
+                raise ValueError("el descanso de noche necesita las dos horas, «desde» y «hasta», y que no sean "
+                                 "iguales (o las dos vacías: sin descanso).")
             for clave, valor in nuevos.items():
                 config.validar(clave, valor)
         except (ValueError, config.ErrorConfig) as e:
@@ -1839,7 +1861,7 @@ def crear_app() -> FastAPI:
         filas = conn.execute(
             "SELECT p.*, COUNT(c.id) AS comentarios, "
             "COALESCE(SUM(c.estado = 'completado'), 0) AS completados, "
-            "COALESCE(SUM(c.estado = 'completado_alt'), 0) AS alternativos, "
+            "COALESCE(SUM(c.estado IN ('completado_alt', 'completado_error')), 0) AS alternativos, "
             "COALESCE(SUM(c.estado = 'completado_desborde'), 0) AS desbordes, "
             "COALESCE(SUM(c.estado = 'fallido'), 0) AS fallidos, "
             "COALESCE(SUM(c.estado IN ('pendiente', 'reintentar', 'dm_enviado')), 0) AS en_cola "

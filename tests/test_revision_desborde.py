@@ -3,6 +3,7 @@ independiente; ya están corregidos y estos tests evitan que vuelvan. Con el Gra
 
 import random
 from datetime import timedelta
+from itertools import pairwise
 
 import pytest
 from conftest import AHORA, meter_comentario
@@ -116,16 +117,14 @@ def test_en_limite_con_meta_caida_el_desborde_no_para(base, falso):
         meter_comentario(base, f"c{i}", f"Persona{i}", user_id=f"fb-{i}", hace_min=60 - i)
     falso.poner("respuesta", error(None, None, 500))  # Meta caída: todas las respuestas dan 5xx
     t = AHORA
-    llamadas_al_saltar = None
-    for _ in range(12):
+    for _ in range(12):  # 4 min, una vuelta cada 21 s
         procesar.procesar_lote(base, falso.graph(), t, rng(), solo_desborde=True)
-        if llamadas_al_saltar is None and procesar.circuito_abierto(base, t):
-            llamadas_al_saltar = len(falso.de("respuesta"))
         t += timedelta(seconds=21)
-    assert llamadas_al_saltar is not None  # el cortacircuitos saltó (5 fallos temporales)
-    # Contrato: con Meta caída, al primer error temporal del desborde no se intenta más hasta que cierre.
-    assert len(falso.de("respuesta")) == llamadas_al_saltar
-    assert procesar.desborde_por_modo(base, t) is None
+    # CONTRATOS §12: la Página ya no pausa 30 min, pero tras un fallo del desborde espera 1 min (no cada 20 s).
+    momentos = [r[0] for r in base.execute("SELECT hecho_en FROM acciones WHERE tipo = 'respuesta_desborde' "
+                                           "ORDER BY id")]
+    assert 2 <= len(momentos) <= 4
+    assert all(procesar._fecha(b) - procesar._fecha(a) >= timedelta(minutes=1) for a, b in pairwise(momentos))
 
 
 # ---------------------------------------------------------------- 5. información a quien ya atiende una persona
@@ -134,7 +133,7 @@ def test_en_limite_con_meta_caida_el_desborde_no_para(base, falso):
 # Defecto de la revisión independiente (corregido): …número (o el equipo la toma) mientras la info espera, se le manda igual
 def test_info_pendiente_y_luego_da_su_numero_no_recibe_la_informacion(base, falso):
     en_limite(base)  # la información espera a que vuelva el bot
-    mensaje(base, "psid-1", "info", hace=timedelta(minutes=10))
+    mensaje(base, "psid-1", "ACADEMIA", hace=timedelta(minutes=10))
     procesar.procesar_mensajes(base, falso.graph(), AHORA)
     assert base.execute("SELECT resultado FROM contactos WHERE user_id = 'psid-1'").fetchone()[0] == "info_pendiente"
     mensaje(base, "psid-1", "mi número es 801 555 1234", hace=timedelta(minutes=5))

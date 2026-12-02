@@ -119,8 +119,9 @@ def test_preparar_texto_completo(conn):
 
 
 def test_tipos_de_texto_del_bot_de_facebook():
-    assert set(textos.TIPOS) == {"dm", "respuesta", "respuesta_alt", "respuesta_desborde", "confirmar_numero"}
-    assert set(textos.PUBLICOS) == {"respuesta", "respuesta_alt", "respuesta_desborde"}
+    assert set(textos.TIPOS) == {"dm", "respuesta", "respuesta_alt", "respuesta_desborde", "respuesta_error",
+                                 "confirmar_numero"}
+    assert set(textos.PUBLICOS) == {"respuesta", "respuesta_alt", "respuesta_desborde", "respuesta_error"}
     assert set(textos.PRIVADOS) == {"dm", "confirmar_numero"}
 
 

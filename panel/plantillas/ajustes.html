@@ -57,7 +57,12 @@
     </fieldset>
     <div class="campo">
       <label class="interruptor"><input type="checkbox" name="desborde" value="1" {% if cfg.desborde %}checked{% endif %}>
-        <span>Modo desborde: nunca dejar a nadie esperando<span class="ayuda">Si no hay hueco para el mensaje privado (se llegó al máximo del día, Meta limitó los envíos o Meta no responde), el bot contesta en el comentario pidiendo que escriban «INFO» por Messenger, y a quien escribe le manda la información. Si está apagado, el comentario espera su turno en la cola.</span></span></label>
+        <span>Modo desborde: nunca dejar a nadie esperando<span class="ayuda">Si no hay hueco para el mensaje privado (se llegó al máximo del día, Meta limitó los envíos o Meta no responde), el bot contesta en el comentario pidiendo que escriban la palabra clave por Messenger, y a quien escribe le manda la información. Si está apagado, el comentario espera su turno en la cola.</span></span></label>
+    </div>
+    <div class="campo">
+      <label for="palabras-clave">Palabra clave para pedir la información</label>
+      <textarea id="palabras-clave" name="palabras_clave" rows="2" required>{{ cfg.palabras_clave | join('\n') }}</textarea>
+      <p class="ayuda">Una por línea. Quien la escribe por Messenger recibe la información (sin importar mayúsculas ni acentos). La primera es la que piden los textos con <code>{palabra}</code>.</p>
     </div>
     <div class="campo">
       <label for="tope-desborde">Máximo de respuestas de desborde al día</label>
@@ -72,6 +77,18 @@
       <label class="interruptor"><input type="checkbox" name="responder_respuestas" value="1" {% if cfg.responder_respuestas %}checked{% endif %}>
         <span>Atender también las respuestas a otros comentarios<span class="ayuda">Si está apagado, solo se atienden los comentarios directos a la publicación.</span></span></label>
     </div>
+  </section>
+
+  {%- set franja_pagina = (cfg.descanso or '').split('-') + ['', ''] %}
+  <section class="tarjeta" aria-labelledby="t-descanso-pagina">
+    <h2 id="t-descanso-pagina">Descanso de noche</h2>
+    <div class="campo campo-franja">
+      <label for="descanso-pagina-desde">Desde</label>
+      <input id="descanso-pagina-desde" class="corto" type="time" name="descanso_desde" value="{{ franja_pagina[0] }}">
+      <label for="descanso-pagina-hasta">hasta</label>
+      <input id="descanso-pagina-hasta" class="corto" type="time" name="descanso_hasta" value="{{ franja_pagina[1] }}">
+    </div>
+    <p class="ayuda">Cada noche la Página no escribe a nadie (hora de {{ cfg.perfil_zona }}). Los comentarios de esas horas esperan y se atienden al acabar; los leads se siguen guardando. Deja las dos horas vacías para no descansar.</p>
   </section>
 
   <section class="tarjeta" aria-labelledby="t-quien">

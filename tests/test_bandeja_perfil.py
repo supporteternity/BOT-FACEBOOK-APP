@@ -82,8 +82,9 @@ def test_datos_raros_no_guardan_nada_de_la_persona(conn, raro):
 
 
 def test_info_en_el_chat_de_cualquiera_recibe_la_informacion(conn):
-    """Respuesta del dueño: todos los chats. Un amigo que escribe «info» también recibe la información."""
-    bandeja.guardar(conn, {"chats": [chat("999", [("a1", False, "Me pasas info?")])]}, AHORA)
+    """Respuesta del dueño: todos los chats. Un amigo que escribe la palabra clave (ACADEMIA por defecto; antes «info»,
+    CONTRATOS §12) también recibe la información."""
+    bandeja.guardar(conn, {"chats": [chat("999", [("a1", False, "Me pasas lo de la academia?")])]}, AHORA)
     procesar.procesar_mensajes(conn, None, AHORA, canal=PERFIL)
     assert conn.execute("SELECT resultado FROM contactos WHERE user_id = 'perfil:999'").fetchone()[0] == \
         "info_pendiente"

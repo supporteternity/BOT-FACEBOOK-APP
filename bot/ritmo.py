@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from bot import config
@@ -95,3 +95,25 @@ def cupo_dm(conn: sqlite3.Connection, ahora: datetime, canal: Canal = PAGINA) ->
     fila = conn.execute(f"SELECT hecho_en {_FILTRO_24H} ORDER BY hecho_en LIMIT 1 OFFSET ?",
                         (canal.plataforma, *RESULTADOS_QUE_CUENTAN, iso(ahora - timedelta(hours=24)), salto)).fetchone()
     return Decision(False, _fecha(fila[0]) + timedelta(hours=24, seconds=1), "tope_dia")
+
+
+def fin_franja(franja: str, zona: str, ahora: datetime) -> datetime | None:
+    """Si `ahora` cae dentro de la franja «HH:MM-HH:MM» (hora de `zona`; puede cruzar la medianoche), cuándo acaba;
+    si no, o la franja está vacía, None."""
+    if not franja:
+        return None
+    a, b = franja.split("-")
+    inicio, fin = time.fromisoformat(a), time.fromisoformat(b)
+    local = ahora.astimezone(ZoneInfo(zona))
+    hora = local.time().replace(tzinfo=None)
+    dentro = inicio <= hora < fin if inicio < fin else (hora >= inicio or hora < fin)
+    if not dentro:
+        return None
+    dia = local.date() if hora < fin else local.date() + timedelta(days=1)
+    return datetime.combine(dia, fin, tzinfo=local.tzinfo)
+
+
+def fin_descanso(conn: sqlite3.Connection, ahora: datetime) -> datetime | None:
+    """Descanso de noche de la Página (CONTRATOS §12, punto 7): ajuste `descanso` en la zona del cliente
+    (`perfil_zona`, compartida con el perfil). Si ahora es hora de descanso, cuándo acaba; si no, None."""
+    return fin_franja(config.leer(conn, "descanso"), config.leer(conn, "perfil_zona"), ahora)

@@ -240,6 +240,12 @@ def _enviar_registrado(conn: sqlite3.Connection, clave: str, tipo_evento: str, a
     return ok
 
 
+def enviar_aviso(conn: sqlite3.Connection, clave: str, asunto: str, cuerpo: str, ahora: datetime) -> bool:
+    """Un correo a los de alertas sin la espera de 1 h por asunto (quien llama decide cada cuánto; p. ej. el aviso de
+    atención de CONTRATOS §12.4). True si salió."""
+    return _enviar_registrado(conn, clave, "alerta_email", asunto, cuerpo, ahora)
+
+
 def enviar_alerta(conn: sqlite3.Connection, alerta: Alerta, ahora: datetime, canal: Canal = PAGINA) -> bool:
     """Alerta de freno o de "necesita a una persona". La misma (mismo asunto) no se repite antes de 1 h.
     Si una de "necesita a una persona" no sale (sin internet, el correo falló hace poco…), queda pendiente y el panel
@@ -487,9 +493,10 @@ def texto_resumen(conn: sqlite3.Connection, ahora: datetime) -> tuple[str, str]:
     pag = (PAGINA.plataforma,)
     recibidos = n("comentarios", "recibido_en", "plataforma=?", pag)
     enviados = n("acciones", "hecho_en", "tipo='dm' AND resultado IN ('ok','simulado') AND plataforma=?", pag)
-    publicas = n("acciones", "hecho_en", "tipo IN ('respuesta','respuesta_alt','respuesta_desborde') "
+    publicas = n("acciones", "hecho_en", "tipo IN ('respuesta','respuesta_alt','respuesta_desborde','respuesta_error') "
                  "AND resultado IN ('ok','simulado') AND plataforma=?", pag)
-    no_entregados = n("comentarios", "actualizado_en", "estado='completado_alt' AND plataforma=?", pag)
+    no_entregados = n("comentarios", "actualizado_en", "estado IN ('completado_alt','completado_error') AND plataforma=?",
+                      pag)
     fallidos = n("comentarios", "actualizado_en", "estado='fallido' AND plataforma=?", pag)
     saltados = n("comentarios", "actualizado_en", "estado='saltado' AND plataforma=?", pag)
     errores = n("eventos", "creado_en", "tipo='error' AND plataforma=?", pag)
@@ -503,7 +510,7 @@ def texto_resumen(conn: sqlite3.Connection, ahora: datetime) -> tuple[str, str]:
     if con_perfil:
         p = (PERFIL.plataforma,)
         total_dm += n("acciones", "hecho_en", "tipo='dm' AND resultado IN ('ok','simulado') AND plataforma=?", p)
-        total_publicas += n("acciones", "hecho_en", "tipo IN ('respuesta','respuesta_alt','respuesta_desborde') "
+        total_publicas += n("acciones", "hecho_en", "tipo IN ('respuesta','respuesta_alt','respuesta_desborde','respuesta_error') "
                             "AND resultado IN ('ok','simulado') AND plataforma=?", p)
         revisar_n += (n("comentarios", "actualizado_en", "estado='fallido' AND plataforma=?", p)
                       + n("eventos", "creado_en", "tipo='error' AND plataforma=?", p))

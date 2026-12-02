@@ -1,8 +1,9 @@
 """Textos (copiado del bot de TikTok; tipos y textos de fábrica de PLAN.md y CONTRATOS.md §6).
 
 - Elige una variante al azar entre las activas de un tipo, sin repetir la última usada (si hay más de una).
-- Rellena {nombre} (nombre de pila; si no hay, quita el saludo con nombre limpiamente) y {landing}
-  (enlace de Ajustes + UTM con `utm_source=facebook` y el ID de la publicación en `utm_content`).
+- Rellena {nombre} (nombre de pila; si no hay, quita el saludo con nombre limpiamente), {landing}
+  (enlace de Ajustes + UTM con `utm_source=facebook` y el ID de la publicación en `utm_content`) y {palabra} (la
+  primera palabra clave de Ajustes, CONTRATOS §12).
 - Un texto público nunca lleva algo que parezca un número de teléfono (`numero_en_publico`).
 - Los textos de fábrica vienen ya cargados (`sembrar`), solo en los tipos vacíos: 3 variantes por tipo para no
   repetir el mismo mensaje (Meta restringe la mensajería con mensajes idénticos).
@@ -19,14 +20,15 @@ from bot import config
 from bot.conversacion import extraer_telefono
 
 # Privados (Messenger) y públicos (comentarios). El orden es el del panel.
-TIPOS = ("dm", "respuesta", "respuesta_alt", "respuesta_desborde", "confirmar_numero")
-PUBLICOS = ("respuesta", "respuesta_alt", "respuesta_desborde")
+TIPOS = ("dm", "respuesta", "respuesta_alt", "respuesta_desborde", "respuesta_error", "confirmar_numero")
+PUBLICOS = ("respuesta", "respuesta_alt", "respuesta_desborde", "respuesta_error")
 PRIVADOS = ("dm", "confirmar_numero")
 # Respuestas dentro de la conversación de Messenger: cuentan como acción «chat».
 DE_CONVERSACION = ("confirmar_numero",)
 # Tipo de texto → tipo de acción en la tabla `acciones`.
 ACCION_DE_TIPO = {"dm": "dm", "respuesta": "respuesta", "respuesta_alt": "respuesta_alt",
-                  "respuesta_desborde": "respuesta_desborde", "confirmar_numero": "chat"}
+                  "respuesta_desborde": "respuesta_desborde", "respuesta_error": "respuesta_error",
+                  "confirmar_numero": "chat"}
 
 LANDING_DE_FABRICA = "https://academiasalvaje.com/vendedorsalvaje"
 UTM_SOURCE = "facebook"
@@ -50,13 +52,22 @@ TEXTOS_DE_FABRICA: dict[str, tuple[str, ...]] = {
         "{nombre}, Facebook no nos dejó escribirte por privado 🙏 Mándanos un mensaje y te damos toda la información.",
         "{nombre}, no logramos mandarte el mensaje 🙏 Escríbenos por Messenger y te respondemos con la información.",
     ),
-    # Modo desborde: no había hueco para el mensaje privado. Pide escribir «INFO» por Messenger (el bot contesta con
-    # la información). Nunca dice «revisa tus mensajes» ni lleva enlace: Facebook esconde los comentarios con enlaces.
+    # Modo desborde: no había hueco para el mensaje privado. Pide escribir la palabra clave por Messenger (el bot
+    # contesta con la información). Nunca dice «revisa tus mensajes» ni lleva enlace: Facebook esconde los comentarios
+    # con enlaces.
     "respuesta_desborde": (
-        ("¡Hola {nombre}! 🙌 Nos está escribiendo muchísima gente. Mándanos «INFO» por Messenger y te pasamos toda "
-         "la información al momento."),
-        "{nombre}, ¡gracias por comentar! 🔥 Escríbenos «INFO» por Messenger y te mandamos todo enseguida.",
-        "¡Qué tal {nombre}! 📩 Para darte la información, mándanos «INFO» por mensaje privado y te respondemos al momento.",
+        ("¡Hola {nombre}! 🙌 Nos está escribiendo muchísima gente. Mándanos «{palabra}» por Messenger y te pasamos "
+         "toda la información al momento."),
+        "{nombre}, ¡gracias por comentar! 🔥 Escríbenos «{palabra}» por Messenger y te mandamos todo enseguida.",
+        ("¡Qué tal {nombre}! 📩 Para darte la información, mándanos «{palabra}» por mensaje privado y te respondemos "
+         "al momento."),
+    ),
+    # El mensaje privado no se pudo enviar (error de Meta o Meta sin responder; CONTRATOS §12). Mismas reglas.
+    "respuesta_error": (
+        "{nombre}, ¡gracias por comentar! 🙏 Escríbenos «{palabra}» por Messenger y te pasamos toda la información.",
+        ("¡Hola {nombre}! 🙌 Para mandarte la información, escríbenos «{palabra}» por mensaje privado y te "
+         "respondemos enseguida."),
+        "¡Qué tal {nombre}! 📩 Mándanos «{palabra}» por Messenger y te damos todos los detalles al momento.",
     ),
     "confirmar_numero": (
         "Ya tenemos tu número salvaje, en un minuto mi equipo se comunica por WhatsApp.",
@@ -64,6 +75,19 @@ TEXTOS_DE_FABRICA: dict[str, tuple[str, ...]] = {
         "Perfecto, ya guardamos tu número. Mi equipo se comunica contigo por WhatsApp muy pronto.",
     ),
 }
+
+
+# Textos de fábrica que ya no se usan: si siguen tal cual en la base, `sembrar` los cambia por los nuevos (nunca toca
+# lo que escribió el cliente). «INFO» fijo pasó a ser {palabra} (CONTRATOS §12.1).
+TEXTOS_DE_FABRICA_VIEJOS: dict[str, tuple[str, ...]] = {
+    "respuesta_desborde": (
+        ("¡Hola {nombre}! 🙌 Nos está escribiendo muchísima gente. Mándanos «INFO» por Messenger y te pasamos toda "
+         "la información al momento."),
+        "{nombre}, ¡gracias por comentar! 🔥 Escríbenos «INFO» por Messenger y te mandamos todo enseguida.",
+        "¡Qué tal {nombre}! 📩 Para darte la información, mándanos «INFO» por mensaje privado y te respondemos al momento.",
+    ),
+}
+PALABRA_DE_FABRICA = "ACADEMIA"
 
 
 class SinTextos(RuntimeError):
@@ -106,8 +130,9 @@ def _sin_nombre(plantilla: str) -> str:
     return re.sub(r"[ \t]{2,}", " ", texto).strip()
 
 
-def rellenar(plantilla: str, nombre: str | None, landing: str | None) -> str:
+def rellenar(plantilla: str, nombre: str | None, landing: str | None, palabra: str | None = None) -> str:
     texto = plantilla.replace("{nombre}", nombre) if nombre else _sin_nombre(plantilla)
+    texto = texto.replace("{palabra}", palabra or PALABRA_DE_FABRICA)
     if "{landing}" in texto:
         if not landing:
             raise SinLanding("El texto lleva {landing} pero no hay landing configurada en Ajustes.")
@@ -168,7 +193,8 @@ def preparar(
     if cfg["landing"]:
         medio = "comentario" if tipo in PUBLICOS else "dm"
         landing = landing_con_utm(cfg["landing"], cfg["utm"], post_id or "chat", medio=medio)
-    texto = rellenar(variante["contenido"], nombre_de_pila(nombre_visible), landing)
+    palabras = cfg.get("palabras_clave") or [PALABRA_DE_FABRICA]
+    texto = rellenar(variante["contenido"], nombre_de_pila(nombre_visible), landing, palabras[0].strip())
     if numero_en_publico(tipo, texto):
         raise NumeroEnPublico(f"Un texto público ({tipo}) parece llevar un número de teléfono: no se publica.")
     return variante["id"], texto
@@ -190,6 +216,9 @@ def sembrar(conn: sqlite3.Connection) -> int:
     # Comprobar y escribir en la misma transacción (BEGIN IMMEDIATE): con el bot y el panel arrancando a la vez, los
     # dos veían los tipos vacíos y los textos se sembraban dos veces (auditoría del bot de TikTok, 29 nov #22).
     with db.junto(conn, inmediata=True):
+        for tipo, viejos in TEXTOS_DE_FABRICA_VIEJOS.items():
+            for viejo, nuevo in zip(viejos, TEXTOS_DE_FABRICA[tipo]):
+                conn.execute("UPDATE textos SET contenido = ? WHERE tipo = ? AND contenido = ?", (nuevo, tipo, viejo))
         hay = {t for (t,) in conn.execute("SELECT DISTINCT tipo FROM textos")}
         nuevos = [(tipo, contenido) for tipo, lista in TEXTOS_DE_FABRICA.items() if tipo not in hay
                   for contenido in lista]

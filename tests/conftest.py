@@ -13,6 +13,9 @@ def conn(tmp_path, monkeypatch):
     monkeypatch.setenv(config.VAR_CARPETA_DATOS, str(tmp_path / "datos"))
     c = db.preparar(sembrar=False)
     config.guardar(c, "inicio_desde", (AHORA - timedelta(days=30)).isoformat())
+    # Sin descanso de noche en la Página (CONTRATOS §12): algunos tests usan la hora real y no pueden depender de
+    # cuándo se corren. Los del descanso lo ponen a mano (test_no_se_frena.py).
+    config.guardar(c, "descanso", "")
     yield c
     c.close()
 

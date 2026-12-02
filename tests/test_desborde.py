@@ -1,5 +1,6 @@
 """Modo desborde (CONTRATOS §5, decisión del usuario 1 dic): sin hueco para el mensaje privado (tope, límite de Meta o
-Meta caído), el bot responde en público pidiendo escribir «INFO» por Messenger; a quien escribe se le manda la
+Meta caído), el bot responde en público pidiendo escribir la palabra clave (ACADEMIA; antes «INFO», CONTRATOS §12) por
+Messenger; a quien escribe se le manda la
 información. Con el Graph falso: nada sale a internet."""
 
 import random
@@ -74,7 +75,7 @@ def test_tope_lleno_responde_en_publico_que_escriba_info_sin_dm(base, falso):
     assert procesar.procesar_comentario(base, falso.graph(), "c1", AHORA, rng()) == "completado_desborde"
     assert falso.de("dm") == [] and len(falso.de("respuesta")) == 1
     publicado = textos_publicados(falso)[0]
-    assert "INFO" in publicado and "Ana" in publicado
+    assert "ACADEMIA" in publicado and "Ana" in publicado
     c = fila(base, "c1")
     assert c["motivo"] == "desborde: tope diario de mensajes privados" and c["publica_en"] and c["dm_en"] is None
     assert contacto(base, "fb-ana")["resultado"] == "desborde"
@@ -101,23 +102,25 @@ def test_limite_de_meta_sigue_con_el_desborde_y_no_toca_las_publicas_pendientes(
     assert falso.de("dm") == [] and len(falso.de("respuesta")) == 1
 
 
-def test_meta_caida_sigue_con_el_desborde(base, falso):
+def test_con_meta_caida_la_pagina_no_pasa_al_desborde_sigue_con_el_dm(base, falso):
+    # CONTRATOS §12: la Página ya no pausa 30 min por Meta caído; cada comentario hace sus 3 intentos de DM.
     con_meta_caida(base)
     meter_comentario(base, "c1", "Ana")
-    assert procesar.desborde_por_modo(base, AHORA) == "caida"
-    assert procesar.procesar_lote(base, falso.graph(), AHORA, rng(), solo_desborde=True) == 1
-    assert fila(base, "c1")["motivo"] == "desborde: Meta no responde"
+    assert procesar.desborde_por_modo(base, AHORA) is None
+    assert procesar.procesar_lote(base, falso.graph(), AHORA, rng()) == 1
+    assert fila(base, "c1")["estado"] == "completado"
 
 
-def test_con_meta_caida_al_primer_fallo_del_desborde_no_se_insiste(base, falso):
-    con_meta_caida(base)
+def test_tras_un_fallo_del_desborde_se_espera_un_minuto(base, falso):
+    en_limite(base)
     meter_comentario(base, "c1", "Ana", hace_min=12)
     meter_comentario(base, "c2", "Luis", hace_min=11)
     falso.poner("respuesta", error(None, None, 500))
     procesar.procesar_lote(base, falso.graph(), AHORA, rng(), solo_desborde=True)
     assert len(falso.de("respuesta")) == 1
-    assert procesar.desborde_por_modo(base, AHORA + timedelta(minutes=1)) is None
+    assert procesar.desborde_por_modo(base, AHORA + timedelta(seconds=30)) is None
     assert fila(base, "c2")["estado"] == "pendiente" and fila(base, "c2")["motivo"] is None
+    assert procesar.desborde_por_modo(base, AHORA + timedelta(minutes=1, seconds=1)) == "limite"
 
 
 @pytest.mark.parametrize("ajuste", ["orden_pausa", "apagado"])
@@ -173,7 +176,7 @@ def test_los_textos_de_desborde_nunca_dicen_revisa_tus_mensajes_ni_llevan_enlace
     for t in textos.TEXTOS_DE_FABRICA["respuesta_desborde"]:
         bajo = t.lower()
         assert "revisa tus mensajes" not in bajo and "{landing}" not in t and "http" not in bajo
-        assert "info" in bajo
+        assert "{palabra}" in t
 
 
 def test_ya_en_el_desborde_nunca_vuelve_al_dm_aunque_haya_hueco(base, falso):
@@ -270,17 +273,17 @@ def mensaje(conn, psid, texto, hace=timedelta(minutes=1), mid=None):
 
 
 def test_quien_escribe_info_recibe_la_informacion_una_sola_vez(base, falso):
-    mensaje(base, "psid-1", "Hola, INFO por favor")
+    mensaje(base, "psid-1", "Hola, ACADEMIA por favor")
     procesar.procesar_mensajes(base, falso.graph(), AHORA)
     enviados = falso.de("mensaje")
     assert len(enviados) == 1 and "utm_medium=dm" in enviados[0]["cuerpo"]["message"]["text"]
     assert contacto(base, "psid-1")["resultado"] == "info"
-    mensaje(base, "psid-1", "info", hace=timedelta(seconds=10))
+    mensaje(base, "psid-1", "ACADEMIA", hace=timedelta(seconds=10))
     procesar.procesar_mensajes(base, falso.graph(), AHORA)
     assert len(falso.de("mensaje")) == 1
 
 
-@pytest.mark.parametrize("texto", ["información", "Informacion porfa", "INFO"])
+@pytest.mark.parametrize("texto", ["academia", "Académia porfa", "ACADEMIA"])
 def test_variantes_de_info(base, falso, texto):
     mensaje(base, "psid-1", texto)
     procesar.procesar_mensajes(base, falso.graph(), AHORA)
@@ -296,7 +299,7 @@ def test_quien_recibio_el_desborde_recibe_la_informacion_escriba_lo_que_escriba(
     assert len(falso.de("mensaje")) == 1 and contacto(base, "fb-ana")["resultado"] == "info"
 
 
-@pytest.mark.parametrize("texto", ["hola", "¿cuánto cuesta?", "informes de la clase"])
+@pytest.mark.parametrize("texto", ["hola", "¿cuánto cuesta?", "informes de la clase", "info"])
 def test_sin_info_ni_desborde_no_se_contesta(base, falso, texto):
     mensaje(base, "psid-1", texto)
     procesar.procesar_mensajes(base, falso.graph(), AHORA)
@@ -307,44 +310,45 @@ def test_quien_ya_recibio_el_dm_no_recibe_otra_vez_la_informacion(base, falso):
     meter_comentario(base, "c1", "Ana", user_id="psid-1")
     procesar.procesar_comentario(base, falso.graph(), "c1", AHORA, rng())  # DM normal: el falso da psid-1
     assert contacto(base, "psid-1")["resultado"] == "dm"
-    mensaje(base, "psid-1", "info")
+    mensaje(base, "psid-1", "ACADEMIA")
     procesar.procesar_mensajes(base, falso.graph(), AHORA)
     assert falso.de("mensaje") == []
 
 
-def test_con_el_desborde_apagado_info_no_hace_nada(base, falso):
+def test_con_el_desborde_apagado_la_palabra_sigue_funcionando(base, falso):
+    # Respuesta del usuario (1 dic, CONTRATOS §12): en la Página la información no depende del desborde.
     config.guardar(base, "desborde", False)
-    mensaje(base, "psid-1", "info")
+    mensaje(base, "psid-1", "ACADEMIA")
     procesar.procesar_mensajes(base, falso.graph(), AHORA)
-    assert falso.de("mensaje") == []
+    assert len(falso.de("mensaje")) == 1
 
 
 def test_el_telefono_sigue_siendo_un_lead_y_no_se_manda_info(base, falso):
-    mensaje(base, "psid-1", "info, mi número es 801 555 1234")
+    mensaje(base, "psid-1", "ACADEMIA, mi número es 801 555 1234")
     procesar.procesar_mensajes(base, falso.graph(), AHORA)
     assert base.execute("SELECT COUNT(*) FROM leads").fetchone()[0] == 1
     assert contacto(base, "psid-1")["resultado"] != "info"
 
 
 def test_pasadas_24_h_ya_no_se_manda(base, falso):
-    mensaje(base, "psid-1", "info", hace=timedelta(hours=25))
+    mensaje(base, "psid-1", "ACADEMIA", hace=timedelta(hours=25))
     procesar.procesar_mensajes(base, falso.graph(), AHORA)
     assert falso.de("mensaje") == [] and contacto(base, "psid-1")["resultado"] == "info_fuera_de_plazo"
 
 
 def test_en_limite_de_meta_la_informacion_espera(base, falso):
     en_limite(base)
-    mensaje(base, "psid-1", "info")
+    mensaje(base, "psid-1", "ACADEMIA")
     procesar.procesar_mensajes(base, falso.graph(), AHORA)
     assert falso.de("mensaje") == [] and contacto(base, "psid-1")["resultado"] == "info_pendiente"
 
 
 def test_si_no_se_sabe_si_salio_no_se_repite(base, falso):
     falso.poner("mensaje", httpx.ReadTimeout)
-    mensaje(base, "psid-1", "info")
+    mensaje(base, "psid-1", "ACADEMIA")
     procesar.procesar_mensajes(base, falso.graph(), AHORA)
     assert contacto(base, "psid-1")["resultado"] == "info_incierta"
-    mensaje(base, "psid-1", "info?", hace=timedelta(seconds=5))
+    mensaje(base, "psid-1", "ACADEMIA?", hace=timedelta(seconds=5))
     procesar.procesar_mensajes(base, falso.graph(), AHORA)
     assert len(falso.de("mensaje")) == 1
 
@@ -359,13 +363,13 @@ def test_info_enviando_colgada_pasa_a_incierta(base):
 
 def test_modo_de_prueba_simula_la_informacion(base, falso):
     config.guardar(base, "modo_prueba", True)
-    mensaje(base, "psid-1", "info")
+    mensaje(base, "psid-1", "ACADEMIA")
     procesar.procesar_mensajes(base, falso.graph(), AHORA)
     assert falso.de("mensaje") == [] and contacto(base, "psid-1")["resultado"] == "info_simulada"
 
 
 def test_la_informacion_no_gasta_el_tope_de_dm(base, falso):
-    mensaje(base, "psid-1", "info")
+    mensaje(base, "psid-1", "ACADEMIA")
     procesar.procesar_mensajes(base, falso.graph(), AHORA)
     from bot import ritmo
 
@@ -411,20 +415,23 @@ def test_textos_y_registro_ensenan_el_desborde(panel, base, falso):
     assert "1 en desborde" in panel.get("/publicaciones").text
 
 
-@pytest.mark.parametrize("texto", ["escríbeme a info@salvaje.com", "mi web es salvaje.info"])
+@pytest.mark.parametrize("texto", ["escríbeme a academia@salvaje.com", "mi web es salvaje.academia"])
 def test_info_dentro_de_un_correo_o_una_web_no_cuenta(base, falso, texto):
     mensaje(base, "psid-1", texto)
     procesar.procesar_mensajes(base, falso.graph(), AHORA)
     assert falso.de("mensaje") == []
 
 
-def test_con_el_desborde_apagado_despues_la_info_pendiente_no_sale(base, falso):
+def test_con_el_desborde_apagado_la_info_pendiente_sale_igual(base, falso):
+    # Respuesta del usuario (1 dic, CONTRATOS §12): en la Página la información no depende del desborde.
     en_limite(base)
-    mensaje(base, "psid-1", "info")
+    mensaje(base, "psid-1", "ACADEMIA")
     procesar.procesar_mensajes(base, falso.graph(), AHORA)
     config.guardar(base, "desborde", False)
-    procesar.procesar_mensajes(base, falso.graph(), AHORA)
-    assert falso.de("mensaje") == [] and contacto(base, "psid-1")["resultado"] == "info_omitida"
+    despues = AHORA + timedelta(hours=1, minutes=1)
+    freno.Freno(base).estado(despues)
+    procesar.procesar_mensajes(base, falso.graph(), despues)
+    assert len(falso.de("mensaje")) == 1 and contacto(base, "psid-1")["resultado"] == "info"
 
 
 def test_publicacion_desactivada_con_el_desborde_marcado_no_se_publica(base, falso):

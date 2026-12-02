@@ -1313,7 +1313,8 @@ def _instalar_todo(preguntar: Preguntar, enviar: Enviar, sistema: str, bajar: Ba
         return 1
     print("6/8 Creando los accesos directos en el Escritorio…")
     accesos_directos(app, URL_PANEL_LOCAL, sistema)
-    print("7/8 Entrar en Facebook con la cuenta del perfil…")
+    print("7/8 Entrar en Facebook con tu cuenta. Si quieres que el bot conteste como tu Página, cambia a la Página "
+          "dentro de esa ventana antes de cerrarla…")
     if _respuesta_si(preguntar("    ¿Abrir ahora la ventana para entrar en Facebook? (S/n) ") or "s"):
         iniciar_sesion(datos, preguntar)
     else:
@@ -1337,7 +1338,8 @@ def _instalar_todo(preguntar: Preguntar, enviar: Enviar, sistema: str, bajar: Ba
     print(f"Abro el panel en el navegador: {URL_PANEL_LOCAL}")
     print(f"Más tarde: doble clic en «{ACCESO_PANEL}» en el Escritorio.")
     print("Lo primero en el panel: crea la contraseña del panel (la del Dueño). Guárdala bien.")
-    print("Después conecta la Página de Facebook desde el panel.")
+    print("Y ya: el bot lee los comentarios nuevos, manda el mensaje privado y contesta el comentario. Mientras esté "
+          "el «modo de prueba» (Ajustes), solo escribe a los usuarios de prueba.")
     print("El panel solo se abre en esta computadora, no desde internet.")
     print("No apagues esta computadora: si se apaga o se queda sin internet, ni la Página ni el perfil contestan.")
     print("No cierres la ventana de Chrome del bot. Mirarla no molesta; no escribas ni hagas clic dentro.")

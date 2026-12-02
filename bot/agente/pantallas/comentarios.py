@@ -112,7 +112,36 @@ def comentario_de_nodo(n: dict) -> dict | None:
 
 
 def _es_lista_comentarios(op: str, datos: Any) -> bool:
-    return op in OPERACIONES_COMENTARIOS or (not op and bool(nodos_comentario(datos)))
+    """¿Trae comentarios de la publicación? Por el contenido, no por el nombre: Facebook cambia los nombres internos
+    de sus consultas sin avisar y, con un nombre desconocido, antes no se leía nada (auditoría 2 dic). Las respuestas
+    de «crear comentario» no cuentan (son nuestras)."""
+    if op in OPERACIONES_CREAR_COMENTARIO:
+        return False
+    return op in OPERACIONES_COMENTARIOS or bool(nodos_comentario(datos))
+
+
+MAX_JSON_INICIAL = 3_000_000  # caracteres por <script>: los enormes no llevan los comentarios
+_LEER_JSON_INICIAL = """(maximo) => Array.from(document.querySelectorAll('script[type="application/json"]'))
+  .map(s => s.textContent || '').filter(t => t.length < maximo && t.includes('legacy_fbid'))"""
+
+
+def json_inicial(ctx: Contexto) -> list[Any]:
+    """Los datos que Facebook mete dentro de la página al cargarla (<script type="application/json">): ahí vienen los
+    primeros comentarios, que nunca pasan por /api/graphql/ (auditoría 2 dic)."""
+    import json
+
+    salida = []
+    try:
+        textos = ctx.pagina.evaluate(_LEER_JSON_INICIAL, MAX_JSON_INICIAL)
+    except Exception as e:  # noqa: BLE001 — sin estos datos queda el JSON de /api/graphql/ y el DOM
+        log.debug("No se pudo leer el JSON de la página: %s", e)
+        return salida
+    for t in textos or []:
+        try:
+            salida.append(json.loads(t))
+        except ValueError:
+            continue
+    return salida
 
 
 def _id_creado(datos: Any) -> str | None:
@@ -237,6 +266,11 @@ def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False,
             return nuevos
 
         ctx.pagina.wait_for_timeout(500)
+        for datos in json_inicial(ctx):  # los primeros comentarios, ya dentro de la página
+            for n in nodos_comentario(datos):
+                c = comentario_de_nodo(n)
+                if c is not None:
+                    vistos.setdefault(c["id"], c)
         while True:
             fin_espera = time.monotonic() + ESPERA_CARGA_MS / 1000
             while recoger() == 0 and time.monotonic() < fin_espera and paginas == 0 and not vistos:

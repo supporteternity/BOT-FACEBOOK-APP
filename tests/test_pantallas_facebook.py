@@ -291,6 +291,23 @@ def test_lee_todos_los_comentarios_hasta_uno_conocido(fb):
     assert "9001" not in ids  # paró al llegar a uno conocido
 
 
+def test_lee_aunque_facebook_cambie_el_nombre_de_la_consulta(fb, falso):
+    # Auditoría 2 dic: con un nombre interno que no está en la lista, antes no leía nada por JSON.
+    falso.op_lista = "CometUFICommentsProviderPaginationQuery"
+    r = fb.leer_comentarios(f"{B}/5", {"9005"}, completo=False)
+    assert r["origen"] == "json" and {"9008", "9007", "9006", "9005"} <= {c["id"] for c in r["comentarios"]}
+    assert all(c["fecha"] for c in r["comentarios"])  # con fecha: no se saltan como «anteriores»
+
+
+def test_lee_los_comentarios_que_ya_vienen_en_la_pagina(fb, falso):
+    # Auditoría 2 dic: los primeros comentarios vienen dentro del HTML, no por /api/graphql/.
+    falso.inicial_en_html = True
+    r = fb.leer_comentarios(f"{B}/5", set(), completo=False)
+    assert r["origen"] == "json"
+    primeros = {c["id"] for c in r["comentarios"]}
+    assert len(primeros) >= 3 and all(c["fecha"] for c in r["comentarios"])
+
+
 def test_repaso_completo_y_formato(fb):
     r = fb.leer_comentarios(f"{B}/5", {"9005"}, completo=True)
     por_id = {c["id"]: c for c in r["comentarios"]}
@@ -392,6 +409,18 @@ def test_sin_sesion_y_otra_cuenta(fb, falso, nav):
     assert fb.cuenta_en_sesion() is None
 
 
+def test_con_la_pagina_activa_el_bot_es_la_pagina(fb, falso, nav):
+    # 2 dic: el cliente entra y cambia a su Página de creador → el bot trabaja como la Página (cookie i_user).
+    falso.pagina_activa = "6100"
+    falso.poner_sesion(nav.contexto)
+    try:
+        assert fb.cuenta_en_sesion() == "6100"
+    finally:
+        falso.pagina_activa = None
+        falso.poner_sesion(nav.contexto)
+    assert fb.cuenta_en_sesion() == "100"
+
+
 def test_cuenta_en_sesion_y_autoprueba(fb):
     assert fb.cuenta_en_sesion() == "100"
     bien, fallos = fb.autoprueba()
@@ -440,3 +469,15 @@ def test_nada_sale_a_internet(nav, falso):
     with pytest.raises(ErrorPlaywright):
         nav.pagina.goto("https://example.org/", timeout=10_000)
     assert falso.bloqueados == ["https://example.org/"]
+
+
+# ---------------------------------------------------------------- Chrome sin marca de automatización (2 dic)
+
+
+def test_chrome_del_bot_no_se_anuncia_como_automatizado(nav):
+    # Como un Chrome normal: sin la barra «Chrome está controlado por software automatizado» ni navigator.webdriver.
+    pagina = nav.contexto.new_page()
+    try:
+        assert pagina.evaluate("() => navigator.webdriver") is not True
+    finally:
+        pagina.close()

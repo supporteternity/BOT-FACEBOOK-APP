@@ -27,7 +27,9 @@ def fila(conn, cid):
 
 
 def test_publicaciones_nuevas_llegan_desactivadas(vinculado):
+    # Con «solo las activadas» (ya no es lo de fábrica desde el 2 dic, pero sigue en Ajustes).
     conn = vinculado
+    config.guardar(conn, "perfil_publicaciones", "activadas")
     lista = [{"id": "500", "url": "https://www.facebook.com/100/posts/500", "tipo": "publicacion"},
              {"id": "501", "url": "https://malo.example/501", "tipo": "reel"}, {"id": "no-numero"}, "basura"]
     assert detector.guardar_publicaciones(conn, lista, AHORA) == 2

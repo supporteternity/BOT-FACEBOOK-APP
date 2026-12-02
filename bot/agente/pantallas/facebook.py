@@ -26,6 +26,7 @@ from bot.agente.pantallas import (
 from bot.agente.pantallas.comun import TECLEO_MS, Contexto
 from bot.agente.selectores import (
     COOKIE_CUENTA,
+    COOKIE_IDENTIDAD,
     URL_BASE,
     URL_EN_BLANCO,
     URL_MENSAJES,
@@ -66,8 +67,11 @@ class PantallasFacebook:
             raise
 
     def c_user(self) -> str | None:
+        """Número de la identidad con la que trabaja el bot: la Página si la persona cambió a ella (`i_user`), si no
+        la cuenta (`c_user`). Sin `c_user` no hay sesión: None (decisión del usuario, 2 dic)."""
         try:
-            return self.nav.cookie(COOKIE_CUENTA)
+            cuenta = self.nav.cookie(COOKIE_CUENTA)
+            return (self.nav.cookie(COOKIE_IDENTIDAD) or cuenta) if cuenta else None
         except ErrorPlaywright:
             return None
 

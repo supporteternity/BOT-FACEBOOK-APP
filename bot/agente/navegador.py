@@ -91,7 +91,11 @@ DIAS_CAPTURAS = 30
 
 # D65: Chrome del bot sin sonido. Al abrir un vídeo (p. ej. para fijar el comentario) podía sonar en la computadora
 # del cliente, también de noche. No cambia nada de lo que ve Facebook.
-ARGS_CHROME = ("--mute-audio",)
+ARGS_CHROME = ("--mute-audio",
+               # 2 dic (decisión del usuario: todo por navegador): como un Chrome normal, sin navigator.webdriver.
+               "--disable-blink-features=AutomationControlled")
+# Playwright añade --enable-automation (la barra «Chrome está controlado por software automatizado»): fuera.
+SIN_ARGS_DE_FABRICA = ("--enable-automation",)
 
 
 def limpiar_capturas(ahora: datetime | None = None, dias: int = DIAS_CAPTURAS) -> list[str]:
@@ -135,6 +139,7 @@ class Navegador:
                 headless=not self.visible,
                 viewport=None,  # tamaño de ventana normal de Chrome
                 args=[*ARGS_CHROME, *self.args_extra],
+                ignore_default_args=list(SIN_ARGS_DE_FABRICA),
             )
         except ErrorPlaywright as e:
             self._pw.stop()

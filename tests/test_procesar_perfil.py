@@ -370,7 +370,8 @@ def test_tope_del_perfil_solo_admite_los_botones():
         config.validar("perfil_descanso", "2-6")
     with pytest.raises(config.ErrorConfig):
         config.validar("perfil_zona", "Marte/Olimpo")
-    assert config.DEFAULTS["perfil_publicaciones"] == "activadas"
+    # 2 dic: entrar con la cuenta y que el bot ya trabaje: todas las publicaciones recientes, sin activarlas a mano.
+    assert config.DEFAULTS["perfil_publicaciones"] == "todas"
     assert config.DEFAULTS["perfil_bandeja"] == "todos"
     assert config.DEFAULTS["perfil_descanso"] == "02:00-06:00"
 

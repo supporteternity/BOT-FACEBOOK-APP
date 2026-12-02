@@ -68,7 +68,9 @@ DEFAULTS: dict[str, Any] = {
     "perfil_usuarios_prueba": [],  # números o alias de Facebook (con o sin «perfil:»)
     "perfil_orden_pausa": False,
     "perfil_apagado": False,
-    "perfil_publicaciones": "activadas",  # solo las que se activan en el panel (respuesta del dueño)
+    # 2 dic (usuario: «que solo entre con su cuenta y el bot empiece»): todas las de los últimos
+    # `perfil_dias_publicaciones` días. Lo comentado antes de vincular se salta igual (`anterior`).
+    "perfil_publicaciones": "todas",
     "perfil_bandeja": "todos",  # el bot lee todos los chats del perfil (respuesta del dueño)
     "perfil_dias_publicaciones": 7,
     "perfil_descanso": "02:00-06:00",  # 4 h cada noche, hora del cliente

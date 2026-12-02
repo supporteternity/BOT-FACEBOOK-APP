@@ -45,6 +45,9 @@ URL_SOLICITUDES = f"{URL_BASE}/messages/requests/"  # POR_CALIBRAR: «Solicitude
 URL_NOTIFICACIONES = f"{URL_BASE}/notifications"
 URL_EN_BLANCO = "about:blank"
 COOKIE_CUENTA = "c_user"  # número de la cuenta con la sesión iniciada
+# Experiencia nueva de Páginas (2 dic): al cambiar a la Página, Facebook guarda su número en `i_user` y todo lo que se
+# hace (comentar, Messenger) sale como la Página. El bot trabaja como esa identidad.
+COOKIE_IDENTIDAD = "i_user"
 
 
 def url_chat(numero: str) -> str:

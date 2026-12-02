@@ -78,11 +78,16 @@ class FalsoFacebook:
     cuenta: str = "100"
     nombre_cuenta: str = "Salvaje"
     sesion: str | None = "100"  # cookie c_user (None = sin sesión)
+    pagina_activa: str | None = None  # cookie i_user: la persona cambió a su Página (experiencia nueva de Páginas)
     personas: dict[str, Persona] = field(default_factory=dict)
     publicaciones: dict[str, Publicacion] = field(default_factory=dict)
     # None | checkpoint | captcha | demasiado_rapido | suspendida | ventana
     aviso: str | None = None
     pagina_comentarios: int = 3
+    # Como el Facebook real (2 dic): el nombre interno de la consulta de comentarios cambia sin avisar, y los primeros
+    # comentarios vienen ya dentro de la página (JSON en <script type="application/json">), sin pasar por /api/graphql/.
+    op_lista: str = "ComentariosLista"
+    inicial_en_html: bool = False
     enviados: list[dict] = field(default_factory=list)
     publicados: list[dict] = field(default_factory=list)
     aceptadas: list[str] = field(default_factory=list)
@@ -102,6 +107,9 @@ class FalsoFacebook:
         if self.sesion:
             contexto.add_cookies([{"name": "c_user", "value": self.sesion, "domain": ".facebook.com", "path": "/",
                                    "secure": True}])
+            if self.pagina_activa:
+                contexto.add_cookies([{"name": "i_user", "value": self.pagina_activa, "domain": ".facebook.com",
+                                       "path": "/", "secure": True}])
 
     # ------------------------------------------------------------ servidor
 
@@ -185,7 +193,7 @@ class FalsoFacebook:
         elif op == "MalSolicitud":
             self.pulsados_mal.append(v.get("que", ""))
             ruta.fulfill(json={"data": {}})
-        elif op == "ComentariosLista":
+        elif op in ("ComentariosLista", self.op_lista):
             ruta.fulfill(body="for (;;);" + json.dumps(self._lista(v["post"], v.get("orden", "relevantes"),
                                                                     int(v.get("cursor") or 0))),
                          content_type="application/json")
@@ -392,7 +400,8 @@ if (sol) {
         cerrada = '<p>Los comentarios están desactivados.</p>' if pub.cerrada else ""
         cuerpo = (f'<div role="main"><div role="article" aria-label="Publicación de {escape(self.nombre_cuenta)}">'
                   f'<div dir="auto">Publicación {post}</div></div>{cerrada}'
-                  + ('' if foco else '<div role="button" id="filtro" tabindex="0">Más relevantes</div>')
+                  + ('' if foco or self.inicial_en_html else
+                     '<div role="button" id="filtro" tabindex="0">Más relevantes</div>')
                   + '<div id="lista"></div><div role="button" id="mas" tabindex="0" style="display:none">'
                   'Ver más comentarios</div></div>')
         script = """<script>%(gql)s
@@ -451,7 +460,7 @@ function responder(a, n, nombre) {
 }
 async function cargar(reiniciar) {
   if (reiniciar) { lista.innerHTML = ''; cursor = 0; }
-  const d = await gql('ComentariosLista', {post: POST, orden, cursor});
+  const d = await gql(OP_LISTA, {post: POST, orden, cursor});
   const c = d.data.node.comment_rendering_instance.comments;
   c.edges.forEach(e => lista.appendChild(articulo(e.node, null)));
   cursor = Number(c.page_info.end_cursor || 0);
@@ -467,7 +476,17 @@ if (filtro) filtro.onclick = () => {
   m.children[1].onclick = () => { orden = 'todos'; filtro.textContent = 'Más recientes'; m.remove(); cargar(true); };
   document.body.appendChild(m);
 };
-if (FOCO) lista.appendChild(articulo(FOCO, null)); else cargar(true);
+const OP_LISTA = %(op_lista)s, INICIAL = %(inicial)s;
+if (FOCO) lista.appendChild(articulo(FOCO, null));
+else if (INICIAL) {
+  const c = INICIAL.data.node.comment_rendering_instance.comments;
+  c.edges.forEach(e => lista.appendChild(articulo(e.node, null)));
+} else cargar(true);
 </script>""" % {"gql": self._gql_js(), "post": json.dumps(post), "cerrada": json.dumps(pub.cerrada),  # noqa: UP031
-                "foco": json.dumps(self._nodo(c) if c else None)}
+                "foco": json.dumps(self._nodo(c) if c else None), "op_lista": json.dumps(self.op_lista),
+                "inicial": "null" if foco or not self.inicial_en_html else "JSON.parse(document.getElementById("
+                "'datos-iniciales').textContent)"}
+        if self.inicial_en_html and not foco:
+            datos = json.dumps(self._lista(post, "todos", 0)).replace("</", "<\\/")
+            script = f'<script type="application/json" id="datos-iniciales" data-sjs>{datos}</script>' + script
         return self._pagina(cuerpo, script)

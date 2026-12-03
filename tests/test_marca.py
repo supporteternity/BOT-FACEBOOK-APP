@@ -133,6 +133,21 @@ def test_fondos_azul_y_beige():
     assert bloque_tokens(css, ':root[data-tema="oscuro"]')["fondo"] == "#0B1730"
 
 
+def test_ambar_de_aviso_sigue_destacando():
+    """Revisión del 3 dic: con botones ámbar, la barra del tope y los interruptores normales van en azul, para que
+    la barra llena (ámbar) y el interruptor de modo de prueba (ámbar) se sigan distinguiendo."""
+    css = (ESTATICOS / "estilo.css").read_text(encoding="utf-8")
+    assert ".barra-tope span { display: block; height: 100%; border-radius: inherit; background: var(--relleno); }" in css
+    assert ".interruptor input:checked { background: var(--relleno); }" in css
+    claro = bloque_tokens(css, ":root")
+    oscuro = {**claro, **bloque_tokens(css, ':root[data-tema="oscuro"]')}
+    for t in (claro, oscuro):                       # se distinguen por el tono: el relleno es azul, no ámbar
+        r, g, b = (int(t["relleno"][i:i + 2], 16) for i in (1, 3, 5))
+        assert b > r + 60 and b > g + 30, t["relleno"]
+    # el número del filtro activo, con el color entero sobre el ámbar
+    assert ".filtro-pildora[aria-current] .tenue { color: inherit; }" in css
+
+
 def test_placa_salvaje_intacta():
     css = (ESTATICOS / "estilo.css").read_text(encoding="utf-8")
     assert "background: var(--negro); border: 1px solid rgb(190 152 114 / .28)" in css

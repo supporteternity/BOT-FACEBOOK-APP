@@ -12,6 +12,7 @@
   --boton-arriba: #D69A22; --boton-abajo: #BF8010; --sobre-boton: #1A1200;
   --deg-boton: linear-gradient(180deg, var(--boton-arriba) 0%, var(--boton-abajo) 100%);
   --resplandor-a: #2C5BA8; --resplandor-b: #F5B544;
+  --relleno: #2C5BA8;   /* barra del tope e interruptores: azul, para que el ámbar siga siendo «ojo» */
   --bisel: inset 0 1px 0 rgb(255 255 255 / .22), inset 0 -1px 0 rgb(0 0 0 / .25);
   --deg-noche: radial-gradient(120% 90% at 50% 0%, #15294A 0%, #0D1B36 55%, #0B1730 100%);
 
@@ -75,6 +76,7 @@
     --acento-suave: #23304A;
     --bronce-texto: #F5B544;
     --boton-arriba: #F7C25E; --boton-abajo: #E9A630;
+    --relleno: #5B8FE0;
 
     --verde: #5EE0A5;  --verde-suave: #10291F;
     --azul:  #8CC4FF;  --azul-suave:  #112238;
@@ -101,6 +103,7 @@
   --acento-suave: #23304A;
   --bronce-texto: #F5B544;
   --boton-arriba: #F7C25E; --boton-abajo: #E9A630;
+  --relleno: #5B8FE0;
 
   --verde: #5EE0A5;  --verde-suave: #10291F;
   --azul:  #8CC4FF;  --azul-suave:  #112238;
@@ -334,7 +337,7 @@ legend { font-weight: 600; padding: 0; }
                      border-radius: var(--r-pildora); background: var(--borde-fuerte); cursor: pointer; transition: background var(--rapido); }
 .interruptor input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%;
                             background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .3); transition: transform 200ms var(--curva); }
-.interruptor input:checked { background: var(--boton-abajo); }
+.interruptor input:checked { background: var(--relleno); }
 .interruptor input:checked::after { transform: translateX(18px); }
 .interruptor-ambar input:checked { background: #C27A0A; }
 .interruptor input:focus-visible { outline: 2px solid var(--acento); outline-offset: 3px; }
@@ -783,7 +786,7 @@ html.con-js #form-correo.plegado { display: none; }
              mask-image: linear-gradient(90deg, #000 calc(100% - 40px), transparent); padding-right: 40px; scroll-snap-type: x proximity; }
   .filtro-pildora { scroll-snap-align: start; }
 }
-.filtro-pildora[aria-current] .tenue { color: inherit; opacity: .8; }   /* el número del filtro activo, legible sobre el ámbar */
+.filtro-pildora[aria-current] .tenue { color: inherit; }   /* el número del filtro activo, legible sobre el ámbar */
 
 /* Registro: «Enviar mensaje privado ahora» (mensaje a mano) y cómo fue */
 .form-a-mano { margin-top: var(--e2); }
@@ -852,7 +855,7 @@ html.con-js #form-correo.plegado { display: none; }
 .tope-hoy p { font-size: var(--t-pequena); color: var(--tenue); }
 .tope-hoy strong { color: var(--tinta); }
 .barra-tope { margin-top: var(--e2); height: 8px; border-radius: var(--r-pildora); background: var(--superficie-2); overflow: hidden; }
-.barra-tope span { display: block; height: 100%; border-radius: inherit; background: var(--deg-boton); }
+.barra-tope span { display: block; height: 100%; border-radius: inherit; background: var(--relleno); }
 .tope-hoy.lleno .barra-tope span { background: var(--ambar); }
 .meta-inicio { margin-top: var(--e4); }
 .meta-inicio h2 { font-size: var(--t-grande); }

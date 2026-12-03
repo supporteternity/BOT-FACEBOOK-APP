@@ -109,13 +109,34 @@ def test_contraste_de_la_paleta_en_claro_y_oscuro():
     for nombre, t in (("claro", claro), ("oscuro", oscuro)):
         for texto, fondo in PARES_TEXTO:
             assert contraste(t[texto], t[fondo]) >= 4.5, (nombre, texto, fondo)
-    # botón principal: texto blanco sobre los dos extremos del degradado cobre
-    for color in (claro["cobre-boton-arriba"], claro["cobre-boton-abajo"]):
-        assert contraste("#FFFFFF", color) >= 4.5, color
+    # botón principal (ámbar, 3 dic): su texto oscuro sobre los dos extremos del degradado, en claro y en oscuro
+    for nombre, t in (("claro", claro), ("oscuro", oscuro)):
+        for extremo in ("boton-arriba", "boton-abajo"):
+            assert contraste(t["sobre-boton"], t[extremo]) >= 4.5, (nombre, extremo)
     # los dos bloques oscuros (automático y elegido con el botón) dicen lo mismo
     inicio = css.index("@media (prefers-color-scheme: dark)")
     auto = bloque_tokens(css[inicio:], '  :root:not([data-tema="claro"])')
     assert auto == bloque_tokens(css, ':root[data-tema="oscuro"]')
+
+
+def test_css_sin_cobre():
+    """Colores del usuario (3 dic): fondos azul o beige, botones ámbar; del cobre solo queda la placa del logo."""
+    css = (ESTATICOS / "estilo.css").read_text(encoding="utf-8").upper()
+    for viejo in ("#905B3C", "#6D3C28", "#7A4A30", "#A97851", "#2E100A", "#3A2418", "#151210",
+                  "--COBRE", "--DEG-COBRE", "RGB(79 36 22", "--BRONCE:", "VAR(--BRONCE)"):
+        assert viejo not in css, viejo
+
+
+def test_fondos_azul_y_beige():
+    css = (ESTATICOS / "estilo.css").read_text(encoding="utf-8")
+    assert bloque_tokens(css, ":root")["fondo"] == "#F4EDE1"
+    assert bloque_tokens(css, ':root[data-tema="oscuro"]')["fondo"] == "#0B1730"
+
+
+def test_placa_salvaje_intacta():
+    css = (ESTATICOS / "estilo.css").read_text(encoding="utf-8")
+    assert "background: var(--negro); border: 1px solid rgb(190 152 114 / .28)" in css
+    assert "--negro: #0B0B0B" in css
 
 
 # Huellas (sha256) de los nombres que no pueden salir en lo que ve el cliente: así esta prueba no los escribe.
@@ -143,6 +164,20 @@ def test_cabecera_con_marca(anonimo):
     assert pagina.index('<dialog id="confirmar-apagar"') > pagina.index("<main")
     assert '/estaticos/marca/icono-32.png' in pagina and 'rel="apple-touch-icon" href="/estaticos/marca/icono-180.png' in pagina
     assert "data:image/svg+xml" not in pagina           # fuera el avión de papel
+
+
+def test_logo_facebook_junto_a_salvaje(anonimo):
+    """Pedido del usuario (3 dic): el logo de Facebook a un lado del de SALVAJE, en la barra del panel."""
+    anonimo.post("/entrar", data={"contrasena": "clave-panel"})
+    pagina = anonimo.get("/").text
+    img = '<img class="marca-facebook" src="/estaticos/marca/facebook.svg?v='
+    assert img in pagina and 'alt="Facebook"' in pagina
+    assert pagina.index("salvaje-nombre.png") < pagina.index(img) < pagina.index('class="marca-sub"')
+    assert "facebook.svg" not in anonimo.get("/entrar").text      # solo en la barra del panel
+    r = anonimo.get("/estaticos/marca/facebook.svg")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml")
+    svg = (MARCA / "facebook.svg").read_text(encoding="utf-8")
+    assert "<script" not in svg.lower() and "#0866FF" in svg.upper() and len(svg) < 2048
 
 
 def test_entrar_con_logo(anonimo):

@@ -120,35 +120,39 @@ def test_contraste_de_la_paleta_en_claro_y_oscuro():
 
 
 def test_css_sin_cobre():
-    """Colores del usuario (3 dic, 4 dic): fondos negro o beige, botones ámbar; del cobre solo queda la placa del logo."""
+    """Colores del usuario (3 dic, 4 dic): fondos azul medianoche o beige, botones ámbar; del cobre solo queda la placa del logo."""
     css = (ESTATICOS / "estilo.css").read_text(encoding="utf-8").upper()
     for viejo in ("#905B3C", "#6D3C28", "#7A4A30", "#A97851", "#2E100A", "#3A2418", "#151210",
                   "--COBRE", "--DEG-COBRE", "RGB(79 36 22", "--BRONCE:", "VAR(--BRONCE)"):
         assert viejo not in css, viejo
 
 
-def test_fondos_negro_y_beige():
-    """Pedido del cliente (4 dic): fuera el azul, algo más oscuro y elegante (negro ónix y dorado)."""
+def test_fondos_azul_medianoche_y_beige():
+    """Cliente (4 dic): el azul del 3 dic (#0B1730) no le gustó por brillante; lo quiere más oscuro y elegante,
+    pero azul, no negro. Azul medianoche: poca luz y poca saturación."""
     css = (ESTATICOS / "estilo.css").read_text(encoding="utf-8")
     assert bloque_tokens(css, ":root")["fondo"] == "#F4EDE1"
-    assert bloque_tokens(css, ':root[data-tema="oscuro"]')["fondo"] == "#0A0A0B"
-    for azul in ("#0B1730", "#0D1B36", "#15294A", "#0F1F3D", "#162A4F", "#22385F", "#33507F", "#2C5BA8", "#5B8FE0",
-                 "#D6D9DF", "#AEB6C4", "#23304A", "RGB(44 91 168", "RGB(11 23 48"):
-        assert azul not in css.upper(), azul
+    oscuro = bloque_tokens(css, ':root[data-tema="oscuro"]')
+    assert oscuro["fondo"] == "#081224"
+    r, g, b = (int(oscuro["fondo"][i:i + 2], 16) for i in (1, 3, 5))
+    assert b > r + 15 and b > g + 8 and max(r, g, b) < 0x30      # se ve azul, y oscuro
+    for viejo in ("#0B1730", "#0D1B36", "#15294A", "#0F1F3D", "#162A4F", "#22385F", "#33507F", "#2C5BA8", "#5B8FE0",
+                  "#D6D9DF", "#AEB6C4", "#23304A", "#0A0A0B", "#121214", "#1A1A1D"):
+        assert viejo not in css.upper(), viejo
 
 
 def test_ambar_de_aviso_sigue_destacando():
     """Revisión del 3 dic: con botones ámbar, la barra del tope y los interruptores normales van en otro color, para
     que la barra llena (ámbar) y el interruptor de modo de prueba (ámbar) se sigan distinguiendo. Desde el 4 dic,
-    grafito (gris sin tinte) en vez de azul."""
+    azul acero apagado, que no se confunde con el ámbar."""
     css = (ESTATICOS / "estilo.css").read_text(encoding="utf-8")
     assert ".barra-tope span { display: block; height: 100%; border-radius: inherit; background: var(--relleno); }" in css
     assert ".interruptor input:checked { background: var(--relleno); }" in css
     claro = bloque_tokens(css, ":root")
     oscuro = {**claro, **bloque_tokens(css, ':root[data-tema="oscuro"]')}
-    for t in (claro, oscuro):                       # se distinguen por el tono: el relleno es gris, no ámbar
+    for t in (claro, oscuro):                       # se distinguen por el tono: el relleno es azul, no ámbar
         r, g, b = (int(t["relleno"][i:i + 2], 16) for i in (1, 3, 5))
-        assert max(r, g, b) - min(r, g, b) <= 16, t["relleno"]
+        assert b > r + 40 and b > g + 20, t["relleno"]
     # el número del filtro activo, con el color entero sobre el ámbar
     assert ".filtro-pildora[aria-current] .tenue { color: inherit; }" in css
 

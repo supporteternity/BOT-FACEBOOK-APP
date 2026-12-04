@@ -1,4 +1,4 @@
-/* Panel del bot · marca SALVAJE con fondos negro ónix o beige y botones ámbar (3 y 4 dic); Montserrat en todo (PLAN-OFICIAL §10 ter, D33).
+/* Panel del bot · marca SALVAJE con fondos azul medianoche o beige y botones ámbar (3 y 4 dic); Montserrat en todo (PLAN-OFICIAL §10 ter, D33).
    Sin compilación: CSS propio, tokens en :root, modo oscuro automático. PLAN-OFICIAL §10 bis y §10 ter (D24, D33). */
 
 @font-face { font-family: "Montserrat"; src: url("/estaticos/fuentes/montserrat.woff2") format("woff2");
@@ -8,13 +8,13 @@
 :root {
   /* marca: el negro es el fondo de la placa del logo SALVAJE; marfil, el texto sobre lo oscuro */
   --negro: #0B0B0B;  --marfil: #F7ECD8;
-  /* colores del usuario: fondos negro ónix (4 dic, antes azul) o beige, botones ámbar dorado */
+  /* colores del usuario: fondos azul medianoche (4 dic, más profundo que el del 3 dic) o beige, botones ámbar dorado */
   --boton-arriba: #D69A22; --boton-abajo: #BF8010; --sobre-boton: #1A1200;
   --deg-boton: linear-gradient(180deg, var(--boton-arriba) 0%, var(--boton-abajo) 100%);
-  --resplandor-a: #6E6E78; --resplandor-b: #F5B544;
-  --relleno: #3A3A40;   /* barra del tope e interruptores: grafito, para que el ámbar siga siendo «ojo» */
+  --resplandor-a: #2F4F85; --resplandor-b: #F5B544;
+  --relleno: #2B4A7A;   /* barra del tope e interruptores: azul acero, para que el ámbar siga siendo «ojo» */
   --bisel: inset 0 1px 0 rgb(255 255 255 / .22), inset 0 -1px 0 rgb(0 0 0 / .25);
-  --deg-noche: radial-gradient(120% 90% at 50% 0%, #1D1D21 0%, #131315 55%, #0A0A0B 100%);
+  --deg-noche: radial-gradient(120% 90% at 50% 0%, #14233F 0%, #0C172C 55%, #081224 100%);
 
   /* superficies y texto (claro) */
   --tinta: #1A1512;
@@ -65,18 +65,18 @@
   :root:not([data-tema="claro"]) {
     --tinta: #F7ECD8;
     --tenue: #BFAE9C;
-    --fondo: #0A0A0B;
-    --superficie: #121214;
-    --superficie-2: #1A1A1D;
-    --borde: #2A2A2E;
-    --borde-fuerte: #3C3C42;
+    --fondo: #081224;
+    --superficie: #0D1A30;
+    --superficie-2: #14233F;
+    --borde: #1F3250;
+    --borde-fuerte: #2E4668;
     --riesgo-texto: #FFB4AB; --riesgo-fondo: #3A0E10; --riesgo-borde: #7A2A2A;
     --ok-texto: #8FE0B0; --ok-fondo: #0F2E1D;
     --acento: #F5B544;
-    --acento-suave: #2A2418;
+    --acento-suave: #1B2740;
     --bronce-texto: #F5B544;
     --boton-arriba: #F7C25E; --boton-abajo: #E9A630;
-    --relleno: #8C8C94;
+    --relleno: #6F8FC2;
 
     --verde: #5EE0A5;  --verde-suave: #10291F;
     --azul:  #8CC4FF;  --azul-suave:  #112238;
@@ -92,18 +92,18 @@
 :root[data-tema="oscuro"] {
   --tinta: #F7ECD8;
   --tenue: #BFAE9C;
-  --fondo: #0A0A0B;
-  --superficie: #121214;
-  --superficie-2: #1A1A1D;
-  --borde: #2A2A2E;
-  --borde-fuerte: #3C3C42;
+  --fondo: #081224;
+  --superficie: #0D1A30;
+  --superficie-2: #14233F;
+  --borde: #1F3250;
+  --borde-fuerte: #2E4668;
   --riesgo-texto: #FFB4AB; --riesgo-fondo: #3A0E10; --riesgo-borde: #7A2A2A;
   --ok-texto: #8FE0B0; --ok-fondo: #0F2E1D;
   --acento: #F5B544;
-  --acento-suave: #2A2418;
+  --acento-suave: #1B2740;
   --bronce-texto: #F5B544;
   --boton-arriba: #F7C25E; --boton-abajo: #E9A630;
-  --relleno: #8C8C94;
+  --relleno: #6F8FC2;
 
   --verde: #5EE0A5;  --verde-suave: #10291F;
   --azul:  #8CC4FF;  --azul-suave:  #112238;
@@ -394,7 +394,7 @@ form.con-cambios .barra-guardar .estado-cambios::before { content: ""; width: 9p
 .estado-cola-datos strong { color: var(--marfil); }
 .estado-cola-vacia { margin: var(--e2) 0 0; color: rgb(247 236 216 / .7); font-size: var(--t-pequena); }
 
-/* Tarjeta de estado: negro ónix y el resplandor del color del estado. */
+/* Tarjeta de estado: azul medianoche y el resplandor del color del estado. */
 .estado { position: relative; isolation: isolate; overflow: hidden; color: var(--marfil); border-radius: 28px; padding: 28px;
           background: var(--deg-noche); border: 1px solid rgb(247 236 216 / .08); box-shadow: var(--sombra-2); }
 .estado::before { content: ""; position: absolute; z-index: -1; inset: -40% -20% auto auto; width: 520px; height: 520px; border-radius: 50%;
@@ -674,9 +674,9 @@ tbody tr:hover td { background: var(--superficie-2); }
 /* ================================================================== Entrar: logo SALVAJE sobre negro */
 .pagina-entrar { min-height: 100vh; min-height: 100dvh; color-scheme: dark; color: var(--marfil);
   background:
-    radial-gradient(50% 40% at 50% 30%, rgb(245 181 68 / .12), transparent 65%),
+    radial-gradient(50% 40% at 50% 30%, rgb(47 79 133 / .30), transparent 65%),
     radial-gradient(80% 60% at 50% 100%, rgb(245 181 68 / .06), transparent 70%),
-    linear-gradient(160deg, #1D1D21 0%, #0A0A0B 100%); }
+    linear-gradient(160deg, #14233F 0%, #070F1E 100%); }
 main.entrar { max-width: 440px; padding-top: clamp(40px, 12vh, 120px); }
 .entrar-marca { display: grid; justify-items: center; gap: var(--e4); margin-bottom: var(--e8); text-align: center; }
 .entrar-logo { width: min(240px, 62vw); height: auto; display: block; }

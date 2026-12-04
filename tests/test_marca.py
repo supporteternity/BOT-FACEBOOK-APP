@@ -109,7 +109,7 @@ def test_contraste_de_la_paleta_en_claro_y_oscuro():
     for nombre, t in (("claro", claro), ("oscuro", oscuro)):
         for texto, fondo in PARES_TEXTO:
             assert contraste(t[texto], t[fondo]) >= 4.5, (nombre, texto, fondo)
-    # botón principal (ámbar, 3 dic): su texto oscuro sobre los dos extremos del degradado, en claro y en oscuro
+    # botón principal (blanco, 4 dic; antes ámbar): su texto oscuro sobre los dos extremos del degradado, en claro y en oscuro
     for nombre, t in (("claro", claro), ("oscuro", oscuro)):
         for extremo in ("boton-arriba", "boton-abajo"):
             assert contraste(t["sobre-boton"], t[extremo]) >= 4.5, (nombre, extremo)
@@ -229,3 +229,17 @@ def test_imagenes_de_marca_con_version_para_la_cache(anonimo):
     for pagina in (anonimo.get("/").text, anonimo.get("/entrar").text):
         for url in re.findall(r'"(/estaticos/marca/[^"]+)"', pagina):
             assert "?v=" in url, url
+
+
+def test_botones_blancos():
+    """Pedido del usuario (4 dic): botones blancos en lugar de ámbar. El ámbar queda para avisos, enlaces y foco."""
+    css = (ESTATICOS / "estilo.css").read_text(encoding="utf-8")
+    claro = bloque_tokens(css, ":root")
+    oscuro = {**claro, **bloque_tokens(css, ':root[data-tema="oscuro"]')}
+    for t in (claro, oscuro):
+        assert t["boton-arriba"] == "#FFFFFF"
+        assert contraste(t["boton-arriba"], t["boton-abajo"]) < 1.2          # blanco liso, sin tinte
+    assert contraste(claro["borde-boton"], claro["fondo"]) >= 1.3            # sobre el beige se ve el contorno
+    assert "border: 1px solid var(--borde-boton)" in css
+    for ambar in ("#D69A22", "#BF8010", "#F7C25E", "#E9A630"):
+        assert ambar not in css.upper(), ambar

@@ -1,4 +1,4 @@
-/* Panel del bot · marca SALVAJE con fondos azul medianoche o beige y botones ámbar (3 y 4 dic); Montserrat en todo (PLAN-OFICIAL §10 ter, D33).
+/* Panel del bot · marca SALVAJE con fondos azul medianoche o beige y botones blancos (4 dic); Montserrat en todo (PLAN-OFICIAL §10 ter, D33).
    Sin compilación: CSS propio, tokens en :root, modo oscuro automático. PLAN-OFICIAL §10 bis y §10 ter (D24, D33). */
 
 @font-face { font-family: "Montserrat"; src: url("/estaticos/fuentes/montserrat.woff2") format("woff2");
@@ -8,8 +8,8 @@
 :root {
   /* marca: el negro es el fondo de la placa del logo SALVAJE; marfil, el texto sobre lo oscuro */
   --negro: #0B0B0B;  --marfil: #F7ECD8;
-  /* colores del usuario: fondos azul medianoche (4 dic, más profundo que el del 3 dic) o beige, botones ámbar dorado */
-  --boton-arriba: #D69A22; --boton-abajo: #BF8010; --sobre-boton: #1A1200;
+  /* colores del usuario: fondos azul medianoche (4 dic, más profundo que el del 3 dic) o beige, botones blancos (4 dic, antes ámbar) */
+  --boton-arriba: #FFFFFF; --boton-abajo: #ECEFF4; --sobre-boton: #081224; --borde-boton: #C9BDA9;
   --deg-boton: linear-gradient(180deg, var(--boton-arriba) 0%, var(--boton-abajo) 100%);
   --resplandor-a: #2F4F85; --resplandor-b: #F5B544;
   --relleno: #2B4A7A;   /* barra del tope e interruptores: azul acero, para que el ámbar siga siendo «ojo» */
@@ -75,7 +75,7 @@
     --acento: #F5B544;
     --acento-suave: #1B2740;
     --bronce-texto: #F5B544;
-    --boton-arriba: #F7C25E; --boton-abajo: #E9A630;
+    --boton-arriba: #FFFFFF; --boton-abajo: #ECEFF4; --borde-boton: #ECEFF4;
     --relleno: #6F8FC2;
 
     --verde: #5EE0A5;  --verde-suave: #10291F;
@@ -102,7 +102,7 @@
   --acento: #F5B544;
   --acento-suave: #1B2740;
   --bronce-texto: #F5B544;
-  --boton-arriba: #F7C25E; --boton-abajo: #E9A630;
+  --boton-arriba: #FFFFFF; --boton-abajo: #ECEFF4; --borde-boton: #ECEFF4;
   --relleno: #6F8FC2;
 
   --verde: #5EE0A5;  --verde-suave: #10291F;
@@ -295,11 +295,11 @@ main { max-width: 1120px; margin: 0 auto; padding: var(--e8) var(--e4) var(--e12
   display: inline-flex; align-items: center; justify-content: center; gap: var(--e2);
   font: inherit; font-weight: 600; line-height: 1.2; text-decoration: none; cursor: pointer;
   min-height: 44px; padding: 10px 22px; border-radius: var(--r-pildora);
-  background: var(--deg-boton); color: var(--sobre-boton); border: 1px solid transparent;
+  background: var(--deg-boton); color: var(--sobre-boton); border: 1px solid var(--borde-boton);
   box-shadow: var(--bisel), 0 8px 20px -10px rgb(0 0 0 / .55);
   transition: filter var(--rapido), transform var(--rapido), box-shadow var(--rapido);
 }
-.boton:hover, button:hover { filter: brightness(1.12); }
+.boton:hover, button:hover { filter: brightness(.93); }
 .boton:active, button:active { transform: translateY(1px); }
 .boton .icono, button .icono { width: 18px; height: 18px; }
 .boton-secundario, button.secundario { background: transparent; color: var(--tinta); border-color: var(--borde-fuerte); box-shadow: none; }
@@ -941,3 +941,8 @@ html.con-js #form-correo.plegado { display: none; }
 .plegable[open] > summary::after { transform: rotate(-135deg); }
 .plegable[open] > summary { margin-bottom: var(--e3); }
 .plegable h3 { margin-top: var(--e6); }
+
+/* Lo que está elegido (pestaña activa, segmento, filtro) es blanco como los botones: con su contorno se ve sobre el beige. */
+.nav-escritorio a[aria-current="page"], .menu-movil nav a[aria-current="page"], .legal-enlaces a[aria-current="page"],
+.segmento:has(input:checked), .selector-vista button[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--borde-boton); }
+.filtro-pildora[aria-current="true"] { border-color: var(--borde-boton); }

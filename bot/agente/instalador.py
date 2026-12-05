@@ -1059,6 +1059,67 @@ def _cerrar_con_cuidado(proc: subprocess.Popen) -> None:
             proc.kill()
 
 
+def _pid_vivo(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+class _ChromeAparte:
+    """Chrome abierto por macOS (no es hijo nuestro): lo mínimo de Popen que usa `_cerrar_con_cuidado`."""
+
+    def __init__(self, pid: int):
+        self.pid = pid
+
+    def poll(self) -> int | None:
+        return None if _pid_vivo(self.pid) else 0
+
+    def terminate(self) -> None:
+        import signal
+
+        os.kill(self.pid, signal.SIGTERM)
+
+    def kill(self) -> None:
+        import signal
+
+        os.kill(self.pid, signal.SIGKILL)
+
+    def wait(self, timeout: float | None = None) -> int:
+        limite = time.monotonic() + (timeout if timeout is not None else 10**9)
+        while self.poll() is None:
+            if time.monotonic() >= limite:
+                raise subprocess.TimeoutExpired("chrome", timeout or 0)
+            time.sleep(0.5)
+        return 0
+
+
+def _abrir_chrome(chrome: Path, perfil: Path, espera_pid_s: float = 30):
+    """En Mac, por macOS (`open -n -a`): así el «responsable» del proceso es Chrome y no la Terminal, y macOS le
+    pide a Chrome el permiso de Bluetooth. Sin él, el QR de Facebook (passkey del celular, que conecta por
+    Bluetooth) salía pero el celular nunca conectaba (5 dic). El pid se lee del `SingletonLock` del perfil."""
+    orden = [f"--user-data-dir={perfil}", *ARGS_PERFIL, URL_FACEBOOK]
+    app = next((p for p in chrome.parents if p.suffix == ".app"), None)
+    if sys.platform != "darwin" or app is None:
+        return subprocess.Popen([str(chrome), *orden], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    r = subprocess.run(["open", "-n", "-a", str(app), "--args", *orden], capture_output=True, text=True, check=False)
+    if r.returncode != 0:
+        raise RuntimeError(f"macOS no pudo abrir el navegador del bot: {(r.stderr or '').strip()}")
+    limite = time.monotonic() + espera_pid_s
+    while time.monotonic() < limite:
+        try:
+            pid = int(os.readlink(perfil / "SingletonLock").rsplit("-", 1)[1])
+            if _pid_vivo(pid):
+                return _ChromeAparte(pid)
+        except (OSError, ValueError, IndexError):
+            pass
+        time.sleep(0.2)
+    raise RuntimeError("El navegador del bot no llegó a abrirse. Vuelve a intentarlo.")
+
+
 def iniciar_sesion(datos: Path | None = None, preguntar: Preguntar = input) -> int:
     """Abre un Chrome normal (sin Playwright) con el perfil del bot para entrar en Facebook a mano: contraseña,
     código de verificación, «Confiar en este navegador» y PIN de los chats. Mientras tanto, el agente se para."""
@@ -1075,12 +1136,19 @@ def iniciar_sesion(datos: Path | None = None, preguntar: Preguntar = input) -> i
         cerrar_chrome_del_bot(perfil)
         time.sleep(2)  # que Chrome suelte el perfil
     pid = datos / "sesion_chrome.pid"
-    proc = subprocess.Popen([str(chrome), f"--user-data-dir={perfil}", *ARGS_PERFIL, URL_FACEBOOK],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        proc = _abrir_chrome(chrome, perfil)
+    except RuntimeError as e:
+        print(str(e))
+        if instalado:
+            arrancar("agente")
+        return 1
     try:
         pid.write_text(str(proc.pid), encoding="utf-8")
         print("Se ha abierto Chrome con el perfil del bot.")
         print("1. Entra en Facebook con la cuenta del perfil. Resuelve tú los códigos y verificaciones.")
+        print("   Si usas el código QR con el celular: Bluetooth encendido en los dos y, si la Mac pregunta si")
+        print("   «Google Chrome for Testing» puede usar Bluetooth, pulsa «Permitir».")
         print("2. Marca «Confiar en este navegador». Si te pide el PIN de los chats, ponlo.")
         print("3. Cuando veas tu perfil, vuelve aquí y pulsa Enter.")
         try:

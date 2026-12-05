@@ -8,6 +8,7 @@ es de otra fase y aquí no hace falta.
 import importlib.util
 import os
 import plistlib
+import signal
 import stat
 import subprocess
 import sys
@@ -475,6 +476,38 @@ def test_iniciar_sesion_para_el_agente_abre_chrome_y_lo_vuelve_a_arrancar(monkey
     assert orden[1] == f"--user-data-dir={datos / 'perfil'}" and orden[-1] == "https://www.facebook.com/"
     assert hechos == [("parar", "agente"), ("cerrar", datos / "perfil"), ("arrancar", "agente")]
     assert ChromeFalso.ultimo.vivo is False  # se cierra con un cierre normal (guarda las cookies)
+    assert not (datos / "sesion_chrome.pid").exists()
+
+
+def test_iniciar_sesion_en_mac_abre_chrome_por_macos(monkeypatch, datos, tmp_path):
+    """5 dic: con Popen desde la Terminal, macOS no daba Bluetooth a Chrome y el QR de Facebook (passkey del
+    celular) nunca conectaba. En Mac se abre con `open`, y Chrome pide él mismo el permiso."""
+    app = tmp_path / "Google Chrome for Testing.app"
+    chrome = app / "Contents/MacOS/Google Chrome for Testing"
+    monkeypatch.setattr(inst, "ruta_chrome", lambda app=None, sistema=None: chrome)
+    monkeypatch.setattr(inst, "servicio_instalado", lambda n, s=None: False)
+    monkeypatch.setattr(inst.sys, "platform", "darwin")
+    ordenes, senales = [], []
+    vivo = {"si": True}
+
+    def run(orden, **_):
+        ordenes.append(orden)
+        (datos / "perfil" / "SingletonLock").symlink_to(f"equipo-{os.getpid()}")
+        return subprocess.CompletedProcess(orden, 0)
+
+    def popen(*_a, **_k):
+        raise AssertionError("en Mac no se abre como hijo de la Terminal")
+
+    monkeypatch.setattr(inst.subprocess, "run", run)
+    monkeypatch.setattr(inst.subprocess, "Popen", popen)
+    monkeypatch.setattr(inst, "_pid_vivo", lambda pid: vivo["si"])
+    monkeypatch.setattr(inst.os, "kill", lambda pid, s: (senales.append((pid, s)), vivo.update(si=False)))
+
+    assert inst.iniciar_sesion(datos, respuestas("")) == 0
+    (orden,) = ordenes
+    assert orden[:5] == ["open", "-n", "-a", str(app), "--args"]
+    assert f"--user-data-dir={datos / 'perfil'}" in orden and orden[-1] == "https://www.facebook.com/"
+    assert senales == [(os.getpid(), signal.SIGTERM)]  # cierre normal: guarda las cookies
     assert not (datos / "sesion_chrome.pid").exists()
 
 

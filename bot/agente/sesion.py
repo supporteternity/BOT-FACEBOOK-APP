@@ -33,7 +33,45 @@ def _orden(chrome: Path, perfil: Path) -> list[str]:
     return [str(chrome), f"--user-data-dir={perfil}", *ARGS_PERFIL, URL_INICIO_SESION]
 
 
-def abrir_ventana(espera_perfil_s: float = 20, popen=subprocess.Popen) -> int:
+class VentanaNoAbrio(RuntimeError):
+    """macOS no abrió el Chrome de inicio de sesión (o no llegó a usar el perfil)."""
+
+
+def _bundle_app(chrome: Path) -> Path | None:
+    """`…/X.app/Contents/MacOS/X` → `…/X.app` (None si no está dentro de una app de Mac)."""
+    return next((p for p in chrome.parents if p.suffix == ".app"), None)
+
+
+def _pid_del_candado(perfil: Path) -> int | None:
+    """Pid del Chrome que usa el perfil, por su `SingletonLock` (→ «equipo-pid»); None si no hay uno vivo."""
+    import os
+
+    try:
+        pid = int(os.readlink(perfil / "SingletonLock").rsplit("-", 1)[1])
+    except (OSError, ValueError, IndexError):
+        return None
+    return pid if _pid_vivo(pid) else None
+
+
+def _abrir_por_macos(app: Path, perfil: Path, run, espera_pid_s: float) -> int:
+    """5 dic: el QR de Facebook es un passkey del celular, que conecta con la computadora por Bluetooth. macOS
+    decide ese permiso por el proceso «responsable»: abierto con Popen desde el bot, lo era Python (sin permiso de
+    Bluetooth) y el celular nunca conectaba. Con `open`, el responsable es el propio Chrome y macOS le pide el
+    permiso. `-n`: una instancia nueva aunque el bot u otra ventana de esta app esté abierta."""
+    orden = _orden(app, perfil)
+    r = run(["open", "-n", "-a", str(app), "--args", *orden[1:]], capture_output=True, text=True, check=False)
+    if r.returncode != 0:
+        raise VentanaNoAbrio(f"macOS no pudo abrir el navegador del bot: {(r.stderr or '').strip()}")
+    limite = time.monotonic() + espera_pid_s
+    while (pid := _pid_del_candado(perfil)) is None:
+        if time.monotonic() >= limite:
+            raise VentanaNoAbrio("El navegador del bot no llegó a abrirse. Vuelve a intentarlo.")
+        time.sleep(0.2)
+    return pid
+
+
+def abrir_ventana(espera_perfil_s: float = 20, popen=subprocess.Popen, run=subprocess.run,
+                  mac: bool | None = None, espera_pid_s: float = 30) -> int:
     """Abre el Chrome normal con el perfil del agente en la página de inicio de sesión y devuelve su pid.
     El Chrome de Playwright tiene que estar ya cerrado (el perfil no se puede abrir dos veces)."""
     from bot.agente import navegador
@@ -48,11 +86,15 @@ def abrir_ventana(espera_perfil_s: float = 20, popen=subprocess.Popen) -> int:
         if time.monotonic() >= limite:
             raise navegador.PerfilOcupado("El perfil del bot ya está abierto en otra ventana de Chrome.")
         time.sleep(1)
-    proc = popen(_orden(chrome, perfil), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    archivo_pid().write_text(str(proc.pid), encoding="utf-8")
+    app = _bundle_app(chrome) if (sys.platform == "darwin" if mac is None else mac) else None
+    if app is not None:
+        pid = _abrir_por_macos(app, perfil, run, espera_pid_s)
+    else:
+        pid = popen(_orden(chrome, perfil), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).pid
+    archivo_pid().write_text(str(pid), encoding="utf-8")
     _traer_al_frente()
     log.info("Ventana de inicio de sesión abierta")
-    return proc.pid
+    return pid
 
 
 def _pid_vivo(pid: int) -> bool:
@@ -107,6 +149,7 @@ def iniciar_sesion(espera_perfil_s: float = 0) -> None:  # pragma: no cover — 
     abrir_ventana(espera_perfil_s)
     print("Se ha abierto Chrome con el perfil del bot.", flush=True)
     print("1. Entra en Facebook con la cuenta del perfil (contraseña y código, tú mismo).", flush=True)
+    print("   Si usas el código QR: Bluetooth encendido en los dos y, si la Mac lo pregunta, «Permitir».", flush=True)
     print("2. Marca «Confiar en este navegador» y, si lo pide, pon el PIN de los chats.", flush=True)
     print("3. Cuando veas tu cuenta, vuelve a esta ventana y pulsa Enter (o cierra ese Chrome).", flush=True)
     listo = threading.Event()

@@ -76,6 +76,7 @@
 <section class="tarjeta" aria-labelledby="t-sesion">
   <h2 id="t-sesion">Entrar en Facebook</h2>
   <p>Si Facebook cerró la sesión del perfil, alguien frente a la computadora tiene que volver a entrar. Pulsa «Abrir ventana de inicio de sesión», entra en Facebook con la cuenta del perfil en esa computadora y después pulsa «Ya entré».</p>
+  <p>Si entras con el código QR desde el celular, enciende el Bluetooth en la computadora y en el celular. Si la Mac pregunta si «Google Chrome for Testing» puede usar Bluetooth, pulsa «Permitir».</p>
   <div class="pc-botones">
     <form method="post" action="/admin/perfil/abrir-sesion">
       <button class="boton-claro" data-ocupado="Encargando…" {% if not vinculada %}disabled{% endif %}>{{ c.icono('externo') }}<span>Abrir ventana de inicio de sesión</span></button>

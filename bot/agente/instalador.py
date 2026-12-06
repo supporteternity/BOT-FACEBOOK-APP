@@ -1215,11 +1215,37 @@ def _abrir_chrome(chrome: Path, perfil: Path, espera_pid_s: float = 30):
     raise RuntimeError("El navegador del bot no llegó a abrirse. Vuelve a intentarlo.")
 
 
+# Proceso principal de Google Chrome (no los Helpers ni Chrome for Testing). Igual que en sesion.py, aquí sin
+# importar el bot (este archivo solo usa la biblioteca estándar).
+_RE_CHROME_PRINCIPAL = re.compile(r"Google Chrome\.app/Contents/MacOS/Google Chrome(?:\s|$)")
+
+
+def _otro_chrome_abierto(perfil: Path) -> bool:
+    """Mac: ¿hay un Google Chrome abierto que no es el del perfil del bot? Entonces macOS activa ese y la ventana
+    de Facebook queda detrás. Nunca se cierra el Chrome de la persona."""
+    try:
+        r = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, check=False)
+    except OSError:
+        return False
+    propio = f"--user-data-dir={perfil}"
+    return any(_RE_CHROME_PRINCIPAL.search(x) and propio not in x for x in (r.stdout or "").splitlines())
+
+
+def _traer_chrome_al_frente(intentos: int = 3, pausa_s: float = 1) -> None:
+    """Mac: `open -n -a` no trae la ventana al frente; `activate` por bundle id sí (5 dic). Con reintentos."""
+    for _ in range(intentos):
+        time.sleep(pausa_s)
+        subprocess.run(["osascript", "-e", 'tell application id "com.google.Chrome" to activate'],
+                       capture_output=True, check=False)
+
+
 def iniciar_sesion(datos: Path | None = None, preguntar: Preguntar = input) -> int:
     """Abre un Chrome normal (sin Playwright) con el perfil del bot para entrar en Facebook a mano: contraseña,
     código de verificación, «Confiar en este navegador» y PIN de los chats. Mientras tanto, el agente se para."""
     datos = datos or carpeta_datos(crear=True)
     chrome = ruta_chrome(app_instalada(datos))
+    if chrome is None and _sistema(None) == "darwin" and _comprobar_navegador(app_instalada(datos), "darwin"):
+        chrome = ruta_chrome(app_instalada(datos))  # 5 dic: faltaba Google Chrome (actualizado desde el panel)
     if chrome is None:
         print("No encuentro el navegador del bot. Abre otra vez INSTALAR.")
         return 1
@@ -1240,6 +1266,10 @@ def iniciar_sesion(datos: Path | None = None, preguntar: Preguntar = input) -> i
         return 1
     try:
         pid.write_text(str(proc.pid), encoding="utf-8")
+        if isinstance(proc, _ChromeAparte):  # Mac: abierto por macOS, no sale delante solo (5 dic)
+            if _otro_chrome_abierto(perfil):
+                print("Tienes otro Google Chrome abierto: ciérralo (Cmd+Q) para que la ventana de Facebook salga delante.")
+            _traer_chrome_al_frente()
         print("Se ha abierto Chrome con el perfil del bot.")
         print("1. Entra en Facebook con la cuenta del perfil. Resuelve tú los códigos y verificaciones.")
         print("   Mejor con correo y contraseña que con el código QR. Si usas el QR: Bluetooth encendido en los")

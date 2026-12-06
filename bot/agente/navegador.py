@@ -50,17 +50,18 @@ _ultimo_intento_chrome: float | None = None
 ESPERA_REINTENTO_CHROME_S = 3600
 
 
-def asegurar_chrome(instalar=None) -> bool:
+def asegurar_chrome(instalar=None, forzar: bool = False) -> bool:
     """Mac: si falta Google Chrome, lo instala (5 dic). Hace falta aquí y no solo en INSTALAR/ACTUALIZAR: la
     actualización desde el panel corre el `actualizar.py` de la versión VIEJA, que no sabe instalar Chrome.
-    Devuelve True si Chrome está. Si no se puede, lo deja en el log y lo reintenta como mucho una vez por hora."""
+    Devuelve True si Chrome está. Si no se puede, lo deja en el log y lo reintenta como mucho una vez por hora
+    (`forzar`: sin esa espera, cuando lo pide una persona, p. ej. al abrir la ventana de inicio de sesión)."""
     import time
 
     global _ultimo_intento_chrome
     if sys.platform != "darwin" or ruta_chrome() is not None:
         return True
     ahora = time.monotonic()
-    if _ultimo_intento_chrome is not None and ahora - _ultimo_intento_chrome < ESPERA_REINTENTO_CHROME_S:
+    if not forzar and _ultimo_intento_chrome is not None and ahora - _ultimo_intento_chrome < ESPERA_REINTENTO_CHROME_S:
         return False
     _ultimo_intento_chrome = ahora
     if instalar is None:

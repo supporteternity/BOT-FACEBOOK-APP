@@ -628,10 +628,14 @@ def test_iniciar_sesion_en_mac_abre_chrome_por_macos(monkeypatch, datos, tmp_pat
     monkeypatch.setattr(inst, "ruta_chrome", lambda app=None, sistema=None: chrome)
     monkeypatch.setattr(inst, "servicio_instalado", lambda n, s=None: False)
     monkeypatch.setattr(inst.sys, "platform", "darwin")
-    ordenes, senales = [], []
+    ordenes, senales, otras = [], [], []
     vivo = {"si": True}
+    monkeypatch.setattr(inst.time, "sleep", lambda s: None)
 
     def run(orden, **_):
+        if orden[0] in ("ps", "osascript"):
+            otras.append(orden[0])
+            return subprocess.CompletedProcess(orden, 0, "", "")
         ordenes.append(orden)
         (datos / "perfil" / "SingletonLock").symlink_to(f"equipo-{os.getpid()}")
         return subprocess.CompletedProcess(orden, 0)
@@ -649,11 +653,13 @@ def test_iniciar_sesion_en_mac_abre_chrome_por_macos(monkeypatch, datos, tmp_pat
     assert orden[:5] == ["open", "-n", "-a", str(app), "--args"]
     assert f"--user-data-dir={datos / 'perfil'}" in orden and orden[-1] == "https://www.facebook.com/"
     assert senales == [(os.getpid(), signal.SIGTERM)]  # cierre normal: guarda las cookies
+    assert otras == ["ps", "osascript", "osascript", "osascript"]  # mira si hay otro Chrome y trae la ventana al frente
     assert not (datos / "sesion_chrome.pid").exists()
 
 
 def test_iniciar_sesion_sin_navegador(monkeypatch, datos, capsys):
     monkeypatch.setattr(inst, "ruta_chrome", lambda app=None, sistema=None: None)
+    monkeypatch.setattr(inst, "instalar_chrome", lambda app=None, sistema=None: (_ for _ in ()).throw(inst.ErrorChrome("sin red")))
     assert inst.iniciar_sesion(datos, respuestas()) == 1
     assert "INSTALAR" in capsys.readouterr().out
 
@@ -776,3 +782,25 @@ def test_borrar_programa_solo_la_carpeta_segura(tmp_path):
 def test_main_rechaza_ordenes_desconocidas():
     with pytest.raises(SystemExit):
         inst.main(["borrar-todo"])
+
+
+def test_iniciar_sesion_avisa_si_hay_otro_chrome_abierto(monkeypatch, tmp_path):
+    perfil = tmp_path / "perfil"
+    salida = f"1 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir={perfil}\n"
+    monkeypatch.setattr(inst.subprocess, "run", lambda o, **k: subprocess.CompletedProcess(o, 0, salida, ""))
+    assert inst._otro_chrome_abierto(perfil) is False
+    salida += "2 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome\n"
+    assert inst._otro_chrome_abierto(perfil) is True
+
+
+def test_iniciar_sesion_en_mac_instala_google_chrome_si_falta(monkeypatch, datos):
+    """Auditoría (5 dic): tras actualizar desde el panel puede faltar Google Chrome; el botón lo instala."""
+    hay = {"chrome": False}
+    monkeypatch.setattr(inst, "_sistema", lambda s=None: "darwin")
+    monkeypatch.setattr(inst, "ruta_chrome", lambda app=None, sistema=None: Path("/chrome") if hay["chrome"] else None)
+    monkeypatch.setattr(inst, "instalar_chrome", lambda app=None, sistema=None: hay.update(chrome=True))
+    monkeypatch.setattr(inst, "servicio_instalado", lambda n, s=None: False)
+    abiertos = []
+    monkeypatch.setattr(inst, "_abrir_chrome", lambda chrome, perfil: abiertos.append(chrome) or (_ for _ in ()).throw(RuntimeError("fin")))
+    assert inst.iniciar_sesion(datos, respuestas("")) == 1  # se para en el Chrome falso: lo que importa es que llegó
+    assert abiertos == [Path("/chrome")]

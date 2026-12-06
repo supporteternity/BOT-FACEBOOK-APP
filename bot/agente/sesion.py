@@ -11,6 +11,7 @@ en el Chrome controlado, la web no deja entrar). La persona está delante de la 
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 import sys
 import time
@@ -76,6 +77,12 @@ def abrir_ventana(espera_perfil_s: float = 20, popen=subprocess.Popen, run=subpr
     El Chrome de Playwright tiene que estar ya cerrado (el perfil no se puede abrir dos veces)."""
     from bot.agente import navegador
 
+    if ventana_abierta():  # ya abierta (quizá detrás de otras ventanas): se trae al frente, no se abre otra
+        pid = int(archivo_pid().read_text(encoding="utf-8").strip())
+        _traer_al_frente()
+        log.info("La ventana de inicio de sesión ya estaba abierta: traída al frente")
+        return pid
+    navegador.asegurar_chrome(forzar=True)  # Mac: si falta Google Chrome (p. ej. tras actualizar desde el panel)
     chrome = navegador.ruta_chrome()
     if chrome is None:
         raise navegador.FaltaNavegador("No encuentro el navegador del bot. Vuelve a ejecutar el instalador.")
@@ -92,6 +99,8 @@ def abrir_ventana(espera_perfil_s: float = 20, popen=subprocess.Popen, run=subpr
     else:
         pid = popen(_orden(chrome, perfil), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).pid
     archivo_pid().write_text(str(pid), encoding="utf-8")
+    if app is not None and otro_chrome_abierto(perfil, run):
+        log.warning("Hay otro Google Chrome abierto: la ventana de Facebook puede quedar detrás. Que lo cierren (Cmd+Q).")
     _traer_al_frente()
     log.info("Ventana de inicio de sesión abierta")
     return pid
@@ -165,8 +174,32 @@ def iniciar_sesion(espera_perfil_s: float = 0) -> None:  # pragma: no cover — 
     print("Listo. La sesión queda guardada en el perfil del bot.")
 
 
-def _traer_al_frente() -> None:
-    if sys.platform == "darwin":
-        time.sleep(2)
-        subprocess.run(["osascript", "-e", 'tell application id "com.google.Chrome" to activate'],
-                       capture_output=True, check=False)
+# Proceso principal de Google Chrome (no los Helpers ni Chrome for Testing).
+_RE_CHROME_PRINCIPAL = re.compile(r"Google Chrome\.app/Contents/MacOS/Google Chrome(?:\s|$)")
+
+
+def otro_chrome_abierto(perfil: Path, run=None) -> bool:
+    """Mac: ¿hay un Google Chrome abierto que NO es el del perfil del bot? Si lo hay, macOS activa ese al traer
+    Chrome al frente y la ventana de Facebook queda detrás (5 dic). Nunca se cierra el Chrome de la persona."""
+    run = run or subprocess.run
+    try:
+        r = run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True, check=False)
+    except OSError:
+        return False
+    propio = f"--user-data-dir={perfil}"
+    for linea in (r.stdout or "").splitlines():
+        if _RE_CHROME_PRINCIPAL.search(linea) and propio not in linea:
+            return True
+    return False
+
+
+def _traer_al_frente(run=None, intentos: int = 3, pausa_s: float = 1) -> None:
+    """Mac: trae Google Chrome al frente por su bundle id. `open -n -a` desde un proceso de fondo no lo hace
+    (5 dic). Se reintenta: recién abierto, Chrome a veces aún no acepta la orden."""
+    if sys.platform != "darwin":
+        return
+    run = run or subprocess.run
+    for _ in range(intentos):
+        time.sleep(pausa_s)
+        run(["osascript", "-e", 'tell application id "com.google.Chrome" to activate'],
+            capture_output=True, check=False)

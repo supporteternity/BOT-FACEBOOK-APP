@@ -39,6 +39,8 @@ def test_en_mac_abre_por_macos_y_toma_el_pid_del_candado(entorno):
     ordenes = []
 
     def run(orden, **_):
+        if orden[0] != "open":  # ps (otro Chrome abierto)
+            return subprocess.CompletedProcess(orden, 0, "", "")
         ordenes.append(orden)
         _candado(entorno, os.getpid())  # Chrome arranca y deja su candado
         return subprocess.CompletedProcess(orden, 0)
@@ -128,7 +130,37 @@ def test_la_ventana_de_inicio_de_sesion_se_trae_al_frente_como_google_chrome(mon
     monkeypatch.setattr(sesion.time, "sleep", lambda s: None)
     monkeypatch.setattr(sesion.subprocess, "run", lambda orden, **k: ordenes.append(orden))
     sesion._traer_al_frente()
-    assert ordenes == [["osascript", "-e", 'tell application id "com.google.Chrome" to activate']]
+    assert ordenes == [["osascript", "-e", 'tell application id "com.google.Chrome" to activate']] * 3  # reintentos
+
+
+PS = """  101 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=/datos/perfil --no-first-run
+  102 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper
+  103 /x/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing --user-data-dir=/otro
+"""
+
+
+def _ps(salida):
+    return lambda orden, **_: subprocess.CompletedProcess(orden, 0, salida, "")
+
+
+def test_otro_chrome_abierto_solo_cuenta_el_chrome_de_la_persona():
+    """5 dic: con otro Google Chrome abierto, macOS activa ese y la ventana de Facebook queda detrás."""
+    perfil = Path("/datos/perfil")
+    assert sesion.otro_chrome_abierto(perfil, _ps(PS)) is False  # el del bot, un Helper y Chrome for Testing
+    suyo = PS + "  104 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome\n"
+    assert sesion.otro_chrome_abierto(perfil, _ps(suyo)) is True
+
+
+def test_abrir_ventana_avisa_si_hay_otro_chrome(entorno, caplog):
+    def run(orden, **_):
+        if orden[0] == "ps":
+            return subprocess.CompletedProcess(orden, 0, "1 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome\n", "")
+        _candado(entorno, os.getpid())
+        return subprocess.CompletedProcess(orden, 0)
+
+    with caplog.at_level("WARNING", logger="bot.agente.sesion"):
+        sesion.abrir_ventana(popen=None, run=run, mac=True)
+    assert "otro Google Chrome" in caplog.text
 
 
 def test_el_agente_instala_google_chrome_si_falta_una_vez_por_hora(monkeypatch):
@@ -155,3 +187,29 @@ def test_el_agente_no_instala_nada_si_chrome_ya_esta(monkeypatch):
     monkeypatch.setattr(navegador.sys, "platform", "darwin")
     monkeypatch.setattr(navegador, "ruta_chrome", lambda: Path("/c"))
     assert navegador.asegurar_chrome(lambda: pytest.fail("no instala")) is True
+
+
+def test_si_la_ventana_ya_esta_abierta_la_trae_al_frente_y_no_abre_otra(entorno, monkeypatch):
+    """Auditoría (5 dic): pulsar otra vez «Abrir ventana» con la ventana escondida daba «perfil ocupado»."""
+    sesion.archivo_pid().write_text(str(os.getpid()), encoding="utf-8")
+    al_frente = []
+    monkeypatch.setattr(sesion, "_traer_al_frente", lambda *a, **k: al_frente.append(True))
+
+    def nada(*_a, **_k):
+        raise AssertionError("no abre otra ventana")
+
+    assert sesion.abrir_ventana(popen=nada, run=nada, mac=True) == os.getpid()
+    assert al_frente == [True]
+
+
+def test_abrir_ventana_instala_google_chrome_si_falta(entorno, monkeypatch):
+    pedidos = []
+    monkeypatch.setattr(navegador, "asegurar_chrome", lambda forzar=False: pedidos.append(forzar) or True)
+
+    def run(orden, **_):
+        if orden[0] == "open":
+            _candado(entorno, os.getpid())
+        return subprocess.CompletedProcess(orden, 0, "", "")
+
+    sesion.abrir_ventana(run=run, mac=True)
+    assert pedidos == [True]  # lo pide una persona: sin la espera de una hora

@@ -56,6 +56,8 @@ def sistema_falso(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(casa / "AppData" / "Local"))
     monkeypatch.setenv(inst.VAR_CARPETA_DATOS, str(tmp_path / "datos agente"))
     monkeypatch.setenv(config.VAR_CARPETA_DATOS, str(tmp_path / "datos servidor"))
+    # Google Chrome «instalado»: sin esto, en una Mac sin Chrome, ACTUALIZAR lo bajaría de internet (auditoría, 5 dic)
+    monkeypatch.setattr(inst, "ruta_chrome", lambda app=None, sistema=None: Path("/chrome"))
     llamadas = []
 
     def launchctl(*a):

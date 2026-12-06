@@ -22,7 +22,9 @@ servicios hay.
 En los dos modos:
 - El token del agente se guarda solo en `agente.env`, en la carpeta de datos de la computadora. Nunca en la carpeta del
   programa ni en los logs.
-- El navegador del bot: Chrome for Testing en Mac, Google Chrome en Windows.
+- El navegador del bot: Google Chrome, en Mac y en Windows (decisión del usuario, 5 dic: antes, en Mac, Chrome for
+  Testing, que Facebook ve como «dispositivo desconocido»). En Mac la computadora es para el bot: la persona
+  navega con Safari, no con Google Chrome (macOS juntaría su Chrome con el del bot).
 - Arranque automático. Mac: LaunchAgents. Windows: Programador de tareas. Si un servicio muere, se vuelve a abrir.
 
 Solo usa la biblioteca estándar: funciona aunque falten las dependencias del bot (por ejemplo, al desinstalar). Lo
@@ -1010,30 +1012,123 @@ def _respuesta_si(texto: str | None) -> bool:
 # ---------------------------------------------------------------- navegador
 
 
+# 5 dic (decisión del usuario): en Mac el bot usa el Google Chrome normal, no Chrome for Testing. Facebook veía
+# Chrome for Testing como «tipo de dispositivo desconocido» y bloqueaba el inicio de sesión. Se busca donde lo deja
+# su instalador: /Applications o, si la cuenta no puede escribir ahí, ~/Applications.
+NOMBRE_APP_CHROME_MAC = "Google Chrome.app"
+BINARIO_CHROME_MAC = Path("Contents/MacOS/Google Chrome")
+URL_CHROME_MAC = "https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg"  # la de Google
+TAMANO_MAXIMO_CHROME = 1024 * 1024 * 1024
+# El equipo de Apple (Team ID) de Google LLC, con el que firma Google Chrome. Sale de `codesign -dv` sobre
+# /Applications/Google Chrome.app (comprobado el 5 dic 2026). Sin esa firma no se instala.
+EQUIPO_GOOGLE_MAC = "EQHXZ8M8AV"
+
+
+AVISO_SAFARI_MAC = ("En esta computadora navega con Safari, no con Google Chrome: Google Chrome es del bot y macOS "
+                    "mezclaría tus ventanas con las suyas.")
+
+
+class ErrorChrome(RuntimeError):
+    pass
+
+
+def carpetas_apps_mac() -> list[Path]:
+    return [Path("/Applications"), Path.home() / "Applications"]
+
+
 def ruta_chrome(app: Path | None = None, sistema: str | None = None) -> Path | None:
-    """El navegador del bot. Mac: Chrome for Testing de Playwright (se pregunta a la venv del bot).
-    Windows: Google Chrome instalado."""
+    """El navegador del bot: Google Chrome instalado (Mac y Windows). None si falta."""
     sistema = _sistema(sistema)
     if sistema == "win32":
         candidatos = [Path(os.environ[v]) / "Google/Chrome/Application/chrome.exe"
                       for v in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA") if os.environ.get(v)]
-        return next((c for c in candidatos if c.exists()), None)
-    python = python_venv(app or APP, sistema=sistema)
-    if not python.exists():
-        return None
-    codigo = "from playwright.sync_api import sync_playwright\nwith sync_playwright() as p: print(p.chromium.executable_path)"
-    r = subprocess.run([str(python), "-c", codigo], check=False, capture_output=True, text=True)
-    if r.returncode != 0 or not r.stdout.strip():
-        return None
-    ruta = Path(r.stdout.strip().splitlines()[-1])
-    return ruta if ruta.exists() else None
+    else:
+        candidatos = [c / NOMBRE_APP_CHROME_MAC / BINARIO_CHROME_MAC for c in carpetas_apps_mac()]
+    return next((c for c in candidatos if c.is_file()), None)
+
+
+def firmado_por_google(app_chrome: Path, ejecutar: Callable | None = None) -> bool:
+    """Mac: firma válida (toda la app, `--deep`) y del equipo de Google. Si no se puede comprobar, False.
+    Sin `--strict`: con él, codesign rechaza el Google Chrome oficial del dmg de Google («resource fork, Finder
+    information, or similar detritus not allowed» en sus Helpers; comprobado el 5 dic 2026). Sin él se sigue
+    exigiendo que la firma y el sello de todos los archivos sean válidos."""
+    ejecutar = ejecutar or _ejecutar_firma
+    try:
+        r = ejecutar(["codesign", "--verify", "--deep", str(app_chrome)], capture_output=True,
+                     text=True, timeout=600)
+        if r.returncode != 0:
+            return False
+        r = ejecutar(["codesign", "-dv", "--verbose=2", str(app_chrome)], capture_output=True, text=True,
+                     timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    equipo = re.search(r"^TeamIdentifier=(\S+)\s*$", f"{r.stdout or ''}\n{r.stderr or ''}", re.MULTILINE)
+    return r.returncode == 0 and equipo is not None and equipo.group(1) == EQUIPO_GOOGLE_MAC
+
+
+def _destino_chrome_mac() -> Path:
+    """/Applications si se puede escribir ahí (cuenta de administrador); si no, ~/Applications."""
+    sistema_apps, propias = carpetas_apps_mac()
+    if os.access(sistema_apps, os.W_OK):
+        return sistema_apps
+    propias.mkdir(parents=True, exist_ok=True)
+    return propias
+
+
+def instalar_chrome_mac(bajar: Bajar | None = None, ejecutar: Callable | None = None) -> Path:
+    """Baja Google Chrome de Google, comprueba que lo firmó Google y lo copia a Aplicaciones. Nunca borra ni pisa
+    un Google Chrome que ya esté: si aparece uno mientras tanto, se usa ese. Devuelve la ruta del programa."""
+    ejecutar = ejecutar or subprocess.run
+    destino = _destino_chrome_mac()
+    final = destino / NOMBRE_APP_CHROME_MAC
+    with tempfile.TemporaryDirectory(prefix="bot-fb-chrome-") as temporal:
+        dmg = Path(temporal) / "googlechrome.dmg"
+        try:
+            if bajar is None:
+                _bajar(URL_CHROME_MAC, dmg, TAMANO_MAXIMO_CHROME)
+            else:
+                bajar(URL_CHROME_MAC, dmg)
+        except (ErrorCloudflared, OSError) as e:  # _bajar habla de cloudflared: aquí, mensaje propio
+            raise ErrorChrome("No se pudo descargar Google Chrome (¿hay internet?).") from e
+        montaje = Path(temporal) / "volumen"
+        r = ejecutar(["hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen",
+                      "-mountpoint", str(montaje), str(dmg)], capture_output=True, text=True, check=False)
+        if r.returncode != 0:
+            raise ErrorChrome("El archivo descargado de Google Chrome está dañado.")
+        try:
+            origen = montaje / NOMBRE_APP_CHROME_MAC
+            if not origen.is_dir() or not firmado_por_google(origen):
+                raise ErrorChrome("Lo descargado no es Google Chrome firmado por Google: no se instala.")
+            if final.exists():
+                return final / BINARIO_CHROME_MAC
+            a_medias = destino / f".{NOMBRE_APP_CHROME_MAC}.bot-fb-{os.getpid()}"
+            r = ejecutar(["ditto", str(origen), str(a_medias)], capture_output=True, text=True, check=False)
+            if r.returncode != 0:
+                shutil.rmtree(a_medias, ignore_errors=True)
+                raise ErrorChrome(f"No se pudo copiar Google Chrome a {destino}.")
+            if not firmado_por_google(a_medias):  # la copia, tal como queda en el disco
+                shutil.rmtree(a_medias, ignore_errors=True)
+                raise ErrorChrome("La copia de Google Chrome no tiene la firma de Google: no se instala.")
+            if final.exists():  # alguien lo instaló mientras tanto: se queda el suyo
+                shutil.rmtree(a_medias, ignore_errors=True)
+            else:
+                os.rename(a_medias, final)
+        finally:
+            ejecutar(["hdiutil", "detach", "-quiet", "-force", str(montaje)], capture_output=True, text=True,
+                     check=False)
+    programa = final / BINARIO_CHROME_MAC
+    if not programa.is_file():
+        raise ErrorChrome("Google Chrome no quedó bien instalado.")
+    return programa
 
 
 def instalar_chrome(app: Path = APP, sistema: str | None = None) -> None:
-    """Mac: Chrome for Testing (app aparte, no toca el Chrome personal). Windows: Google Chrome (puede pedir
-    permisos de administrador)."""
-    nombre = "chrome" if _sistema(sistema) == "win32" else "chromium"
-    subprocess.run([str(python_venv(app, sistema=sistema)), "-m", "playwright", "install", nombre], check=True)
+    """Google Chrome. Mac: descarga de Google con la firma comprobada. Windows: el instalador de Playwright (puede
+    pedir permisos de administrador)."""
+    if _sistema(sistema) == "darwin":
+        instalar_chrome_mac()
+        return
+    subprocess.run([str(python_venv(app, sistema=sistema)), "-m", "playwright", "install", "chrome"], check=True)
 
 
 def cerrar_chrome_del_bot(perfil: Path, sistema: str | None = None) -> None:
@@ -1147,8 +1242,8 @@ def iniciar_sesion(datos: Path | None = None, preguntar: Preguntar = input) -> i
         pid.write_text(str(proc.pid), encoding="utf-8")
         print("Se ha abierto Chrome con el perfil del bot.")
         print("1. Entra en Facebook con la cuenta del perfil. Resuelve tú los códigos y verificaciones.")
-        print("   Si usas el código QR con el celular: Bluetooth encendido en los dos y, si la Mac pregunta si")
-        print("   «Google Chrome for Testing» puede usar Bluetooth, pulsa «Permitir».")
+        print("   Mejor con correo y contraseña que con el código QR. Si usas el QR: Bluetooth encendido en los")
+        print("   dos y, si la Mac pregunta si «Google Chrome» puede usar Bluetooth, pulsa «Permitir».")
         print("2. Marca «Confiar en este navegador». Si te pide el PIN de los chats, ponlo.")
         print("3. Cuando veas tu perfil, vuelve aquí y pulsa Enter.")
         try:
@@ -1294,10 +1389,13 @@ def _comprobar_navegador(app: Path, sistema: str) -> bool:
     print("    No está instalado: instalándolo (unos minutos)…")
     try:
         instalar_chrome(app, sistema)
-    except (subprocess.CalledProcessError, OSError):
+    except (subprocess.CalledProcessError, OSError, ErrorChrome) as e:
         if sistema == "darwin":
-            print("\nNo se pudo descargar el navegador del bot. Comprueba la conexión a internet "
-                  "y vuelve a abrir INSTALAR.")
+            print("\nNo se pudo instalar Google Chrome, el navegador del bot.")
+            if isinstance(e, ErrorChrome):
+                print(str(e))
+            print("Comprueba la conexión a internet y vuelve a abrir INSTALAR. O instálalo a mano desde "
+                  "https://www.google.com/chrome/ y vuelve a abrir INSTALAR.")
         else:
             print("\nNo se pudo instalar Google Chrome (en Windows a veces pide permisos de administrador).")
             print("Instálalo a mano desde https://www.google.com/chrome/ y vuelve a abrir INSTALAR.")
@@ -1348,6 +1446,8 @@ def _instalar_perfil(preguntar: Preguntar, enviar: Enviar, sistema: str) -> int:
     print("\nListo. El bot del perfil ya trabaja en esta computadora y arranca solo al encenderla.")
     print(f"En el panel ({url}) verás «Computadora conectada» en un minuto.")
     print("No cierres la ventana de Chrome del bot. Mirarla no molesta; no escribas ni hagas clic dentro.")
+    if sistema == "darwin":
+        print(AVISO_SAFARI_MAC)
     print(AVISO_ENERGIA_MAC if sistema == "darwin" else AVISO_ENERGIA_WINDOWS)
     return 0
 
@@ -1411,6 +1511,8 @@ def _instalar_todo(preguntar: Preguntar, enviar: Enviar, sistema: str, bajar: Ba
     print("El panel solo se abre en esta computadora, no desde internet.")
     print("No apagues esta computadora: si se apaga o se queda sin internet, ni la Página ni el perfil contestan.")
     print("No cierres la ventana de Chrome del bot. Mirarla no molesta; no escribas ni hagas clic dentro.")
+    if sistema == "darwin":
+        print(AVISO_SAFARI_MAC)
     print(f"Cada noche se guarda una copia de la base en {servidor / 'copias'} (se guardan 14 días).")
     print(AVISO_ENERGIA_MAC if sistema == "darwin" else AVISO_ENERGIA_WINDOWS)
     abrir_panel_en_navegador()

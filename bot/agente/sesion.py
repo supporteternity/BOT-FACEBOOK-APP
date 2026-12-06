@@ -149,7 +149,9 @@ def iniciar_sesion(espera_perfil_s: float = 0) -> None:  # pragma: no cover — 
     abrir_ventana(espera_perfil_s)
     print("Se ha abierto Chrome con el perfil del bot.", flush=True)
     print("1. Entra en Facebook con la cuenta del perfil (contraseña y código, tú mismo).", flush=True)
-    print("   Si usas el código QR: Bluetooth encendido en los dos y, si la Mac lo pregunta, «Permitir».", flush=True)
+    print("   Mejor con correo y contraseña que con el QR. Si usas el QR: Bluetooth encendido en los dos y, si la Mac",
+          flush=True)
+    print("   pregunta si «Google Chrome» puede usar Bluetooth, «Permitir».", flush=True)
     print("2. Marca «Confiar en este navegador» y, si lo pide, pon el PIN de los chats.", flush=True)
     print("3. Cuando veas tu cuenta, vuelve a esta ventana y pulsa Enter (o cierra ese Chrome).", flush=True)
     listo = threading.Event()
@@ -166,5 +168,5 @@ def iniciar_sesion(espera_perfil_s: float = 0) -> None:  # pragma: no cover — 
 def _traer_al_frente() -> None:
     if sys.platform == "darwin":
         time.sleep(2)
-        subprocess.run(["osascript", "-e", 'tell application id "com.google.chrome.for.testing" to activate'],
+        subprocess.run(["osascript", "-e", 'tell application id "com.google.Chrome" to activate'],
                        capture_output=True, check=False)

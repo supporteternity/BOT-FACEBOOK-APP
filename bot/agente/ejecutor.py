@@ -279,9 +279,10 @@ class Ejecutor:
 
 
 def _pantallas_reales():  # pragma: no cover — abre Chrome de verdad
-    from bot.agente.navegador import Navegador, abrir_con_espera
+    from bot.agente.navegador import Navegador, abrir_con_espera, asegurar_chrome
     from bot.agente.pantallas.facebook import PantallasFacebook
 
+    asegurar_chrome()  # Mac: venir de la versión con Chrome for Testing por el panel no instala Google Chrome
     nav = abrir_con_espera(Navegador(visible=True, minimizada=True), espera_perfil_s=30)
     return PantallasFacebook(nav)
 

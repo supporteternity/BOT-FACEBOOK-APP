@@ -44,7 +44,7 @@ def nav(tmp_path_factory):
     try:
         n.abrir()
     except navegador.FaltaNavegador:
-        pytest.skip("Falta el Chrome de Playwright (uv run --group perfil playwright install chromium)")
+        pytest.skip("Falta Google Chrome (el navegador del bot)")
     try:
         yield n
     finally:

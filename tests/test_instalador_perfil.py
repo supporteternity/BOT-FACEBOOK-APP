@@ -8,6 +8,7 @@ es de otra fase y aquí no hace falta.
 import importlib.util
 import os
 import plistlib
+import shutil
 import signal
 import stat
 import subprocess
@@ -425,17 +426,157 @@ def test_chrome_en_windows(tmp_path, monkeypatch):
     assert inst.ruta_chrome(sistema="win32") == chrome
 
 
-def test_chrome_en_mac_sin_venv_es_que_falta(tmp_path):
-    assert inst.ruta_chrome(tmp_path, "darwin") is None
+# 5 dic (decisión del usuario): en Mac, Google Chrome normal (antes Chrome for Testing, que Facebook ve como
+# «tipo de dispositivo desconocido» y por eso bloqueaba el inicio de sesión).
 
 
-def test_instalar_chrome_mac_es_chrome_for_testing(monkeypatch, tmp_path):
+@pytest.fixture
+def apps_mac(tmp_path, monkeypatch):
+    """/Applications y ~/Applications falsas."""
+    carpetas = [tmp_path / "Applications", tmp_path / "home" / "Applications"]
+    carpetas[0].mkdir()
+    monkeypatch.setattr(inst, "carpetas_apps_mac", lambda: carpetas)
+    return carpetas
+
+
+def _chrome_en(carpeta: Path) -> Path:
+    programa = carpeta / "Google Chrome.app/Contents/MacOS/Google Chrome"
+    programa.parent.mkdir(parents=True)
+    programa.write_text("")
+    return programa
+
+
+def test_chrome_en_mac_es_google_chrome_de_aplicaciones(apps_mac):
+    assert inst.ruta_chrome(sistema="darwin") is None
+    propio = _chrome_en(apps_mac[1])
+    assert inst.ruta_chrome(sistema="darwin") == propio  # ~/Applications también vale
+    general = _chrome_en(apps_mac[0])
+    assert inst.ruta_chrome(sistema="darwin") == general  # /Applications primero
+
+
+def _firma(team="EQHXZ8M8AV", valida=True):
+    def ejecutar(orden, **_):
+        if orden[:2] == ["codesign", "--verify"]:
+            return subprocess.CompletedProcess(orden, 0 if valida else 1, "", "")
+        return subprocess.CompletedProcess(orden, 0, "", f"Identifier=com.google.Chrome\nTeamIdentifier={team}\n")
+    return ejecutar
+
+
+def test_firmado_por_google():
+    app = Path("/x/Google Chrome.app")
+    assert inst.firmado_por_google(app, _firma())
+    assert not inst.firmado_por_google(app, _firma(team="OTRO123456"))
+    assert not inst.firmado_por_google(app, _firma(valida=False))
+
+
+class Mac:
+    """hdiutil y ditto falsos: «montar» el dmg crea la app en el punto de montaje."""
+
+    def __init__(self, con_app=True, ditto_ok=True):
+        self.ordenes, self.con_app, self.ditto_ok = [], con_app, ditto_ok
+
+    def __call__(self, orden, **_):
+        self.ordenes.append(orden)
+        if orden[:2] == ["hdiutil", "attach"]:
+            if self.con_app:
+                _chrome_en(Path(orden[orden.index("-mountpoint") + 1]))
+        elif orden[0] == "ditto":
+            if not self.ditto_ok:
+                return subprocess.CompletedProcess(orden, 1, "", "sin permiso")
+            shutil.copytree(orden[1], orden[2])
+        return subprocess.CompletedProcess(orden, 0, "", "")
+
+
+def _bajada(urls):
+    return lambda url, destino: (urls.append(url), destino.write_bytes(b"dmg"))
+
+
+def test_instalar_chrome_mac_baja_de_google_y_comprueba_la_firma(apps_mac, monkeypatch):
+    monkeypatch.setattr(inst, "_ejecutar_firma", _firma())
+    urls, mac = [], Mac()
+    programa = inst.instalar_chrome_mac(_bajada(urls), mac)
+    assert urls == ["https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg"]
+    assert programa == apps_mac[0] / "Google Chrome.app/Contents/MacOS/Google Chrome" and programa.is_file()
+    assert [o[0] for o in mac.ordenes] == ["hdiutil", "ditto", "hdiutil"]
+    assert mac.ordenes[-1][:2] == ["hdiutil", "detach"]  # siempre se desmonta
+    assert sorted(p.name for p in apps_mac[0].iterdir()) == ["Google Chrome.app"]  # sin restos a medias
+
+
+def test_instalar_chrome_mac_sin_la_firma_de_google_no_instala(apps_mac, monkeypatch):
+    monkeypatch.setattr(inst, "_ejecutar_firma", _firma(team="OTRO123456"))
+    mac = Mac()
+    with pytest.raises(inst.ErrorChrome, match="firmado por Google"):
+        inst.instalar_chrome_mac(_bajada([]), mac)
+    assert list(apps_mac[0].iterdir()) == []
+    assert mac.ordenes[-1][:2] == ["hdiutil", "detach"]
+
+
+def test_firma_sin_strict_que_rechaza_el_chrome_oficial():
+    """5 dic: `codesign --strict` rechaza el Google Chrome oficial del dmg. Se exige `--verify --deep`."""
     ordenes = []
+
+    def ejecutar(orden, **k):
+        ordenes.append(orden)
+        return _firma()(orden, **k)
+
+    assert inst.firmado_por_google(Path("/x/Google Chrome.app"), ejecutar)
+    assert ordenes[0] == ["codesign", "--verify", "--deep", "/x/Google Chrome.app"]
+
+
+def test_instalar_chrome_mac_comprueba_tambien_la_copia(apps_mac, monkeypatch):
+    """Si la copia ya en el disco no tiene la firma de Google, se borra y no se instala."""
+    def firma(orden, **k):
+        if orden[:2] == ["codesign", "--verify"] and ".bot-fb-" in orden[-1]:
+            return subprocess.CompletedProcess(orden, 1, "", "invalid")
+        return _firma()(orden, **k)
+
+    monkeypatch.setattr(inst, "_ejecutar_firma", firma)
+    mac = Mac()
+    with pytest.raises(inst.ErrorChrome, match="copia"):
+        inst.instalar_chrome_mac(_bajada([]), mac)
+    assert list(apps_mac[0].iterdir()) == []
+    assert mac.ordenes[-1][:2] == ["hdiutil", "detach"]
+
+
+def test_instalar_chrome_mac_nunca_pisa_el_que_ya_hay(apps_mac, monkeypatch):
+    monkeypatch.setattr(inst, "_ejecutar_firma", _firma())
+    existente = _chrome_en(apps_mac[0])
+    existente.write_text("el suyo")
+    mac = Mac()
+    assert inst.instalar_chrome_mac(_bajada([]), mac) == existente
+    assert existente.read_text() == "el suyo"
+    assert "ditto" not in [o[0] for o in mac.ordenes]
+
+
+def test_instalar_chrome_mac_si_no_copia_no_deja_restos(apps_mac, monkeypatch):
+    monkeypatch.setattr(inst, "_ejecutar_firma", _firma())
+    with pytest.raises(inst.ErrorChrome, match="copiar"):
+        inst.instalar_chrome_mac(_bajada([]), Mac(ditto_ok=False))
+    assert list(apps_mac[0].iterdir()) == []
+
+
+def test_instalar_chrome_mac_sin_permiso_en_aplicaciones_va_a_la_del_usuario(apps_mac, monkeypatch):
+    monkeypatch.setattr(inst, "_ejecutar_firma", _firma())
+    monkeypatch.setattr(inst.os, "access", lambda ruta, modo: Path(ruta) != apps_mac[0])
+    programa = inst.instalar_chrome_mac(_bajada([]), Mac())
+    assert programa == apps_mac[1] / "Google Chrome.app/Contents/MacOS/Google Chrome"
+
+
+def test_instalar_chrome_mac_sin_internet(apps_mac):
+    def sin_red(url, destino):
+        raise OSError("sin red")
+    with pytest.raises(inst.ErrorChrome, match="internet"):
+        inst.instalar_chrome_mac(sin_red, Mac())
+
+
+def test_instalar_chrome(monkeypatch, tmp_path):
+    ordenes, mac = [], []
     monkeypatch.setattr(inst.subprocess, "run", lambda a, **k: ordenes.append(a))
+    monkeypatch.setattr(inst, "instalar_chrome_mac", lambda: mac.append(True))
     inst.instalar_chrome(tmp_path, "darwin")
     inst.instalar_chrome(tmp_path, "win32")
-    assert ordenes[0][1:] == ["-m", "playwright", "install", "chromium"]
-    assert ordenes[1][1:] == ["-m", "playwright", "install", "chrome"]
+    assert mac == [True]
+    assert ordenes == [[str(inst.python_venv(tmp_path, sistema="win32")), "-m", "playwright", "install", "chrome"]]
 
 
 def test_cerrar_chrome_del_bot_solo_el_de_su_perfil(monkeypatch):
@@ -465,7 +606,7 @@ class ChromeFalso:
 
 def test_iniciar_sesion_para_el_agente_abre_chrome_y_lo_vuelve_a_arrancar(monkeypatch, datos, tmp_path):
     hechos = []
-    monkeypatch.setattr(inst, "ruta_chrome", lambda app=None, sistema=None: tmp_path / "Chrome for Testing")
+    monkeypatch.setattr(inst, "ruta_chrome", lambda app=None, sistema=None: tmp_path / "Google Chrome")
     monkeypatch.setattr(inst, "servicio_instalado", lambda n, s=None: True)
     monkeypatch.setattr(inst, "parar", lambda n, s=None: hechos.append(("parar", n)))
     monkeypatch.setattr(inst, "arrancar", lambda n, s=None: hechos.append(("arrancar", n)))
@@ -482,8 +623,8 @@ def test_iniciar_sesion_para_el_agente_abre_chrome_y_lo_vuelve_a_arrancar(monkey
 def test_iniciar_sesion_en_mac_abre_chrome_por_macos(monkeypatch, datos, tmp_path):
     """5 dic: con Popen desde la Terminal, macOS no daba Bluetooth a Chrome y el QR de Facebook (passkey del
     celular) nunca conectaba. En Mac se abre con `open`, y Chrome pide él mismo el permiso."""
-    app = tmp_path / "Google Chrome for Testing.app"
-    chrome = app / "Contents/MacOS/Google Chrome for Testing"
+    app = tmp_path / "Google Chrome.app"
+    chrome = app / "Contents/MacOS/Google Chrome"
     monkeypatch.setattr(inst, "ruta_chrome", lambda app=None, sistema=None: chrome)
     monkeypatch.setattr(inst, "servicio_instalado", lambda n, s=None: False)
     monkeypatch.setattr(inst.sys, "platform", "darwin")

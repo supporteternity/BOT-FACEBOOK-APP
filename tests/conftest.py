@@ -8,6 +8,23 @@ AHORA = datetime(2026, 11, 24, 18, 0, tzinfo=UTC)
 PAGINA = "111222333"
 
 
+@pytest.fixture(autouse=True)
+def sin_descargar_chrome(monkeypatch):
+    """Ningún test baja Google Chrome de internet (5 dic): si alguno lo intenta sin su bajada falsa, falla."""
+    import sys
+
+    def prohibido(url, *_a, **_k):
+        raise AssertionError(f"descarga real en un test: {url}")
+
+    for nombre in ("bot.agente.instalador",):
+        modulo = sys.modules.get(nombre)
+        if modulo is None:
+            import importlib
+
+            modulo = importlib.import_module(nombre)
+        monkeypatch.setattr(modulo, "_bajar", prohibido)
+
+
 @pytest.fixture
 def conn(tmp_path, monkeypatch):
     monkeypatch.setenv(config.VAR_CARPETA_DATOS, str(tmp_path / "datos"))

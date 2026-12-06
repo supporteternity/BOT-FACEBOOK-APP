@@ -28,21 +28,51 @@ log = logging.getLogger("bot.agente.navegador")
 
 
 
-def chrome_de_pruebas() -> bool:
-    """En Mac el bot usa «Google Chrome for Testing» (el Chromium de Playwright): es una app aparte para macOS,
-    con su propio icono en el Dock. Con el Chrome normal, macOS juntaba el del bot y el personal en una sola app
-    y la persona no podía abrir su Chrome mientras el bot trabajaba (25 nov). En Windows no pasa: Chrome normal."""
-    return sys.platform == "darwin"
-
-
-def canal() -> str:
-    # "chromium": Chrome for Testing completo también sin ventana (no el «headless shell»), así el candado
-    # del perfil funciona igual y nunca se abre el mismo perfil dos veces.
-    return "chromium" if chrome_de_pruebas() else "chrome"
+def opciones_chrome() -> dict[str, str]:
+    """Con qué Chrome abre Playwright el perfil: siempre Google Chrome (decisión del usuario, 5 dic). En Mac antes era
+    «Google Chrome for Testing» (app aparte en el Dock), pero Facebook lo veía como «tipo de dispositivo desconocido»
+    y bloqueaba el inicio de sesión. En Mac se le da la ruta (puede estar en ~/Applications); fuera de Mac, el canal.
+    Ojo (25 nov): en Mac, macOS junta el Chrome del bot con el Chrome personal; por eso la persona navega con Safari."""
+    if sys.platform == "darwin":
+        ruta = ruta_chrome()
+        if ruta is None:
+            raise FaltaNavegador("Falta Google Chrome, el navegador del bot. Vuelve a ejecutar el instalador.")
+        return {"executable_path": str(ruta)}
+    return {"channel": "chrome"}
 
 
 class FaltaNavegador(RuntimeError):
     """No está instalado el navegador que usa el bot."""
+
+
+# Última vez que el agente intentó instalar Google Chrome (time.monotonic()); no más de una vez por hora.
+_ultimo_intento_chrome: float | None = None
+ESPERA_REINTENTO_CHROME_S = 3600
+
+
+def asegurar_chrome(instalar=None) -> bool:
+    """Mac: si falta Google Chrome, lo instala (5 dic). Hace falta aquí y no solo en INSTALAR/ACTUALIZAR: la
+    actualización desde el panel corre el `actualizar.py` de la versión VIEJA, que no sabe instalar Chrome.
+    Devuelve True si Chrome está. Si no se puede, lo deja en el log y lo reintenta como mucho una vez por hora."""
+    import time
+
+    global _ultimo_intento_chrome
+    if sys.platform != "darwin" or ruta_chrome() is not None:
+        return True
+    ahora = time.monotonic()
+    if _ultimo_intento_chrome is not None and ahora - _ultimo_intento_chrome < ESPERA_REINTENTO_CHROME_S:
+        return False
+    _ultimo_intento_chrome = ahora
+    if instalar is None:
+        from bot.agente.instalador import instalar_chrome_mac as instalar
+    log.warning("Falta Google Chrome, el navegador del bot: instalándolo")
+    try:
+        instalar()
+    except Exception as e:  # noqa: BLE001 — sin Chrome, el trabajo falla con FaltaNavegador y el panel lo ve
+        log.error("No se pudo instalar Google Chrome: %s", e)
+        return False
+    log.info("Google Chrome instalado")
+    return ruta_chrome() is not None
 
 
 class PerfilOcupado(RuntimeError):
@@ -131,11 +161,12 @@ class Navegador:
     def abrir(self) -> Navegador:
         perfil = carpeta_perfil()
         perfil.mkdir(parents=True, exist_ok=True)
+        opciones = opciones_chrome()
         self._pw = sync_playwright().start()
         try:
             self.contexto = self._pw.chromium.launch_persistent_context(
                 user_data_dir=str(perfil),
-                channel=canal(),
+                **opciones,
                 headless=not self.visible,
                 viewport=None,  # tamaño de ventana normal de Chrome
                 args=[*ARGS_CHROME, *self.args_extra],
@@ -295,13 +326,13 @@ def abrir_con_espera(nav: Navegador, espera_perfil_s: float = 0, pausa_s: float 
 
 
 def ruta_chrome() -> Path | None:
-    """El mismo navegador que usa el bot: en Mac, Chrome for Testing de Playwright; si no, Chrome instalado."""
+    """El mismo navegador que usa el bot: Google Chrome instalado. None si falta."""
     import os
 
-    if chrome_de_pruebas():
-        with sync_playwright() as p:
-            ruta = Path(p.chromium.executable_path)
-        return ruta if ruta.exists() else None
+    if sys.platform == "darwin":
+        from bot.agente.instalador import ruta_chrome as ruta_en_mac  # solo biblioteca estándar
+
+        return ruta_en_mac(sistema="darwin")
     if sys.platform.startswith("win"):
         candidatos = [Path(os.environ.get(v, "")) / "Google/Chrome/Application/chrome.exe"
                       for v in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA") if os.environ.get(v)]

@@ -17,8 +17,8 @@ import pytest
 from bot.agente import navegador, sesion
 from bot.agente.selectores import URL_INICIO_SESION
 
-APP = Path("/x/Google Chrome for Testing.app")
-CHROME = APP / "Contents/MacOS/Google Chrome for Testing"
+APP = Path("/x/Google Chrome.app")
+CHROME = APP / "Contents/MacOS/Google Chrome"
 
 
 @pytest.fixture
@@ -86,3 +86,72 @@ def test_fuera_de_mac_sigue_con_popen(entorno):
 def test_bundle_de_la_app():
     assert sesion._bundle_app(CHROME) == APP
     assert sesion._bundle_app(Path("/usr/bin/google-chrome")) is None
+
+
+# ---------------------------------------------------------------- qué Chrome abre el bot (5 dic)
+
+
+def test_en_mac_el_bot_abre_google_chrome(monkeypatch):
+    """5 dic (decisión del usuario): Google Chrome normal también en Mac. Chrome for Testing lo veía Facebook como
+    «tipo de dispositivo desconocido» y bloqueaba el inicio de sesión."""
+    monkeypatch.setattr(navegador.sys, "platform", "darwin")
+    monkeypatch.setattr(navegador, "ruta_chrome", lambda: Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"))
+    assert navegador.opciones_chrome() == {"executable_path": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"}
+
+
+def test_en_mac_sin_google_chrome_avisa_de_volver_a_instalar(monkeypatch):
+    monkeypatch.setattr(navegador.sys, "platform", "darwin")
+    monkeypatch.setattr(navegador, "ruta_chrome", lambda: None)
+    with pytest.raises(navegador.FaltaNavegador, match="Google Chrome"):
+        navegador.opciones_chrome()
+
+
+def test_fuera_de_mac_el_canal_de_google_chrome(monkeypatch):
+    monkeypatch.setattr(navegador.sys, "platform", "win32")
+    assert navegador.opciones_chrome() == {"channel": "chrome"}
+
+
+def test_en_mac_ruta_chrome_es_la_del_instalador(monkeypatch, tmp_path):
+    from bot.agente import instalador
+
+    programa = tmp_path / "Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    programa.parent.mkdir(parents=True)
+    programa.write_text("")
+    monkeypatch.setattr(navegador.sys, "platform", "darwin")
+    monkeypatch.setattr(instalador, "carpetas_apps_mac", lambda: [tmp_path / "Applications"])
+    assert navegador.ruta_chrome() == programa
+
+
+def test_la_ventana_de_inicio_de_sesion_se_trae_al_frente_como_google_chrome(monkeypatch):
+    ordenes = []
+    monkeypatch.setattr(sesion.sys, "platform", "darwin")
+    monkeypatch.setattr(sesion.time, "sleep", lambda s: None)
+    monkeypatch.setattr(sesion.subprocess, "run", lambda orden, **k: ordenes.append(orden))
+    sesion._traer_al_frente()
+    assert ordenes == [["osascript", "-e", 'tell application id "com.google.Chrome" to activate']]
+
+
+def test_el_agente_instala_google_chrome_si_falta_una_vez_por_hora(monkeypatch):
+    """Auditoría (5 dic): la actualización desde el panel corre el actualizar.py VIEJO, que no instala Chrome. El
+    agente lo instala al abrir el navegador; si no puede, no lo reintenta en cada trabajo."""
+    monkeypatch.setattr(navegador.sys, "platform", "darwin")
+    monkeypatch.setattr(navegador, "_ultimo_intento_chrome", None)
+    hay = {"chrome": False}
+    monkeypatch.setattr(navegador, "ruta_chrome", lambda: Path("/c") if hay["chrome"] else None)
+    intentos = []
+
+    def falla():
+        intentos.append(1)
+        raise OSError("sin internet")
+
+    assert navegador.asegurar_chrome(falla) is False
+    assert navegador.asegurar_chrome(falla) is False
+    assert len(intentos) == 1  # no se reintenta enseguida
+    monkeypatch.setattr(navegador, "_ultimo_intento_chrome", -10.0**9)  # pasó la hora
+    assert navegador.asegurar_chrome(lambda: hay.update(chrome=True)) is True
+
+
+def test_el_agente_no_instala_nada_si_chrome_ya_esta(monkeypatch):
+    monkeypatch.setattr(navegador.sys, "platform", "darwin")
+    monkeypatch.setattr(navegador, "ruta_chrome", lambda: Path("/c"))
+    assert navegador.asegurar_chrome(lambda: pytest.fail("no instala")) is True

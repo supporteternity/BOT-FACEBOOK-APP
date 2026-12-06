@@ -95,6 +95,7 @@ def entorno(tmp_path, monkeypatch):
     monkeypatch.setattr(inst, "registrar", lambda app, d, sistema=None: hechos.append(("registrar", app)))
     monkeypatch.setattr(inst, "parar", lambda nombre, sistema=None: hechos.append(("parar", nombre)))
     monkeypatch.setattr(act, "ruta_uv", lambda: "/usr/local/bin/uv")
+    monkeypatch.setattr(inst, "ruta_chrome", lambda app=None, sistema=None: Path("/chrome"))  # Google Chrome ya está
     return {"datos": datos, "raiz": raiz, "vieja": vieja, "hechos": hechos}
 
 
@@ -307,6 +308,42 @@ def test_si_falla_el_cambio_vuelve_a_la_que_habia(entorno, monkeypatch, capsys):
     assert "versión que había" in capsys.readouterr().out
 
 
+def test_en_mac_instala_google_chrome_antes_de_parar_nada(entorno, monkeypatch):
+    """5 dic: la versión nueva usa Google Chrome en Mac (antes, Chrome for Testing). Si falta, se instala primero."""
+    nueva = entorno["raiz"] / "BOT-FACEBOOK-APP-0.2.0-x"
+    python_falso(nueva)
+    monkeypatch.setattr(inst, "ruta_chrome", lambda app=None, sistema=None: None)
+    monkeypatch.setattr(inst, "instalar_chrome", lambda app=None, sistema=None: entorno["hechos"].append(("chrome", sistema)))
+    assert act.cambiar_a(nueva, entorno["datos"], "darwin") == 0
+    assert entorno["hechos"][:2] == [("chrome", "darwin"), ("parar", "agente")]
+
+
+def test_en_mac_sin_poder_instalar_google_chrome_se_queda_la_que_habia(entorno, monkeypatch, capsys):
+    nueva = entorno["raiz"] / "BOT-FACEBOOK-APP-0.2.0-x"
+    python_falso(nueva)
+    monkeypatch.setattr(inst, "ruta_chrome", lambda app=None, sistema=None: None)
+
+    def sin_red(app=None, sistema=None):
+        raise inst.ErrorChrome("No se pudo descargar Google Chrome (¿hay internet?).")
+
+    monkeypatch.setattr(inst, "instalar_chrome", sin_red)
+    assert act.cambiar_a(nueva, entorno["datos"], "darwin") == 1
+    assert entorno["hechos"] == []  # ni siquiera se para el bot
+    assert inst.leer_versiones(entorno["datos"])["actual"] == str(entorno["vieja"])
+    assert "sigue con la versión que tenía" in capsys.readouterr().out
+
+
+def test_en_windows_no_se_comprueba_chrome_al_actualizar(entorno, monkeypatch):
+    nueva = entorno["raiz"] / "BOT-FACEBOOK-APP-0.2.0-x"
+    python = inst.python_venv(nueva, sistema="win32")
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.write_text("")
+    monkeypatch.setattr(inst, "ruta_chrome", lambda app=None, sistema=None: None)
+    monkeypatch.setattr(inst, "instalar_chrome", lambda app=None, sistema=None: pytest.fail("no toca Chrome"))
+    monkeypatch.setattr(inst, "accesos_directos", lambda *a, **k: None)
+    assert act.cambiar_a(nueva, entorno["datos"], "win32") == 0
+
+
 def test_no_cambia_a_una_carpeta_sin_preparar(entorno):
     assert act.cambiar_a(entorno["raiz"] / "a-medias", entorno["datos"], "darwin") == 1
     assert entorno["hechos"] == []  # ni siquiera se para el bot
@@ -450,3 +487,14 @@ def test_lanzar_con_sha256_malo_no_lanza_nada(entorno):
 def test_main_rechaza_ordenes_desconocidas():
     with pytest.raises(SystemExit):
         act.main(["borrar"])
+
+
+def test_restaurar_no_exige_google_chrome(entorno, monkeypatch):
+    """Auditoría (5 dic): la versión anterior trae su propio navegador; volver atrás no depende de Google Chrome."""
+    nueva = entorno["raiz"] / "BOT-FACEBOOK-APP-0.2.0-x"
+    python_falso(nueva)
+    assert act.cambiar_a(nueva, entorno["datos"], "darwin") == 0
+    monkeypatch.setattr(inst, "ruta_chrome", lambda app=None, sistema=None: None)
+    monkeypatch.setattr(inst, "instalar_chrome", lambda app=None, sistema=None: pytest.fail("no toca Chrome"))
+    assert act.restaurar(entorno["datos"], "darwin") == 0
+    assert inst.leer_versiones(entorno["datos"])["actual"] == str(entorno["vieja"])

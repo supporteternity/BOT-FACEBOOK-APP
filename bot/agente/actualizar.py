@@ -277,7 +277,7 @@ def _copia_antes(servidor: Path) -> None:
 
 
 def cambiar_a(nueva: Path, datos: Path, sistema: str | None = None,
-              bajar: instalador.Bajar | None = None) -> int:
+              bajar: instalador.Bajar | None = None, comprobar_chrome: bool = True) -> int:
     """Apunta el arranque automático a `nueva` y arranca. Si falla, lo vuelve a apuntar a la que había."""
     anterior = instalador.app_instalada(datos)
     if not instalador.python_venv(nueva, sistema=sistema).exists():
@@ -289,6 +289,13 @@ def cambiar_a(nueva: Path, datos: Path, sistema: str | None = None,
               "VPS: le falta el túnel de la Página o la copia diaria de la base). No se cambia nada: el bot sigue "
               "con la versión que tenía.")
         return 1
+    if comprobar_chrome and instalador._sistema(sistema) == "darwin":
+        # 5 dic: desde esta versión el bot usa Google Chrome en Mac (antes, Chrome for Testing). Si falta, se instala
+        # ANTES de parar nada; si no se puede, se queda la versión que había (esa sigue con su navegador).
+        print("Comprobando Google Chrome, el navegador del bot…")
+        if not instalador._comprobar_navegador(nueva, "darwin"):
+            print("No se cambia nada: el bot sigue con la versión que tenía.")
+            return 1
     print("Parando el bot…")
     _parar_todo(datos, sistema)
     if servidor is not None:
@@ -333,7 +340,7 @@ def restaurar(datos: Path, sistema: str | None = None) -> int:
         print("No hay una versión anterior guardada a la que volver.")
         return 1
     print(f"Volviendo a la versión anterior: {anterior}")
-    return cambiar_a(Path(anterior), datos, sistema)
+    return cambiar_a(Path(anterior), datos, sistema, comprobar_chrome=False)  # la anterior trae su navegador
 
 
 def limpiar_viejas(datos: Path, raiz: Path) -> list[Path]:

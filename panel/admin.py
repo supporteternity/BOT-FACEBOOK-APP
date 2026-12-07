@@ -54,7 +54,7 @@ EVENTOS: dict[str, tuple[str, str]] = {
     "pasado_a_persona": ("Pasado a una persona del equipo", "aviso"),
     "reanudar": ("Reanudado", "info"),
     "reintentar": ("Reintento pedido desde el panel", "info"),
-    "sin_secretos": ("Faltan los datos de la Página (Conexión)", "error"),
+    "sin_secretos": ("Faltan los datos de la Página (Conexión)", "aviso"),  # uno al día (auditoría 7 dic)
     "confirmar_fuera_de_plazo": ("Lead sin confirmar: pasaron las 24 h de Messenger", "aviso"),
     "pausa": ("En pausa", "info"),
     "simulado": ("Modo de prueba: lo habría hecho", "info"),
@@ -69,6 +69,7 @@ EVENTOS: dict[str, tuple[str, str]] = {
     "hablado": ("El equipo ya habló con un lead", "info"),
     # Perfil personal (DISENO-PERFIL.md §2.6 y §6.3).
     "perfil_sesion": ("Perfil: Facebook cerró la sesión", "critico"),
+    "perfil_sesion_ok": ("Perfil: la sesión de Facebook volvió", "info"),
     "perfil_revision": ("Perfil: parado, necesita a una persona", "critico"),
     "perfil_frenado": ("Perfil: Facebook pidió ir más despacio", "aviso"),
     "perfil_caida": ("Perfil: Facebook no responde, el perfil espera", "aviso"),

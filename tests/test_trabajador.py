@@ -200,6 +200,27 @@ def test_en_pausa_registra_leads_pero_no_confirma(base):
     assert len(falso.de("mensaje")) == 1 and len(falso.de("dm")) == 1
 
 
+def test_sin_secretos_avisa_como_mucho_una_vez_al_dia_y_como_aviso(base):
+    """Auditoría 7 dic: con la Página sin conectar salía un «error» cada hora (unas 90 entradas en 4 días) que tapaba
+    lo importante. Ahora: uno al día, también si el proceso se reinicia, y con nivel «aviso»."""
+    from panel import admin
+
+    def cuantos():
+        return base.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'sin_secretos'").fetchone()[0]
+
+    t = trabajador.Trabajador(base, graph.desde_entorno, espera_larga=5.0, espera_sin_secretos=7.0)
+    t.vuelta(AHORA)
+    t.vuelta(AHORA + timedelta(hours=2))
+    t.vuelta(AHORA + timedelta(hours=23))
+    assert cuantos() == 1
+    otro = trabajador.Trabajador(base, graph.desde_entorno, espera_larga=5.0, espera_sin_secretos=7.0)  # reinicio
+    otro.vuelta(AHORA + timedelta(hours=3))
+    assert cuantos() == 1
+    otro.vuelta(AHORA + timedelta(hours=24, minutes=1))
+    assert cuantos() == 2
+    assert admin.nivel_evento("sin_secretos") == "aviso"
+
+
 def test_sin_secretos_registra_leads(base):
     from bot import webhook
 

@@ -281,3 +281,44 @@ def test_alerta_de_freno_del_perfil_no_mezcla_reanudar_de_la_pagina(base):
 
 def test_alerta_sin_telefono_del_perfil_no_rompe(base):
     assert alertas.enviar_alerta(base, Alerta("frenado", "x", "y"), AHORA) is True
+
+
+# Auditoría del registro del cliente (7 dic): la alerta «Hay que volver a entrar» que no salió el 3 dic (sin correo
+# configurado) se mandó el 6 dic, cuando la sesión ya estaba bien y el perfil se había parado por otra cosa.
+def _sin_correo(monkeypatch):
+    def falla(*a, **k):
+        raise OSError("sin internet")
+
+    monkeypatch.setattr(alertas, "_enviar", falla)
+
+
+def _con_correo(monkeypatch, correos):
+    monkeypatch.setattr(alertas, "_enviar", lambda asunto, cuerpo, dest, adjunto=None: correos.append(asunto) or True)
+
+
+def test_alerta_pendiente_de_otra_parada_no_sale(base, monkeypatch, correos):
+    from bot.perfil import freno as freno_perfil
+
+    _sin_correo(monkeypatch)
+    freno_perfil.aplicar(base, ParadaCanal("sesion_cerrada", True, "sin sesión"), AHORA)
+    assert base.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'alerta_pendiente'").fetchone()[0] == 1
+    # La sesión vuelve sola (reintento) y días después el perfil se para por otra cosa.
+    freno_perfil.revisar(base, AHORA + timedelta(minutes=16))
+    _con_correo(monkeypatch, correos)
+    despues = AHORA + timedelta(days=3)
+    freno_perfil.aplicar(base, ParadaCanal("desconocido", True, "Ventana desconocida en pantalla: «Messenger»"),
+                         despues)
+    correos.clear()
+    alertas.reintentar_pendientes(base, despues + timedelta(minutes=1))
+    assert not any("volver a entrar" in a for a in correos), correos
+
+
+def test_alerta_pendiente_de_sesion_cerrada_se_reintenta(base, monkeypatch, correos):
+    from bot.perfil import freno as freno_perfil
+
+    _sin_correo(monkeypatch)
+    freno_perfil.aplicar(base, ParadaCanal("sesion_cerrada", True, "sin sesión"), AHORA)
+    _con_correo(monkeypatch, correos)
+    luego = AHORA + alertas.ESPERA_TRAS_FALLO + timedelta(minutes=1)
+    assert alertas.reintentar_pendientes(base, luego) is True
+    assert any("volver a entrar" in a for a in correos)

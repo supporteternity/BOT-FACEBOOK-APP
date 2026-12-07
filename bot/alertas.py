@@ -256,12 +256,20 @@ def enviar_alerta(conn: sqlite3.Connection, alerta: Alerta, ahora: datetime, can
         return True
     ultima = _ultima(conn, clave)
     if alerta.tipo == "necesita_persona" and not (ultima and ahora - ultima < REPETIR_TRAS):
+        # Con el modo de la parada: solo se reintenta mientras el canal siga en ESA parada (auditoría 7 dic).
+        modo = conn.execute("SELECT modo FROM estado_bot WHERE id = ?", (canal.fila_estado,)).fetchone()
         with conn:
             conn.execute("INSERT INTO eventos (tipo, detalle, captura, creado_en, plataforma) "
                          "VALUES ('alerta_pendiente', ?, ?, ?, ?)",
-                         (json.dumps({"clave": clave, "asunto": alerta.asunto, "cuerpo": alerta.cuerpo}),
+                         (json.dumps({"clave": clave, "asunto": alerta.asunto, "cuerpo": alerta.cuerpo,
+                                      "modo": modo[0] if modo else None}),
                           alerta.captura, iso(ahora), canal.plataforma))
     return False
+
+
+# Modos en los que el canal espera a una persona. El perfil también con `sesion_cerrada` (bot.perfil.freno): antes su
+# alerta de «Hay que volver a entrar» no se reintentaba nunca (auditoría 7 dic).
+MODOS_ESPERA_PERSONA = (*MODOS_PERSONA, "sesion_cerrada")
 
 
 def reintentar_pendientes(conn: sqlite3.Connection, ahora: datetime) -> bool:
@@ -276,7 +284,7 @@ def reintentar_pendientes(conn: sqlite3.Connection, ahora: datetime) -> bool:
 
 def _reintentar_pendientes_canal(conn: sqlite3.Connection, ahora: datetime, canal: Canal) -> bool:
     modo = conn.execute("SELECT modo FROM estado_bot WHERE id = ?", (canal.fila_estado,)).fetchone()
-    if modo is None or modo[0] not in MODOS_PERSONA:
+    if modo is None or modo[0] not in MODOS_ESPERA_PERSONA:
         return False
     filas = conn.execute(
         "SELECT detalle, captura, creado_en FROM eventos WHERE tipo = 'alerta_pendiente' AND plataforma = ? "
@@ -289,6 +297,8 @@ def _reintentar_pendientes_canal(conn: sqlite3.Connection, ahora: datetime, cana
         if datos["clave"] in vistas:
             continue
         vistas.add(datos["clave"])
+        if datos.get("modo") and datos["modo"] != modo[0]:
+            continue  # es de otra parada (p. ej. «vuelve a entrar» cuando ahora el problema es otro)
         ultima = _ultima(conn, datos["clave"])
         if ultima and ultima >= _fecha(f["creado_en"]):
             continue  # ya salió

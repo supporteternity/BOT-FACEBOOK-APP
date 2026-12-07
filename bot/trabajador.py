@@ -32,7 +32,7 @@ from pathlib import Path
 from bot import alertas, config, db, graph, leads, limpieza, procesar, ritmo
 from bot.canal import PAGINA
 from bot.freno import Freno
-from bot.ritmo import iso
+from bot.ritmo import _fecha, iso
 
 log = logging.getLogger("bot.trabajador")
 
@@ -41,7 +41,9 @@ ESPERA_LARGA = 10.0
 ESPERA_SIN_SECRETOS = 30.0
 CADA_LEADS = timedelta(minutes=1)
 CADA_LIMPIEZA = timedelta(days=1)
-AVISO_SIN_SECRETOS = timedelta(hours=1)
+# Con la Página sin conectar (p. ej. el cliente solo usa el perfil) basta un aviso al día (auditoría 7 dic: uno cada hora
+# llenaba el registro). Se mira el último de la base, así que un reinicio no lo adelanta.
+AVISO_SIN_SECRETOS = timedelta(days=1)
 
 
 CANAL = PAGINA
@@ -88,6 +90,9 @@ class Trabajador:
             nuevo = self.graph_factory()
         except graph.SinSecretos as e:
             self._cerrar_graph()
+            if self._ultimo_aviso_secretos is None:
+                ultimo = self.conn.execute("SELECT MAX(creado_en) FROM eventos WHERE tipo = 'sin_secretos'").fetchone()[0]
+                self._ultimo_aviso_secretos = _fecha(ultimo) if ultimo else None
             if self._ultimo_aviso_secretos is None or ahora - self._ultimo_aviso_secretos >= AVISO_SIN_SECRETOS:
                 self._ultimo_aviso_secretos = ahora
                 log.warning("Sin conexión con la Página: %s", e)

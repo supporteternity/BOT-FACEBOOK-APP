@@ -157,8 +157,23 @@ class Cerebro:
         if not cuenta:
             config.guardar(self.conn, "perfil_cuenta_id", vista)
             log.info("Cuenta del perfil apuntada")
+        self._apuntar_sesion_recuperada(ahora)
         self.sesion_en = ahora
         return True
+
+    def _apuntar_sesion_recuperada(self, ahora: datetime) -> None:
+        """Tras un «Facebook cerró la sesión», la primera comprobación buena lo deja en el registro (auditoría 7 dic:
+        el registro solo enseñaba las paradas y no cuándo volvió la sesión)."""
+        ultimo = self.conn.execute(
+            "SELECT tipo FROM eventos WHERE plataforma = ? AND tipo IN ('perfil_sesion', 'perfil_sesion_ok') "
+            "ORDER BY id DESC LIMIT 1", (PERFIL.plataforma,)).fetchone()
+        if ultimo is None or ultimo[0] != "perfil_sesion":
+            return
+        with db.junto(self.conn):
+            self.conn.execute("INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES "
+                              "('perfil_sesion_ok', 'la computadora vuelve a tener la sesión de Facebook abierta', ?, ?)",
+                              (iso(ahora), PERFIL.plataforma))
+        log.info("Perfil: sesión de Facebook recuperada")
 
     def _posts(self, ahora: datetime) -> list[sqlite3.Row]:
         sql = "SELECT * FROM publicaciones WHERE plataforma = ? AND activa = 1"

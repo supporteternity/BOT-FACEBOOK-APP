@@ -185,6 +185,34 @@ def test_sin_sesion_se_para_como_sesion_cerrada(conn, vps, correos):
     assert "volver a entrar en Facebook" in correos[-1].asunto
 
 
+def _eventos(conn, tipo):
+    return conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = ? AND plataforma = ?",
+                        (tipo, PERFIL.plataforma)).fetchone()[0]
+
+
+def test_sesion_que_vuelve_sola_queda_en_el_registro(conn, vps, correos):
+    """Auditoría 7 dic: la sesión volvió sola y el registro no lo decía (solo se veían los «cerró la sesión»)."""
+    _, agente, reloj = vps
+    agente.sesion = False
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 30)
+    assert modo(conn) == "sesion_cerrada"
+    assert _eventos(conn, "perfil_sesion_ok") == 0
+    agente.sesion = True
+    correr(c, agente, reloj, 20 * 60)  # el reintento solo de cada 15 min
+    assert modo(conn) == "activo"
+    assert _eventos(conn, "perfil_sesion_ok") == 1
+    correr(c, agente, reloj, 40 * 60)  # las comprobaciones normales no lo repiten
+    assert _eventos(conn, "perfil_sesion_ok") == 1
+
+
+def test_sin_parada_no_se_apunta_sesion_recuperada(conn, vps):
+    _, agente, reloj = vps
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 30)
+    assert _eventos(conn, "perfil_sesion_ok") == 0
+
+
 def test_otra_cuenta_en_la_computadora_para_el_perfil(conn, vps):
     _, agente, reloj = vps
     config.guardar(conn, "perfil_cuenta_id", "999999")

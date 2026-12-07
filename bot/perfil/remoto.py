@@ -76,7 +76,9 @@ class PerfilRemoto:
                     continue  # el resultado llegó justo a tiempo: vale
             if estado == "cancelado":
                 log.warning("Trabajo %s (%s) sin entregar a la computadora: no se hizo", tid, tipo)
-                raise ErrorRed(f"trabajo {tipo} sin entregar a la computadora del perfil", quiza_enviado=False)
+                e = ErrorRed(f"trabajo {tipo} sin entregar a la computadora del perfil", quiza_enviado=False)
+                e.no_empezado = True  # §15.2: no llegó a la computadora, no tocó Facebook: no gasta intento
+                raise e
             log.warning("Trabajo %s (%s) entregado y sin resultado: no se sabe si se hizo", tid, tipo)
             raise ErrorRed(f"trabajo {tipo} sin resultado de la computadora del perfil", quiza_enviado=True)
 
@@ -180,7 +182,9 @@ def interpretar(tipo: str, resultado) -> dict:
         return {k: v for k, v in r.items() if k != "ok"}
     error, detalle = r["error"], r.get("detalle", "")
     if error in ("antes_de_enviar", "no_empezado"):
-        raise ErrorRed(f"{tipo}: {error} {detalle}".strip(), quiza_enviado=False)
+        e = ErrorRed(f"{tipo}: {error} {detalle}".strip(), quiza_enviado=False)
+        e.no_empezado = error == "no_empezado"  # §15.2: solo este no gasta intento (antes_de_enviar, sí)
+        raise e
     if error in ("tras_enviar", "ya_empezado"):
         raise ErrorRed(f"{tipo}: {error} {detalle}".strip(), quiza_enviado=escribe)
     if error in ("cerrado", "chat_sin_confirmar"):

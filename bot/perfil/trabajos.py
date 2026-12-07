@@ -30,6 +30,14 @@ TIPOS = ESCRITURA | LECTURA | CONTROL
 LECTURAS_CONTENIDO = ("leer_publicaciones", "leer_comentarios", "leer_notificaciones")
 
 MARGEN_ENTREGA = timedelta(seconds=25)
+# §15.11: el agente no empieza un mensaje con menos de 80 s (60 antes de Intro + 20) ni una respuesta con menos de 65.
+# Se entregan con algo más, para que no vuelvan siempre como `no_empezado` (bot.agente.trabajos.margen_para_empezar).
+MARGENES_ENTREGA = {"enviar_dm": timedelta(seconds=85), "enviar_mensaje": timedelta(seconds=85),
+                    "responder": timedelta(seconds=70)}
+
+
+def margen_entrega(tipo: str) -> timedelta:
+    return MARGENES_ENTREGA.get(tipo, MARGEN_ENTREGA)
 PLAZO_DM = timedelta(seconds=180)
 PLAZO_RESPUESTA = timedelta(seconds=120)
 PLAZO_LECTURA = timedelta(seconds=300)
@@ -71,11 +79,13 @@ def entregar_siguiente(conn: sqlite3.Connection, momento: datetime, solo_tipos: 
     if solo_tipos is not None:
         sql += f" AND tipo IN ({','.join('?' * len(solo_tipos))})"
         args += tuple(solo_tipos)
-    for (tid,) in conn.execute(sql + " ORDER BY id LIMIT 20", args).fetchall():
+    for (tid, tipo) in conn.execute(sql.replace("SELECT id", "SELECT id, tipo", 1) + " ORDER BY id LIMIT 20",
+                                    args).fetchall():
+        propio = iso(momento + margen_entrega(tipo))
         with db.junto(conn, inmediata=True):
             n = conn.execute("UPDATE trabajos_perfil SET estado = 'entregado', entregado_en = ? "
                              "WHERE id = ? AND estado = 'pendiente' AND vence_en >= ?",
-                             (iso(momento), tid, limite)).rowcount
+                             (iso(momento), tid, propio)).rowcount
         if n == 1:
             t = leer(conn, tid)
             quedan = max(0.0, (_fecha(t["vence_en"]) - momento).total_seconds())

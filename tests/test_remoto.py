@@ -83,9 +83,9 @@ def test_carrera_vencer_antes_de_entregar(conn, vps):
 def test_carrera_entregar_antes_de_vencer(conn, vps):
     _, agente, reloj = vps
     tid = trabajos.crear(conn, "enviar_dm", {}, reloj(), trabajos.PLAZO_DM)
-    reloj.avanzar(150)
+    reloj.avanzar(90)  # §15.11: un DM se entrega con al menos 85 s de plazo
     assert agente.pedir()["id"] == tid
-    reloj.avanzar(30)
+    reloj.avanzar(91)
     assert trabajos.vencer(conn, tid, reloj()) == "caducado"  # nunca «cancelado» si ya se entregó
     assert trabajos.vencer(conn, tid, reloj()) == "caducado"
 

@@ -629,7 +629,12 @@ RE_NO_EMPEZADO = re.compile(r"^\w+: no_empezado\b")
 def no_empezado(e: BaseException) -> bool:
     """¿El agente del perfil devolvió `no_empezado` (no tocó Facebook)? `remoto.interpretar` lo lanza como
     `ErrorRed("<tipo>: no_empezado …", quiza_enviado=False)`."""
-    return isinstance(e, ErrorRed) and not e.quiza_enviado and bool(RE_NO_EMPEZADO.match(str(e.mensaje)))
+    if not isinstance(e, ErrorRed) or e.quiza_enviado:
+        return False
+    marca = getattr(e, "no_empezado", None)  # §15.2: la pone remoto (también «sin entregar a la computadora»)
+    if isinstance(marca, bool):
+        return marca
+    return bool(RE_NO_EMPEZADO.match(str(e.mensaje)))
 
 
 def _reintento(conn: sqlite3.Connection, cid: str, e: BaseException, ahora: datetime, fase: str,

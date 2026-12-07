@@ -13,12 +13,18 @@
     <h1>Leads</h1>
     <p>Las personas que dejaron su número por Messenger.</p>
     <details class="mas-info"><summary>{{ c.icono('info') }}<span>¿Cómo funciona?</span></summary>
-      <p>El bot ya les contestó que tu equipo les escribe por WhatsApp{% if webhook %} y las mandó a tu sistema de ventas{% endif %}; también te llega un correo por cada una. La conversación sigue en Meta Business Suite. Cuando alguien del equipo hable con la persona, márcalo aquí.</p>
+      <p>El bot ya les contestó que tu equipo les escribe por WhatsApp{% if webhook %} y las mandó a tu sistema de ventas{% endif %}; también te llega un correo por cada una. La conversación sigue en {{ 'Messenger, con la cuenta del perfil' if canal == 'perfil' else 'Meta Business Suite' }}. Cuando alguien del equipo hable con la persona, márcalo aquí.</p>
     </details>
   </div>
   <a class="boton boton-secundario" href="/leads.csv{% if filtro %}?filtro={{ filtro }}{% endif %}">{{ c.icono('descargar') }}<span>Descargar para Excel</span></a>
 </div>
 
+{% if request.query_params.get('hecho') == 'atendida' %}
+<div class="aviso aviso-verde" role="status">{{ c.icono('check') }}<div><h2>Marcada como contestada</h2><p>Sale de la lista. El bot sigue sin contestarle en el chat.</p></div></div>
+{% endif %}
+{% if request.query_params.get('hecho') == 'devuelta' %}
+<div class="aviso aviso-verde" role="status">{{ c.icono('check') }}<div><h2>Hecho</h2><p>A partir de ahora la atiende el bot otra vez.</p></div></div>
+{% endif %}
 {% if request.query_params.get('hecho') == 'hablado' %}
 <div class="aviso aviso-verde" role="status">{{ c.icono('check') }}<div><h2>Marcado</h2><p>Queda apuntado que el equipo ya habló con la persona.</p></div></div>
 {% endif %}
@@ -38,7 +44,7 @@
 {% if personas %}
 <section class="tarjeta" aria-labelledby="t-personas">
   <h2 id="t-personas">{{ c.icono('alerta') }} Esperan que alguien del equipo les conteste</h2>
-  <p class="tenue">El bot ya no les contesta: preguntaron algo que solo puede responder una persona (precios, quejas, dudas del programa) o siguieron escribiendo sin dejar su número. Escríbeles tú desde Meta Business Suite (bandeja de entrada de la Página).</p>
+  <p class="tenue">El bot ya no les contesta: preguntaron algo que solo puede responder una persona (precios, quejas, dudas del programa) o siguieron escribiendo sin dejar su número. Escríbeles tú desde {{ 'Messenger, con la cuenta del perfil' if canal == 'perfil' else 'Meta Business Suite (bandeja de entrada de la Página)' }}.</p>
 </section>
 <div class="tarjeta tarjeta-tabla">
   <table role="table" class="tabla-leads">

@@ -168,6 +168,9 @@
   <p class="ayuda tenue">Si está conectada, esta instalación manda a soporte su estado cada 5 minutos, lo que hace el bot, lo que se hace en el panel y el resumen diario. Nunca manda mensajes, comentarios, nombres ni identificadores de Facebook, teléfonos ni contraseñas: los nombres e identificadores salen cambiados por un código.</p>
   {% if central_hecho == 'clave' %}<p class="texto-error" role="alert">{{ c.icono('alerta') }}<span>La clave de soporte no es correcta.</span></p>{% endif %}
   {% if central_error %}<p class="texto-error" role="alert">{{ c.icono('alerta') }}<span>{{ central_error }}</span></p>{% endif %}
+  {% if central_hecho == 'desconectada' %}<p class="texto-ok" role="status">{{ c.icono('check') }}<span>Desconectada: ya no informa a soporte.</span></p>{% endif %}
+  {% if central_hecho == 'encendido' %}<p class="texto-ok" role="status">{{ c.icono('check') }}<span>Aviso a soporte encendido.</span></p>{% endif %}
+  {% if central_hecho == 'apagado' %}<p class="texto-ok" role="status">{{ c.icono('check') }}<span>Aviso a soporte apagado.</span></p>{% endif %}
   {% if central_hecho == 'conectada' %}<p class="texto-ok" role="status">{{ c.icono('check') }}<span>Conectada: ya informa a soporte.</span></p>{% endif %}
   <dl class="salud" style="margin-top: 12px">
     <div class="{{ 'mal' if ce.conectada and ce.ultimo_error }}"><dt>Estado</dt><dd>

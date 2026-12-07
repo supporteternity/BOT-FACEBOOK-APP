@@ -50,8 +50,9 @@ if (botonTema) {
     if (boton && boton.dataset.ocupado) {
       // Se aplaza para que el navegador lea el valor del botón antes de desactivarlo.
       setTimeout(() => {
-        boton.dataset.textoOriginal = boton.lastElementChild.textContent;
-        boton.setAttribute('aria-busy', 'true'); boton.disabled = true; boton.lastElementChild.textContent = boton.dataset.ocupado;
+        const texto = boton.lastElementChild || boton;  // botones sin <span> (auditoría 7 dic)
+        boton.dataset.textoOriginal = texto.textContent;
+        boton.setAttribute('aria-busy', 'true'); boton.disabled = true; texto.textContent = boton.dataset.ocupado;
       }, 0);
     }
   });
@@ -60,29 +61,47 @@ if (botonTema) {
     if (!e.persisted) return;
     $$('button[aria-busy="true"]').forEach(b => {
       b.disabled = false; b.removeAttribute('aria-busy');
-      if (b.dataset.textoOriginal) b.lastElementChild.textContent = b.dataset.textoOriginal;
+      if (b.dataset.textoOriginal) (b.lastElementChild || b).textContent = b.dataset.textoOriginal;
     });
     $$('form').forEach(f => { f.removeAttribute('data-enviando'); f.removeAttribute('data-confirmado'); });
   });
 
-  /* Confirmación con <dialog> para acciones que suben el riesgo. */
-  $$('form[data-confirmar]').forEach(form => {
+  /* Confirmación con <dialog> para acciones que suben el riesgo. Delegada en el documento (en captura, antes de
+     «Guardando…»): así vale también para los formularios que trae el refresco automático de Inicio (auditoría 7 dic:
+     tras el refresco, «Apagar el bot» apagaba sin preguntar). */
+  let pendiente = null;
+  document.addEventListener('submit', e => {
+    const form = e.target;
+    if (!(form instanceof HTMLFormElement) || !form.matches('form[data-confirmar]')) return;
+    if (form.dataset.confirmado) return;
     const dialogo = document.getElementById(form.dataset.confirmar);
     if (!dialogo || typeof dialogo.showModal !== 'function') {
       // Sin <dialog> con ese id: el atributo trae la pregunta (p. ej. «¿Desconectar @cuenta?»).
-      form.addEventListener('submit', e => { if (!window.confirm(form.dataset.confirmar)) e.preventDefault(); });
+      if (!window.confirm(form.dataset.confirmar)) e.preventDefault();
       return;
     }
-    form.addEventListener('submit', e => {
-      if (form.dataset.confirmado) return;
-      e.preventDefault();
-      dialogo.showModal();
-    });
-    $('[data-aceptar]', dialogo).addEventListener('click', () => {
-      dialogo.close(); form.dataset.confirmado = '1'; form.requestSubmit();
-    });
-    $('[data-cancelar]', dialogo).addEventListener('click', () => dialogo.close());
+    e.preventDefault();
+    pendiente = form;
+    dialogo.showModal();
+  }, true);
+  document.addEventListener('click', e => {
+    const aceptar = e.target.closest && e.target.closest('dialog [data-aceptar]');
+    const cancelar = e.target.closest && e.target.closest('dialog [data-cancelar]');
+    if (!aceptar && !cancelar) return;
+    const dialogo = (aceptar || cancelar).closest('dialog');
+    dialogo.close();
+    if (aceptar && pendiente && document.contains(pendiente)) {
+      pendiente.dataset.confirmado = '1';
+      pendiente.requestSubmit();
+    }
+    pendiente = null;
   });
+
+  /* Páginas que esperan a la computadora del perfil: se recargan solas (sin ?hecho, para no repetir el aviso). */
+  const recargar = $('[data-recargar]');
+  if (recargar) {
+    setTimeout(() => { if (!document.hidden) location.replace(location.pathname); }, (+recargar.dataset.recargar || 5) * 1000);
+  }
 
   /* Formularios con «cambios sin guardar». */
   const vigilados = $$('form[data-vigilar]');

@@ -17,6 +17,12 @@
   </div>
 </div>
 
+{% if request.query_params.get('hecho') == 'guardado' %}
+<div class="aviso aviso-verde" role="status">{{ c.icono('check') }}<div><h2>Guardado</h2><p>El bot usa este texto desde el próximo mensaje.</p></div></div>
+{% endif %}
+{% if error == 'vacio' %}
+<div class="aviso aviso-rojo" role="alert">{{ c.icono('alerta') }}<div><h2>No se ha guardado</h2><p>El texto está en blanco. Escribe algo o desactiva esa versión.</p></div></div>
+{% endif %}
 {% if error == 'numero' %}
 <div class="aviso aviso-rojo" role="alert">{{ c.icono('alerta') }}<div><h2>No se ha guardado</h2><p>Ese texto se publica en los comentarios y parece llevar un número de teléfono. Los números van siempre por mensaje privado.</p></div></div>
 {% endif %}

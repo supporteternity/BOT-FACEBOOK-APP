@@ -32,7 +32,7 @@
   'desvinculada': ('ambar', 'Computadora desvinculada. Su token ya no vale.'),
   'abrir': ('verde', 'Encargado: la computadora abrirá la ventana para entrar en Facebook. Entra con la cuenta del perfil y después pulsa «Ya entré».'),
   'abrir_ya': ('ambar', 'Ya hay un encargo de abrir la ventana en curso. Espera a que la computadora lo haga.'),
-  'entre': ('verde', 'Encargado: la computadora cerrará la ventana de inicio de sesión y el bot seguirá.'),
+  'entre': ('verde', 'Encargado: la computadora cerrará la ventana de inicio de sesión y el perfil vuelve a trabajar (si Facebook aún pide algo, se para otra vez y te avisa).'),
   'entre_ya': ('ambar', 'Ya hay un encargo de cerrar la ventana en curso.'),
   'sin_vincular': ('ambar', 'Primero hay que vincular una computadora.'),
   'zip_subido': ('verde', 'Versión nueva guardada. Comprueba el SHA-256 y pulsa «Actualizar la computadora».'),
@@ -79,6 +79,17 @@
   <p>Entra mejor con correo y contraseña que con el código QR: Facebook lo acepta mejor. Si usas el QR desde el celular, enciende el Bluetooth en la computadora y en el celular. Si la Mac pregunta si «Google Chrome» puede usar Bluetooth, pulsa «Permitir».</p>
   <p>Si el bot está en una Mac, navega en ella con Safari: Google Chrome es del bot.</p>
   <p>La ventana se abre en Google Chrome. Si no la ves delante, haz clic en el icono de Google Chrome del Dock. Si tienes abierto otro Google Chrome tuyo, ciérralo (Cmd+Q) y vuelve a pulsar «Abrir ventana de inicio de sesión».</p>
+  {%- set ab = encargos.get('abrir_sesion') -%}
+  {%- set ce = encargos.get('cerrar_sesion') -%}
+  {%- set esperando = (ab and ab.estado in ('pendiente', 'entregado')) or (ce and ce.estado in ('pendiente', 'entregado')) -%}
+  {% if esperando and pc.estado != 'conectada' %}
+  <p class="aviso aviso-ambar" role="status">{{ c.icono('alerta') }}<span><strong>La computadora no da señales</strong> ({{ pc.etiqueta }}). El encargo espera a que esté encendida y con internet: no hace falta pulsar otra vez.</span></p>
+  {% elif esperando %}
+  <p class="aviso aviso-ambar" role="status">{{ c.icono('reloj') }}<span>Esperando a la computadora… Esta página se actualiza sola.</span></p>
+  {% elif ab and ab.estado == 'hecho' and ab.resultado and ab.resultado.ventana and not (ce and ce.id > ab.id) %}
+  <p class="aviso aviso-verde" role="status">{{ c.icono('check') }}<span><strong>La ventana ya está abierta en la computadora.</strong> Si no la ves, haz clic en el icono de Google Chrome del Dock (en Windows, en la barra de tareas). Entra en Facebook y después pulsa «Ya entré».</span></p>
+  {% endif %}
+  {% if esperando %}<span data-recargar="5" hidden></span>{% endif %}
   <div class="pc-botones">
     <form method="post" action="/admin/perfil/abrir-sesion">
       <button class="boton-claro" data-ocupado="Encargando…" {% if not vinculada %}disabled{% endif %}>{{ c.icono('externo') }}<span>Abrir ventana de inicio de sesión</span></button>

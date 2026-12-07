@@ -289,3 +289,22 @@ def test_orden_perfil_en_la_linea_de_ordenes():
     with pytest.raises(SystemExit) as e:
         main(["perfil", "--help"])
     assert e.value.code == 0
+
+
+# ---------------------------------------------------------------- CONTRATOS §13: sin correo, no trabaja
+
+
+@pytest.mark.sin_correo
+def test_sin_correo_el_perfil_no_encarga_nada_a_la_computadora(conn, vps, monkeypatch):
+    _, agente, reloj = vps
+    monkeypatch.setattr(bucle, "_correo_listo", lambda: False)
+    activar_post(conn)
+    agente.posts[POST] = [comentario("1", "701", INICIO)]
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 10 * 60)
+    assert conn.execute("SELECT COUNT(*) FROM trabajos_perfil").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'sin_correo' AND plataforma = ?",
+                        (PERFIL.plataforma,)).fetchone()[0] == 1
+    monkeypatch.setattr(bucle, "_correo_listo", lambda: True)
+    correr(c, agente, reloj, 60)
+    assert conn.execute("SELECT COUNT(*) FROM trabajos_perfil WHERE tipo = 'comprobar_sesion'").fetchone()[0] >= 1

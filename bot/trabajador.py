@@ -49,6 +49,11 @@ AVISO_SIN_SECRETOS = timedelta(days=1)
 CANAL = PAGINA
 
 
+def _correo_listo() -> bool:
+    """CONTRATOS §13: sin correo de alertas el bot no escribe a nadie (nadie se enteraría de una parada)."""
+    return alertas.correo_configurado()
+
+
 def _ahora() -> datetime:
     return datetime.now(UTC)
 
@@ -143,6 +148,11 @@ class Trabajador:
         if ritmo.fin_descanso(self.conn, ahora):
             # Descanso de noche (§12, punto 7): no sale nada. Los leads se registran y avisan igual (sin Graph, la
             # confirmación y la información por Messenger esperan a las 06:00).
+            self._mensajes(None, ahora)
+            return self.espera_larga
+        if not _correo_listo():
+            # CONTRATOS §13: sin correo de alertas no sale nada; los leads se registran igual (sin Graph).
+            alertas.apuntar_sin_correo(self.conn, ahora, CANAL)
             self._mensajes(None, ahora)
             return self.espera_larga
         g = self._graph(ahora)

@@ -267,3 +267,39 @@ def test_bucle_al_arrancar_resuelve_confirmaciones_a_medias(base):
     parar.set()
     trabajador.bucle(parar, GraphFalso().graph, conn=base)
     assert base.execute("SELECT confirmacion FROM leads").fetchone()[0] == "incierta"
+
+
+# ---------------------------------------------------------------- CONTRATOS §13: sin correo, no trabaja
+
+
+@pytest.mark.sin_correo
+def test_sin_correo_la_pagina_no_escribe_pero_guarda_leads(base, monkeypatch):
+    monkeypatch.setattr(trabajador, "_correo_listo", lambda: False)
+    from bot import webhook
+
+    meter_comentario(base, "c1", "Ana")
+    webhook.guardar(base, [], [webhook.EventoMensaje("m1", "psid-1", "801 555 1234", iso(AHORA), "p", False)], AHORA)
+    t, falso = nuevo(base)
+    falso.poner("dm", OK_DM)
+    assert t.vuelta(AHORA) == 5.0
+    t.vuelta(AHORA + timedelta(hours=2))
+    assert falso.de("dm") == [] and falso.de("respuesta") == []
+    assert base.execute("SELECT estado FROM comentarios").fetchone()[0] == "pendiente"
+    assert base.execute("SELECT COUNT(*) FROM leads").fetchone()[0] == 1
+    assert base.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'sin_correo'").fetchone()[0] == 1
+    from panel import admin
+
+    assert admin.nivel_evento("sin_correo") == "aviso" and "Sin correo" in admin.nombre_evento("sin_correo")
+    assert estado(base)["ultimo_latido"] == iso(AHORA + timedelta(hours=2))
+    # Se guarda el correo: la vuelta siguiente trabaja sola.
+    monkeypatch.setattr(trabajador, "_correo_listo", lambda: True)
+    t.vuelta(AHORA + timedelta(hours=2, minutes=1))
+    assert base.execute("SELECT estado FROM comentarios").fetchone()[0] != "pendiente"
+
+
+@pytest.mark.sin_correo
+def test_correo_listo_mira_el_smtp_del_env(base):
+    assert trabajador._correo_listo() is False
+    config.guardar_secretos({"SMTP_HOST": "smtp.ejemplo.com", "SMTP_PUERTO": "587", "SMTP_USUARIO": "bot@ejemplo.com",
+                             "SMTP_CONTRASENA": "x"})
+    assert trabajador._correo_listo() is True

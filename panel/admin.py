@@ -55,6 +55,7 @@ EVENTOS: dict[str, tuple[str, str]] = {
     "reanudar": ("Reanudado", "info"),
     "reintentar": ("Reintento pedido desde el panel", "info"),
     "sin_secretos": ("Faltan los datos de la Página (Conexión)", "aviso"),  # uno al día (auditoría 7 dic)
+    "sin_correo": ("Sin correo de alertas: el bot no escribe a nadie", "aviso"),  # CONTRATOS §13
     "confirmar_fuera_de_plazo": ("Lead sin confirmar: pasaron las 24 h de Messenger", "aviso"),
     "pausa": ("En pausa", "info"),
     "simulado": ("Modo de prueba: lo habría hecho", "info"),

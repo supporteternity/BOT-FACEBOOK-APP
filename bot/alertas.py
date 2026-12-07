@@ -78,6 +78,22 @@ def correo_configurado() -> bool:
     return bool(d["SMTP_HOST"] and d["SMTP_USUARIO"] and d["SMTP_CONTRASENA"])
 
 
+CADA_SIN_CORREO = timedelta(days=1)
+
+
+def apuntar_sin_correo(conn: sqlite3.Connection, ahora: datetime, canal: Canal = PAGINA) -> None:
+    """CONTRATOS §13: el canal no trabaja porque falta el correo de alertas. Como mucho un evento al día por canal."""
+    ultimo = conn.execute("SELECT MAX(creado_en) FROM eventos WHERE tipo = 'sin_correo' AND plataforma = ?",
+                          (canal.plataforma,)).fetchone()[0]
+    if ultimo and ahora - _fecha(ultimo) < CADA_SIN_CORREO:
+        return
+    log.warning("%s: sin correo de alertas, no se escribe a nadie", canal.plataforma)
+    with conn:
+        conn.execute("INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES ('sin_correo', ?, ?, ?)",
+                     ("no se escribe a nadie hasta que se configure el correo de alertas (Panel → Correo)",
+                      iso(ahora), canal.plataforma))
+
+
 def _entrar(srv: smtplib.SMTP, usuario: str, clave: str) -> None:
     """Inicia sesión con UN solo método. smtplib, si el primero falla, prueba otro; Gmail entonces corta la
     conexión y el error real («usuario o contraseña no aceptados», 535) se perdía como «no se pudo conectar»."""

@@ -23,7 +23,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from bot import config, db, procesar
+from bot import alertas, config, db, procesar
 from bot.canal import PERFIL, ParadaCanal
 from bot.freno import Alerta, Freno
 from bot.graph import ErrorRed
@@ -34,6 +34,11 @@ from bot.perfil.remoto import PerfilRemoto
 from bot.ritmo import _fecha, iso
 
 log = logging.getLogger("bot.perfil.bucle")
+
+
+def _correo_listo() -> bool:
+    """CONTRATOS §13: sin correo de alertas el perfil no encarga nada a la computadora (nadie se enteraría)."""
+    return alertas.correo_configurado()
 
 ARCHIVO_CANDADO = "perfil.lock"
 CADA_SESION = timedelta(minutes=30)
@@ -321,6 +326,10 @@ class Cerebro:
         modo = self._modo(ahora, pc)
         hizo = False
         try:
+            if not _correo_listo():
+                alertas.apuntar_sin_correo(self.conn, ahora, PERFIL)
+                self._mensajes(ahora, puede=False)
+                return ESPERA_LARGA
             if pc == "conectada" and modo == "descansando":
                 self._autoprueba(ahora)
             if pc != "conectada" or modo not in ("activo", PERFIL.modo_freno) or ritmo_perfil.fin_descanso(

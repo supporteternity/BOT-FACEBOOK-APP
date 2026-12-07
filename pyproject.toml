@@ -30,3 +30,4 @@ package = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = ["sin_correo: el test prueba los bucles sin correo de alertas (CONTRATOS §13)"]

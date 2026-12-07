@@ -25,6 +25,19 @@ def sin_descargar_chrome(monkeypatch):
         monkeypatch.setattr(modulo, "_bajar", prohibido)
 
 
+@pytest.fixture(autouse=True)
+def correo_listo(request, monkeypatch):
+    """CONTRATOS §13: sin correo de alertas los bucles no trabajan. Los tests de siempre lo dan por configurado; los
+    que prueban el caso sin correo usan la marca `sin_correo`."""
+    if request.node.get_closest_marker("sin_correo"):
+        return
+    import bot.perfil.bucle
+    import bot.trabajador
+
+    monkeypatch.setattr(bot.trabajador, "_correo_listo", lambda: True)
+    monkeypatch.setattr(bot.perfil.bucle, "_correo_listo", lambda: True)
+
+
 @pytest.fixture
 def conn(tmp_path, monkeypatch):
     monkeypatch.setenv(config.VAR_CARPETA_DATOS, str(tmp_path / "datos"))

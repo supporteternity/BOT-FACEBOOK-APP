@@ -139,7 +139,7 @@
     </div>
     <p class="calentamiento-perfil">{{ c.icono('reloj') }}<span><strong>{{ calentamiento.texto }}.</strong>
       {% if calentamiento.semana %}El calentamiento cuenta desde el primer mensaje privado del perfil y protege la cuenta.{% endif %}
-      {%- if usuario and usuario.es_admin %} Tu tope elegido: {{ tope_elegido }} al día (se cambia en <a href="/ajustes#tope-perfil">Ajustes</a>).{% endif %}</span></p>
+      {%- if usuario and usuario.es_admin %} Tu tope elegido: {{ tope_elegido }} al día (se cambia abajo, en <a href="#tope-dia">Mensajes al día</a>).{% endif %}</span></p>
     {% if leads_sin_hablar %}
     <p class="aviso aviso-ambar">{{ c.icono('leads') }}<span>
       <strong>{{ leads_sin_hablar }} {{ 'persona dejó su número' if leads_sin_hablar == 1 else 'personas dejaron su número' }}</strong> y {{ 'falta' if leads_sin_hablar == 1 else 'faltan' }} por marcar como «ya hablé».

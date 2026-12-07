@@ -61,7 +61,7 @@ DEFAULTS: dict[str, Any] = {
     # Canal «perfil» (DISENO-PERFIL.md §2.5 y respuestas del dueño, 1 dic; CONTRATOS §8.5). Los ajustes de
     # `canal.CLAVES_DE_CANAL` llevan el prefijo `perfil_`; los demás (landing, utm, textos…) son compartidos.
     "perfil_cuenta_id": "",  # número de la cuenta del perfil (lo pone el VPS al ver la sesión)
-    "perfil_tope_diario_dm": 500,  # botones 500 (recomendado) · 750 · 1000; calentamiento en `ritmo.tope_dm`
+    "perfil_tope_diario_dm": 500,  # botones de TOPES_DIA (500 recomendado); calentamiento en `ritmo.tope_dm`
     "perfil_desborde": True,
     "perfil_tope_diario_desborde": 300,
     "perfil_modo_prueba": True,
@@ -235,9 +235,15 @@ RANGOS: dict[str, tuple[int, int]] = {
     "perfil_tope_diario_desborde": (0, 1000),
     "perfil_dias_publicaciones": (1, 30),
 }
+# Máximo de mensajes privados al día que se elige con botones, como en el bot de TikTok (CONTRATOS §14, 7 dic):
+# clave → (opciones, recomendada). Las de más de la recomendada van en rojo y piden «Entiendo el riesgo».
+TOPES_DIA: dict[str, tuple[tuple[int, ...], int]] = {
+    "perfil_tope_diario_dm": ((100, 200, 300, 500, 750, 1000), 500),
+    "tope_diario_dm": ((250, 500, 1000, 1300, 1500), 1000),
+}
 # Ajustes que solo admiten unos valores (los botones del panel).
 OPCIONES: dict[str, tuple] = {
-    "perfil_tope_diario_dm": (500, 750, 1000),
+    "perfil_tope_diario_dm": TOPES_DIA["perfil_tope_diario_dm"][0],
     "perfil_publicaciones": ("todas", "activadas"),
     "perfil_bandeja": ("conocidos", "todos"),
 }

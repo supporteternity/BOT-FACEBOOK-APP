@@ -35,7 +35,7 @@ from pathlib import Path
 from time import monotonic
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, Form, Request
+from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -126,12 +126,14 @@ NOMBRES_MODO = {
 COOKIE_CANAL = "panel_canal"
 CANALES_PANEL = {"pagina": PAGINA, "perfil": PERFIL}
 # Adónde se vuelve tras cambiar de canal: solo secciones del panel (nunca otra web).
-RE_VOLVER = re.compile(r"/(leads|registro|publicaciones|ajustes|textos|correo|conexion|usuarios|admin)?")
+RE_VOLVER = re.compile(r"/(leads|registro|publicaciones|ajustes|textos|correo|conexion|usuarios|admin"
+                       r"|admin/perfil|admin/perfil/avisos)?")  # auditoría 7 dic: también «Computadora del perfil»
 # Modos del perfil en que el bot no trabaja y espera algo (Registro: «seguirá cuando…»).
 MODOS_ESPERA_PERFIL = ("frenado", "parado_revision", "sesion_cerrada", "sin_computadora", "computadora_desconectada",
                        "sin_internet_pc", "actualizar_computadora")
-# Topes del perfil (respuesta del dueño, 1 dic): 750 y 1000 solo con «Entiendo el riesgo».
-TOPES_PERFIL_RIESGO = (750, 1000)
+# Topes del perfil (respuesta del dueño, 1 dic): los de más de 500 (750 y 1000) solo con «Entiendo el riesgo».
+TOPES_PERFIL_RIESGO = tuple(t for t in config.TOPES_DIA["perfil_tope_diario_dm"][0]
+                            if t > config.TOPES_DIA["perfil_tope_diario_dm"][1])
 TIPOS_TEXTO = {
     "dm": "Mensaje privado con el enlace", "respuesta": "Respuesta pública (el mensaje privado llegó)",
     "respuesta_alt": "Respuesta pública alternativa (el mensaje privado no llegó)",
@@ -429,6 +431,18 @@ def canal_pedido(request: Request, valor: str) -> Canal:
     formulario no lo dice, la Página, como antes de P5: nunca la cookie, que otra pestaña pudo cambiar (revisión P5,
     D1: «Apagar el bot» en la Página apagaba el perfil)."""
     return CANALES_PANEL.get(valor) or PAGINA
+
+
+def _duracion_corta(segundos: float) -> str:
+    """«45 s», «2 min», «1 h 10 min»: para «Escribe de media cada …» (CONTRATOS §14)."""
+    s = max(0, int(round(segundos)))
+    if s < 60:
+        return f"{s} s"
+    m = round(s / 60)
+    if m < 60:
+        return f"{m} min"
+    h, m = divmod(m, 60)
+    return f"{h} h {m} min" if m else f"{h} h"
 
 
 def calentamiento(conn: sqlite3.Connection, momento: datetime) -> dict:
@@ -871,9 +885,15 @@ def crear_app() -> FastAPI:
                                     (plat, (momento - timedelta(days=7)).isoformat(timespec="seconds"))).fetchone()[0],
             "correo_fallo": correo_fallido(conn),
         }
+        clave_tope = clave_canal(canal, "tope_diario_dm")
+        opciones, recomendado = config.TOPES_DIA[clave_tope]
+        datos.update(tope_elegido=cfg[clave_tope], topes_dia=opciones, tope_recomendado=recomendado)
         if canal is PERFIL:
             from bot.perfil import computadora
+            from bot.perfil import ritmo as ritmo_perfil
 
+            datos.update(cada_media=_duracion_corta(ritmo_perfil.pausa_media(conn, momento).total_seconds()),
+                         horas_activas=round(ritmo_perfil.horas_activas(conn)))
             datos.update(calentamiento=calentamiento(conn, momento),
                          tope_elegido=cfg["perfil_tope_diario_dm"],
                          estado_pc=computadora.etiqueta(conn, momento), pc=computadora.estado(conn, momento))
@@ -943,7 +963,8 @@ def crear_app() -> FastAPI:
                   "enlace": "/correo", "boton": "Configurar el correo", "opcional": False}]
         hay = bool(cfg["landing"])
         pasos.append({"hecho": hay, "texto": "Enlace de tu página (landing): listo" if hay else "Escribe el enlace de tu página (landing)",
-                      "enlace": "/ajustes#landing", "boton": "Ir a Ajustes", "opcional": False})
+                      "enlace": "/ajustes?vista=pagina#landing", "boton": "Ir a Ajustes",
+                      "opcional": False})
         for tipo in TEXTOS_NECESARIOS:
             hay = activos.get(tipo, 0) > 0
             pasos.append({"hecho": hay, "texto": f"{TIPOS_TEXTO[tipo]}: {'listo' if hay else 'escribe al menos una versión'}",
@@ -977,7 +998,7 @@ def crear_app() -> FastAPI:
         pasos = primeros_pasos(conn, canal)
         u = request.state.usuario
         for paso in pasos:  # el equipo no puede abrir Conexión, Ajustes ni Correo: sin botón que da «sin permiso»
-            if paso["enlace"] and not puede(u.rol, paso["enlace"].split("#")[0]):
+            if paso["enlace"] and not puede(u.rol, paso["enlace"].split("#")[0].split("?")[0]):
                 paso["enlace"] = None
         datos = resumen(conn, ahora(), canal)
         pendientes = [p for p in pasos if not p["hecho"] and not p["opcional"]]
@@ -988,17 +1009,26 @@ def crear_app() -> FastAPI:
         if sin_computadora(canal) and datos["estado"]["modo"] in ("activo", "falta_configurar"):
             datos["estado"]["modo"] = "sin_computadora"
         return pagina(request, "inicio.html", conn, falta_correo=not alertas.correo_configurado(), pasos=pasos,
-                      pasos_pendientes=pendientes, **datos)
+                      pasos_pendientes=pendientes, aviso_tope=request.query_params.get("tope"),
+                      cfg_desborde=config.leer(conn, clave_canal(canal, "desborde")), **datos)
 
     def _evento_canal(conn: sqlite3.Connection, canal: Canal, tipo: str, detalle: str) -> None:
         conn.execute("INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES (?, ?, ?, ?)",
                      (tipo, detalle, iso(ahora()), canal.plataforma))
 
+    def _a_inicio(canal: Canal, destino: str = "/") -> RedirectResponse:
+        """Vuelve a Inicio en el canal del botón (auditoría 7 dic: si otra pestaña había cambiado la vista, el cliente
+        pulsaba en el Perfil y volvía a la Página, sin ver el cambio)."""
+        r = RedirectResponse(destino, status_code=303)
+        r.set_cookie(COOKIE_CANAL, "perfil" if canal is PERFIL else "pagina", max_age=365 * 86400, httponly=True,
+                     samesite="strict", secure=con_https())
+        return r
+
     @app.post("/pausar")
     def pausar(request: Request, vista: str = Form(""), conn=Depends(conexion)):
         k = canal_pedido(request, vista)
         config.guardar(conn, clave_canal(k, "orden_pausa"), True)  # el perfil lo ve en su vuelta (bucle._modo)
-        return RedirectResponse("/", status_code=303)
+        return _a_inicio(k)
 
     @app.post("/apagar")
     def apagar(request: Request, vista: str = Form(""), conn=Depends(conexion)):
@@ -1010,14 +1040,14 @@ def crear_app() -> FastAPI:
             config.guardar(conn, "perfil_apagado", True)
             with conn:
                 _evento_canal(conn, PERFIL, "apagado", "perfil apagado desde el panel")
-            return RedirectResponse("/", status_code=303)
+            return _a_inicio(k)
         config.guardar(conn, "apagado", True)
         with conn:
             conn.execute(f"UPDATE estado_bot SET modo = 'apagado', mensaje = 'Apagado desde el panel' WHERE id = 1 "
                          f"AND modo NOT IN {MODOS_PARADO}")  # un freno o una parada siguen ahí al encender
             conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('apagado', 'apagado desde el panel', ?)",
                          (iso(ahora()),))
-        return RedirectResponse("/", status_code=303)
+        return _a_inicio(k)
 
     @app.post("/encender")
     def encender(request: Request, vista: str = Form(""), conn=Depends(conexion)):
@@ -1030,7 +1060,7 @@ def crear_app() -> FastAPI:
                 conn.execute("UPDATE estado_bot SET modo = 'activo', mensaje = 'Encendiendo' WHERE id = ? "
                              "AND modo = 'apagado'", (PERFIL.fila_estado,))
                 _evento_canal(conn, PERFIL, "encendido", "perfil encendido desde el panel")
-            return RedirectResponse("/", status_code=303)
+            return _a_inicio(k)
         config.guardar(conn, "apagado", False)
         config.guardar(conn, "orden_pausa", False)
         with conn:
@@ -1039,7 +1069,33 @@ def crear_app() -> FastAPI:
                          f"AND modo NOT IN {MODOS_PARADO}")
             conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('encendido', 'encendido desde el panel', ?)",
                          (iso(ahora()),))
-        return RedirectResponse("/", status_code=303)
+        return _a_inicio(k)
+
+    @app.post("/tope")
+    def cambiar_tope(request: Request, vista: str = Form(""), tope: str = Form(""),
+                     entiendo_riesgo: str = Form("")):
+        """Máximo de mensajes privados al día desde Inicio, como en el bot de TikTok (CONTRATOS §14). Solo Dueño y
+        Soporte (no está en RUTAS_EQUIPO). Las opciones en rojo, solo con «Entiendo el riesgo» al subir a ellas."""
+        k = canal_pedido(request, vista)
+        clave_tope = clave_canal(k, "tope_diario_dm")
+        opciones, recomendado = config.TOPES_DIA[clave_tope]
+        volver = "/?tope={}#tope-dia"
+        try:
+            valor = int(tope.strip())
+        except ValueError:
+            valor = -1
+        if valor not in opciones:
+            return _a_inicio(k, volver.format("no_vale"))
+        conn = db.conectar(hilos=True)
+        try:
+            antes = config.leer(conn, clave_tope)
+            if valor > recomendado and valor != antes and entiendo_riesgo != "1":
+                return _a_inicio(k, volver.format("riesgo"))
+            if valor != antes:
+                config.guardar(conn, clave_tope, valor)  # el middleware apunta «antes → después» en Administración
+        finally:
+            conn.close()
+        return _a_inicio(k, volver.format("ok"))
 
     @app.post("/reanudar")
     def reanudar(request: Request, vista: str = Form(""), conn=Depends(conexion)):
@@ -1053,12 +1109,12 @@ def crear_app() -> FastAPI:
             # se salta la espera que pidió Facebook.
             if modo in freno_perfil.MODOS_PERSONA:
                 freno_perfil.reanudar(conn, ahora())
-            return RedirectResponse("/", status_code=303)
+            return _a_inicio(k)
         config.guardar(conn, "orden_pausa", False)
         modo = conn.execute("SELECT modo FROM estado_bot WHERE id = 1").fetchone()[0]
         if modo in MODOS_PERSONA:
             Freno(conn).reanudar_manual(ahora())
-        return RedirectResponse("/", status_code=303)
+        return _a_inicio(k)
 
     # ------------------------------------------------------------ selector de canal (P5)
 
@@ -1173,6 +1229,10 @@ def crear_app() -> FastAPI:
             cambios["META_VERIFY_TOKEN"] = verify_token
         elif not actuales.get("META_VERIFY_TOKEN"):
             cambios["META_VERIFY_TOKEN"] = secrets.token_urlsafe(24)  # uno al azar, para copiarlo en Meta
+        if not (page_id or page_token or app_secret or verify_token or app_id):
+            # Auditoría 7 dic: con todo vacío se guardaba solo un verify token al azar y salía «Guardado.».
+            return ver_conexion_(request, conn, codigo=400, error="No escribiste ningún dato, así que no se guardó "
+                                 "nada. Lo más fácil es «Conectar con Facebook», arriba.")
         if not cambios:
             return ver_conexion_(request, conn, resultado="No había nada nuevo que guardar.")
         try:
@@ -1191,6 +1251,11 @@ def crear_app() -> FastAPI:
                 config.guardar(conn, "orden_pausa", False)
                 Freno(conn).reanudar_manual(ahora())
                 resultado += " El bot estaba parado por el token y ya sigue trabajando."
+        despues = config.cargar_secretos()
+        faltan = [n for c, n in (("META_PAGE_ID", "el Page ID"), ("META_PAGE_TOKEN", "el token de la Página"))
+                  if not despues.get(c)]
+        if faltan:
+            resultado += (" Falta todavía " + " y ".join(faltan) + " para que la Página funcione.")
         return ver_conexion_(request, conn, resultado=resultado)
 
     @app.post("/conexion/comprobar", response_class=HTMLResponse)
@@ -1439,13 +1504,17 @@ def crear_app() -> FastAPI:
     def editar_texto(texto_id: int, contenido: str = Form(...), activo: str = Form("0"), conn=Depends(conexion)):
         fila = conn.execute("SELECT tipo FROM textos WHERE id = ?", (texto_id,)).fetchone()
         tipo = fila["tipo"] if fila else ""
+        if not contenido.strip():
+            return RedirectResponse(f"/textos?error=vacio#grupo-{tipo}" if tipo else "/textos?error=vacio",
+                                    status_code=303)
         if contenido.strip():
             if _numero_en_publico(tipo, contenido):  # D44
                 return RedirectResponse(f"/textos?error=numero#grupo-{tipo}", status_code=303)
             with conn:
                 conn.execute("UPDATE textos SET contenido = ?, activo = ? WHERE id = ?",
                              (_sin_cr(contenido), 1 if activo == "1" else 0, texto_id))
-        return RedirectResponse(f"/textos#grupo-{tipo}" if tipo else "/textos", status_code=303)
+        return RedirectResponse(f"/textos?hecho=guardado#grupo-{tipo}" if tipo else "/textos?hecho=guardado",
+                                status_code=303)
 
     # ------------------------------------------------------------ ajustes
 
@@ -1461,11 +1530,15 @@ def crear_app() -> FastAPI:
             datos["calentamiento"] = calentamiento(conn, ahora())
         return pagina(request, "ajustes.html", conn, codigo=codigo, canal_forzado=canal, cfg=cfg, ejemplo_utm=ejemplo,
                       topes_perfil=config.OPCIONES["perfil_tope_diario_dm"], topes_riesgo=TOPES_PERFIL_RIESGO,
+                      tope_recomendado_perfil=config.TOPES_DIA["perfil_tope_diario_dm"][1],
+                      topes_dia_pagina=config.TOPES_DIA["tope_diario_dm"],
                       **datos)
 
     @app.get("/ajustes", response_class=HTMLResponse)
     def ver_ajustes(request: Request, conn=Depends(conexion)):
-        return ver_ajustes_(request, conn, config.leer_todo(conn), canal=canal_de(request))
+        # ?vista=pagina|perfil manda sobre la cookie (auditoría 7 dic: el paso «landing» del Perfil lleva aquí).
+        canal = CANALES_PANEL.get(request.query_params.get("vista", "")) or canal_de(request)
+        return ver_ajustes_(request, conn, config.leer_todo(conn), canal=canal)
 
     @app.post("/ajustes/perfil", response_class=HTMLResponse)
     async def guardar_ajustes_perfil(request: Request, conn=Depends(conexion)):
@@ -1493,8 +1566,8 @@ def crear_app() -> FastAPI:
             except ValueError:
                 tope = -1
             if tope not in config.OPCIONES["perfil_tope_diario_dm"]:
-                raise ValueError("elige uno de los botones del máximo de mensajes privados del perfil (500, 750 o "
-                                 "1000 al día).")
+                raise ValueError("elige uno de los botones del máximo de mensajes privados del perfil ("
+                                 + ", ".join(map(str, config.OPCIONES["perfil_tope_diario_dm"])) + " al día).")
             # Solo al subir a 750 o 1000: si ya estaba elegido, guardar otros ajustes no vuelve a pedir la casilla.
             if tope in TOPES_PERFIL_RIESGO and tope != cfg["perfil_tope_diario_dm"] and not riesgo:
                 raise ValueError(f"para subir el perfil a {tope} mensajes al día marca la casilla «Entiendo el riesgo». "
@@ -1831,16 +1904,20 @@ def crear_app() -> FastAPI:
     def devolver_al_bot(user_id: str, conn=Depends(conexion)):
         """La persona que pasó a manos del equipo vuelve a recibir respuestas automáticas."""
         with conn:
-            conn.execute("UPDATE contactos SET humano = 0, humano_motivo = NULL, respuestas_auto = 0 WHERE user_id = ?",
-                         (user_id,))
-        return RedirectResponse("/leads", status_code=303)
+            cur = conn.execute("UPDATE contactos SET humano = 0, humano_motivo = NULL, respuestas_auto = 0 "
+                               "WHERE user_id = ?", (user_id,))
+        if not cur.rowcount:
+            raise HTTPException(status_code=404, detail="Esa persona no existe")
+        return RedirectResponse("/leads?hecho=devuelta", status_code=303)
 
     @app.post("/leads/persona/{user_id}/atendida")
     def persona_atendida(user_id: str, conn=Depends(conexion)):
         """El equipo ya le contestó: sale de la lista (el bot sigue sin contestarle)."""
         with conn:
-            conn.execute("UPDATE contactos SET humano_motivo = NULL, humano = 2 WHERE user_id = ?", (user_id,))
-        return RedirectResponse("/leads", status_code=303)
+            cur = conn.execute("UPDATE contactos SET humano_motivo = NULL, humano = 2 WHERE user_id = ?", (user_id,))
+        if not cur.rowcount:
+            raise HTTPException(status_code=404, detail="Esa persona no existe")
+        return RedirectResponse("/leads?hecho=atendida", status_code=303)
 
     @app.get("/leads.csv")
     def leads_csv(request: Request, filtro: str = "", conn=Depends(conexion)):
@@ -2083,7 +2160,17 @@ def crear_app() -> FastAPI:
     @app.post("/admin/perfil/ya-entre")
     def perfil_ya_entre(request: Request, conn=Depends(conexion)):
         """«Ya entré»: cierra esa ventana y el bot vuelve a usar Chrome (trabajo `cerrar_sesion`)."""
-        return _encargar(request, conn, "cerrar_sesion", "entre")
+        r = _encargar(request, conn, "cerrar_sesion", "entre")
+        # Auditoría 7 dic: «Ya entré» prometía que el bot seguía y el perfil se quedaba parado hasta 15 min. Si estaba
+        # parado esperando a una persona (sesión cerrada o una ventana de Facebook), sigue ya; si al comprobar la
+        # sesión Facebook aún pide algo, se para otra vez sin escribir a nadie. El freno de Facebook no se toca.
+        from bot.perfil import freno as freno_perfil
+        from bot.perfil import vinculo
+
+        modo = conn.execute("SELECT modo FROM estado_bot WHERE id = ?", (PERFIL.fila_estado,)).fetchone()
+        if vinculo.vinculada() and modo and modo[0] in freno_perfil.MODOS_PERSONA:
+            freno_perfil.reanudar(conn, ahora())
+        return r
 
     @app.post("/admin/perfil/actualizacion", response_class=HTMLResponse)
     async def perfil_subir_zip(request: Request):

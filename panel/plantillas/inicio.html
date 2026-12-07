@@ -173,7 +173,8 @@
         <p class="tenue pequena"><strong data-cifra="dm_enviado">{{ cola_estados.dm_enviado }}</strong> {{ 'persona ya tiene' if cola_estados.dm_enviado == 1 else 'personas ya tienen' }} su mensaje privado y {{ 'espera' if cola_estados.dm_enviado == 1 else 'esperan' }} la respuesta en el comentario.</p></div>
     </li>
   </ul>
-  <p class="tenue pequena meta-tope">Máximo de mensajes privados al día: {{ tope_diario_dm }}.{% if usuario and usuario.es_admin %} Se cambia en <a href="/ajustes">Ajustes</a>.{% endif %}</p>
+  <p class="tenue pequena meta-tope">Máximo de mensajes privados al día: {{ tope_diario_dm }}.{% if usuario and usuario.es_admin %} Se cambia en <a href="#tope-dia">Mensajes al día</a>.{% endif %}</p>
 </section>
 {% endif %}
+{% include "_tope_dia.html" %}
 {% endblock %}

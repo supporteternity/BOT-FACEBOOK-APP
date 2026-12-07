@@ -35,4 +35,4 @@ def test_un_valor_antiguo_se_ensena_y_se_conserva(panel, conn):
     config.guardar(conn, "tope_diario_dm", 300)
     html = panel.get("/ajustes").text
     assert 'name="tope_diario_dm" value="300" checked' in html
-    assert html.count('name="tope_diario_dm"') == 4
+    assert html.count('name="tope_diario_dm"') == 6  # 5 botones (CONTRATOS §14) + el antiguo

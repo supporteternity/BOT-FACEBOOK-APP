@@ -455,7 +455,7 @@ def test_el_tope_de_la_pagina_no_lleva_calentamiento(dueno, conn):
 
 def test_ajustes_del_perfil_tres_botones_y_sin_lo_fijado(dueno):
     html = perfil(dueno).get("/ajustes").text
-    for valor in ("500", "750", "1000"):
+    for valor in ("100", "200", "300", "500", "750", "1000"):  # CONTRATOS §14
         assert f'name="perfil_tope_diario_dm" value="{valor}"' in html
     assert 'name="perfil_tope_diario_dm" value="500" checked' in html and "Recomendado" in html
     assert html.count("opcion-riesgo") == 2 and 'name="entiendo_riesgo"' in html
@@ -487,7 +487,7 @@ def test_volver_a_500_no_pide_la_casilla(dueno, conn):
     assert r.status_code == 200 and config.leer(conn, "perfil_tope_diario_dm") == 500
 
 
-@pytest.mark.parametrize("valor", ["600", "muchos", "1300"])
+@pytest.mark.parametrize("valor", ["600", "muchos", "1300", "50"])
 def test_otros_topes_no_valen(dueno, conn, valor):
     r = perfil(dueno).post("/ajustes/perfil", data={"perfil_tope_diario_dm": valor, "entiendo_riesgo": "1"})
     assert r.status_code == 400 and config.leer(conn, "perfil_tope_diario_dm") == 500

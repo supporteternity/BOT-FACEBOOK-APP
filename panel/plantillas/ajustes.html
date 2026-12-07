@@ -40,14 +40,15 @@
     </div>
     <fieldset class="campo">
       <legend>Máximo de mensajes privados al día (Página)</legend>
-      {%- set TOPES_PAGINA = [(1000, 'El ritmo más seguro para la Página.'), (1300, 'Más mensajes, algo más de riesgo de que Meta limite los envíos.'), (1500, 'El máximo. Úsalo con una Página antigua y con mucha actividad.')] %}
+      {%- set TEXTOS_PAGINA = {250: 'Muy prudente: para empezar con una Página nueva.', 500: 'Prudente: la mitad del ritmo recomendado.', 1000: 'El ritmo más seguro para la Página.', 1300: 'Más mensajes, algo más de riesgo de que Meta limite los envíos.', 1500: 'El máximo. Úsalo con una Página antigua y con mucha actividad.'} %}
+      {%- set opciones_pagina, recomendado_pagina = topes_dia_pagina %}
       <div class="opciones-tarjeta">
-        {%- for valor, texto in TOPES_PAGINA %}
-        <label class="opcion"><input type="radio" name="tope_diario_dm" value="{{ valor }}" {% if cfg.tope_diario_dm|string == valor|string %}checked{% endif %}>
-          <span class="opcion-titulo">{{ '{:,}'.format(valor).replace(',', '.') }} al día{% if loop.first %} <span class="etiqueta tono-verde">Recomendado</span>{% endif %}</span>
-          <span class="opcion-texto">{{ texto }}</span></label>
+        {%- for valor in opciones_pagina %}
+        <label class="opcion{{ ' opcion-riesgo' if valor > recomendado_pagina else '' }}"><input type="radio" name="tope_diario_dm" value="{{ valor }}" {% if cfg.tope_diario_dm|string == valor|string %}checked{% endif %}>
+          <span class="opcion-titulo">{{ '{:,}'.format(valor).replace(',', '.') }} al día{% if valor == recomendado_pagina %} <span class="etiqueta tono-verde">Recomendado</span>{% elif valor > recomendado_pagina %} <span class="etiqueta tono-rojo">Más riesgo</span>{% endif %}</span>
+          <span class="opcion-texto">{{ TEXTOS_PAGINA.get(valor, '') }}</span></label>
         {%- endfor %}
-        {%- if cfg.tope_diario_dm|string not in ['1000', '1300', '1500'] %}
+        {%- if cfg.tope_diario_dm|int not in opciones_pagina %}
         <label class="opcion"><input type="radio" name="tope_diario_dm" value="{{ cfg.tope_diario_dm }}" checked>
           <span class="opcion-titulo">{{ cfg.tope_diario_dm }} al día</span>
           <span class="opcion-texto">El valor que tienes ahora. Elige otro para cambiarlo.</span></label>

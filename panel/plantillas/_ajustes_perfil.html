@@ -22,11 +22,11 @@
     <h2 id="t-tope-perfil">Mensajes privados</h2>
     <fieldset class="campo" id="tope-perfil">
       <legend>Máximo de mensajes privados al día (perfil)</legend>
-      {%- set TEXTOS_TOPE = {500: 'El ritmo más seguro para un perfil personal.', 750: 'Más riesgo: Facebook puede bloquear los mensajes del perfil unos días.', 1000: 'Mucho riesgo y casi el máximo posible con ritmo humano. Solo con una cuenta antigua y sin avisos.'} %}
+      {%- set TEXTOS_TOPE = {100: 'Muy prudente: para una cuenta nueva o tras un aviso de Facebook.', 200: 'Prudente.', 300: 'Prudente, con algo más de alcance.', 500: 'El ritmo más seguro para un perfil personal.', 750: 'Más riesgo: Facebook puede bloquear los mensajes del perfil unos días.', 1000: 'Mucho riesgo y casi el máximo posible con ritmo humano. Solo con una cuenta antigua y sin avisos.'} %}
       <div class="opciones-tarjeta">
         {%- for valor in topes_perfil %}
         <label class="opcion{{ ' opcion-riesgo' if valor in topes_riesgo else '' }}"><input type="radio" name="perfil_tope_diario_dm" value="{{ valor }}" {% if cfg.perfil_tope_diario_dm|string == valor|string %}checked{% endif %}>
-          <span class="opcion-titulo">{{ '{:,}'.format(valor).replace(',', '.') }} al día{% if loop.first %} <span class="etiqueta tono-verde">Recomendado</span>{% else %} <span class="etiqueta tono-rojo">Más riesgo</span>{% endif %}</span>
+          <span class="opcion-titulo">{{ '{:,}'.format(valor).replace(',', '.') }} al día{% if valor == tope_recomendado_perfil %} <span class="etiqueta tono-verde">Recomendado</span>{% elif valor in topes_riesgo %} <span class="etiqueta tono-rojo">Más riesgo</span>{% endif %}</span>
           <span class="opcion-texto">{{ TEXTOS_TOPE.get(valor, '') }}</span></label>
         {%- endfor %}
       </div>

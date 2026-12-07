@@ -359,9 +359,9 @@ def test_calentamiento_y_tope_del_perfil(base):
 
 
 def test_tope_del_perfil_solo_admite_los_botones():
-    for valor in (500, 750, 1000):
+    for valor in (100, 200, 300, 500, 750, 1000):  # CONTRATOS §14
         assert config.validar("perfil_tope_diario_dm", valor) == valor
-    for valor in (0, 100, 501, 1300):
+    for valor in (0, 50, 501, 1300):
         with pytest.raises(config.ErrorConfig):
             config.validar("perfil_tope_diario_dm", valor)
     with pytest.raises(config.ErrorConfig):

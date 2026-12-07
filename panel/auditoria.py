@@ -41,6 +41,7 @@ ACCIONES: list[tuple[re.Pattern, str]] = [(re.compile(p), n) for p, n in (
     (r"^/textos/(\d+)$", "Editar un texto"),
     (r"^/ajustes$", "Guardar Ajustes"),
     (r"^/ajustes/perfil$", "Guardar Ajustes del perfil"),
+    (r"^/tope$", "Cambiar el máximo de mensajes al día"),
     (r"^/ver$", "Cambiar de canal en el panel (Página o Perfil)"),
     (r"^/correo$", "Guardar el correo de alertas"),
     (r"^/correo/probar$", "Enviar correo de prueba"),

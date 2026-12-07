@@ -88,6 +88,14 @@ class FalsoFacebook:
     # comentarios vienen ya dentro de la página (JSON en <script type="application/json">), sin pasar por /api/graphql/.
     op_lista: str = "ComentariosLista"
     inicial_en_html: bool = False
+    # Como el Facebook real (auditoría 7 dic): el HTML trae los «más relevantes» y el filtro sigue en la página.
+    inicial_relevantes: bool = False
+    # El menú del filtro no tiene «Más recientes» (o la lista nueva no llega): el filtro no queda puesto.
+    sin_recientes: bool = False
+    # Alias de la cuenta del perfil (facebook.com/<alias>): profile.php?id=<cuenta> lleva ahí y sus respuestas salen
+    # con ese enlace (None = la cuenta no tiene alias: se la enlaza por número).
+    alias_cuenta: str | None = None
+    ordenes: list[str] = field(default_factory=list)  # orden de cada lista de comentarios pedida
     enviados: list[dict] = field(default_factory=list)
     publicados: list[dict] = field(default_factory=list)
     aceptadas: list[str] = field(default_factory=list)
@@ -138,6 +146,10 @@ class FalsoFacebook:
             return f"{BASE}/login/?next={u.path}"
         if self.aviso == "checkpoint" and not u.path.startswith("/checkpoint"):
             return f"{BASE}/checkpoint/828281030927956/"
+        q = parse_qs(u.query)
+        if self.alias_cuenta and u.path.rstrip("/") == "/profile.php" and q.get("id") == [self.cuenta] \
+                and "sk" not in q:
+            return f"{BASE}/{self.alias_cuenta}"
         return None
 
     def html_de(self, url: str) -> str:
@@ -167,6 +179,8 @@ class FalsoFacebook:
         m = re.fullmatch(r"/(?:[^/]+/posts|reel|videos)/(\d+)|/(\d+)", camino)
         if m:
             return self._publicacion(m.group(1) or m.group(2), q.get("comment_id"))
+        if self.alias_cuenta and camino == f"/{self.alias_cuenta}":
+            return self._biografia(False)
         m = re.fullmatch(r"/([A-Za-z0-9.]+)", camino)
         if m:
             return self._perfil(next((p for p in self.personas.values() if p.alias == m.group(1)), None))
@@ -194,6 +208,7 @@ class FalsoFacebook:
             self.pulsados_mal.append(v.get("que", ""))
             ruta.fulfill(json={"data": {}})
         elif op in ("ComentariosLista", self.op_lista):
+            self.ordenes.append(v.get("orden", "relevantes"))
             ruta.fulfill(body="for (;;);" + json.dumps(self._lista(v["post"], v.get("orden", "relevantes"),
                                                                     int(v.get("cursor") or 0))),
                          content_type="application/json")
@@ -205,7 +220,7 @@ class FalsoFacebook:
             pub = self.publicaciones[v["post"]]
             c = self._comentario(v["post"], v["padre"])
             self._nuevo += 1
-            nuevo = Comentario(str(self._nuevo), self.cuenta, self.nombre_cuenta, v["texto"])
+            nuevo = Comentario(str(self._nuevo), self.cuenta, self.nombre_cuenta, v["texto"], alias=self.alias_cuenta)
             if pub.respuestas == "rechaza":
                 ruta.fulfill(json={"errors": [{"message": "Parece que es spam", "code": 1404078}]})
                 return
@@ -400,7 +415,7 @@ if (sol) {
         cerrada = '<p>Los comentarios están desactivados.</p>' if pub.cerrada else ""
         cuerpo = (f'<div role="main"><div role="article" aria-label="Publicación de {escape(self.nombre_cuenta)}">'
                   f'<div dir="auto">Publicación {post}</div></div>{cerrada}'
-                  + ('' if foco or self.inicial_en_html else
+                  + ('' if foco or (self.inicial_en_html and not self.inicial_relevantes) else
                      '<div role="button" id="filtro" tabindex="0">Más relevantes</div>')
                   + '<div id="lista"></div><div role="button" id="mas" tabindex="0" style="display:none">'
                   'Ver más comentarios</div></div>')
@@ -470,23 +485,33 @@ mas.onclick = () => cargar(false);
 const filtro = document.getElementById('filtro');
 if (filtro) filtro.onclick = () => {
   const m = document.createElement('div'); m.setAttribute('role', 'menu');
-  m.innerHTML = '<div role="menuitem">Más relevantes</div><div role="menuitem">Más recientes</div>' +
-                '<div role="menuitem">Todos los comentarios</div>';
-  m.children[2].onclick = () => { orden = 'todos'; filtro.textContent = 'Todos los comentarios'; m.remove(); cargar(true); };
-  m.children[1].onclick = () => { orden = 'todos'; filtro.textContent = 'Más recientes'; m.remove(); cargar(true); };
+  // Como el real: cada opción lleva su explicación debajo. «Todos los comentarios» va antes que «Más recientes».
+  m.innerHTML = '<div role="menuitem">Más relevantes</div>' +
+                '<div role="menuitem">Todos los comentarios<span> Mostrar todos los comentarios, incluido el ' +
+                'posible spam. Los más relevantes aparecerán primero.</span></div>' +
+                (SIN_RECIENTES ? '' : '<div role="menuitem">Más recientes<span> Mostrar todos los comentarios, ' +
+                'con los más recientes primero.</span></div>');
+  m.children[1].onclick = () => { orden = 'todos'; filtro.textContent = 'Todos los comentarios'; m.remove(); cargar(true); };
+  if (m.children[2]) m.children[2].onclick = () => { orden = 'recientes'; filtro.textContent = 'Más recientes'; m.remove(); cargar(true); };
   document.body.appendChild(m);
 };
-const OP_LISTA = %(op_lista)s, INICIAL = %(inicial)s;
+const OP_LISTA = %(op_lista)s, INICIAL = %(inicial)s, SIN_RECIENTES = %(sin_recientes)s;
 if (FOCO) lista.appendChild(articulo(FOCO, null));
 else if (INICIAL) {
   const c = INICIAL.data.node.comment_rendering_instance.comments;
   c.edges.forEach(e => lista.appendChild(articulo(e.node, null)));
+  cursor = Number(c.page_info.end_cursor || 0);
+  if (!%(inicial_relevantes)s) orden = 'todos';
+  mas.style.display = c.page_info.has_next_page ? '' : 'none';
 } else cargar(true);
 </script>""" % {"gql": self._gql_js(), "post": json.dumps(post), "cerrada": json.dumps(pub.cerrada),  # noqa: UP031
                 "foco": json.dumps(self._nodo(c) if c else None), "op_lista": json.dumps(self.op_lista),
+                "sin_recientes": json.dumps(self.sin_recientes),
+                "inicial_relevantes": json.dumps(self.inicial_relevantes),
                 "inicial": "null" if foco or not self.inicial_en_html else "JSON.parse(document.getElementById("
                 "'datos-iniciales').textContent)"}
         if self.inicial_en_html and not foco:
-            datos = json.dumps(self._lista(post, "todos", 0)).replace("</", "<\\/")
+            orden = "relevantes" if self.inicial_relevantes else "todos"
+            datos = json.dumps(self._lista(post, orden, 0)).replace("</", "<\\/")
             script = f'<script type="application/json" id="datos-iniciales" data-sjs>{datos}</script>' + script
         return self._pagina(cuerpo, script)

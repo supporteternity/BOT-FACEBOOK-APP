@@ -42,6 +42,8 @@ class AgenteFalso:
         self.sesion = True
         self.internet = True
         self.conectado = True  # False: ni latidos ni trabajos (computadora apagada)
+        self.ventana_sesion = False  # True: la ventana de inicio de sesión está abierta (latido)
+        self.errores: dict[str, dict] = {}  # tipo → resultado de error que devuelve siempre (sin hacer nada)
         self.chats: dict[str, list[dict]] = {}
         self.respuestas: dict[str, list[str]] = {}
         self.posts: dict[str, list[dict]] = {}
@@ -88,6 +90,7 @@ class AgenteFalso:
         r = self.cliente.post("/api/perfil/latido", headers=self._cabeceras(),
                               json={"protocolo": 1, "version": self.version, "sistema": "Darwin 25", "cuenta":
                                     self.cuenta if self.sesion else None, "internet": self.internet,
+                                    "ventana_sesion": self.ventana_sesion,
                                     "trabajo_en_curso": None, "disco_libre_gb": 100.5})
         self.ultimo_latido = self.reloj()
         return r.json() if r.status_code == 200 else None
@@ -120,6 +123,9 @@ class AgenteFalso:
             return True
         if t["quedan_s"] < 20:
             self.devolver(tid, {"error": "no_empezado"})
+            return True
+        if tipo in self.errores:
+            self.devolver(tid, dict(self.errores[tipo]))
             return True
         self.empezados.add(tid)
         vez = self._vistos_por_tipo[tipo] = self._vistos_por_tipo.get(tipo, 0) + 1

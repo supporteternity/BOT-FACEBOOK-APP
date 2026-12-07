@@ -42,21 +42,30 @@ class Decision:
     motivo: str = ""
 
 
+def _tipos(canal: Canal) -> tuple[str, ...]:
+    """Acciones que cuentan para el tope del canal. En el perfil también los mensajes por Messenger (información y
+    `confirmar_numero`, acciones `chat`; CONTRATOS §15, punto 5): para Facebook son mensajes igual que los DM."""
+    return ("dm", "chat") if canal.nombre == "perfil" else ("dm",)
+
+
+def _filtro_24h(canal: Canal) -> str:
+    return (f"FROM acciones WHERE plataforma = ? AND tipo IN ({','.join('?' * len(_tipos(canal)))}) "
+            f"AND resultado IN ({','.join('?' * len(RESULTADOS_QUE_CUENTAN))}) AND hecho_en > ?")
+
+
+def _args_24h(canal: Canal, ahora: datetime) -> tuple:
+    return (canal.plataforma, *_tipos(canal), *RESULTADOS_QUE_CUENTAN, iso(ahora - timedelta(hours=24)))
+
+
 def dm_ultimas_24h(conn: sqlite3.Connection, ahora: datetime, canal: Canal = PAGINA) -> list[datetime]:
     """Momentos de los mensajes privados enviados en las últimas 24 h, del más antiguo al más nuevo."""
-    filas = conn.execute(f"SELECT hecho_en {_FILTRO_24H} ORDER BY hecho_en",
-                         (canal.plataforma, *RESULTADOS_QUE_CUENTAN, iso(ahora - timedelta(hours=24)))).fetchall()
+    filas = conn.execute(f"SELECT hecho_en {_filtro_24h(canal)} ORDER BY hecho_en", _args_24h(canal, ahora)).fetchall()
     return [_fecha(f[0]) for f in filas]
-
-
-_FILTRO_24H = (f"FROM acciones WHERE plataforma = ? AND tipo = 'dm' "
-               f"AND resultado IN ({','.join('?' * len(RESULTADOS_QUE_CUENTAN))}) AND hecho_en > ?")
 
 
 def dm_24h(conn: sqlite3.Connection, ahora: datetime, canal: Canal = PAGINA) -> int:
     """Cuántos mensajes privados salieron en las últimas 24 h (la misma cuenta que `dm_ultimas_24h`, sin cargarlos)."""
-    return conn.execute(f"SELECT COUNT(*) {_FILTRO_24H}",
-                        (canal.plataforma, *RESULTADOS_QUE_CUENTAN, iso(ahora - timedelta(hours=24)))).fetchone()[0]
+    return conn.execute(f"SELECT COUNT(*) {_filtro_24h(canal)}", _args_24h(canal, ahora)).fetchone()[0]
 
 
 # Calentamiento del perfil (respuesta del dueño, 1 dic): (días desde el primer DM, tope máximo). Después, el elegido.
@@ -69,8 +78,8 @@ def tope_dm(conn: sqlite3.Connection, ahora: datetime, canal: Canal = PAGINA) ->
     tope = config.leer(conn, clave(canal, "tope_diario_dm"))
     if canal.nombre != "perfil":
         return tope
-    primero = conn.execute("SELECT MIN(hecho_en) FROM acciones WHERE plataforma = ? AND tipo = 'dm' AND resultado = "
-                           "'ok'", (canal.plataforma,)).fetchone()[0]
+    primero = conn.execute("SELECT MIN(hecho_en) FROM acciones WHERE plataforma = ? AND tipo IN ('dm', 'chat') "
+                           "AND resultado = 'ok'", (canal.plataforma,)).fetchone()[0]
     edad = ahora - _fecha(primero) if primero else timedelta(0)
     for hasta, maximo in CALENTAMIENTO:
         if edad < hasta:
@@ -92,8 +101,8 @@ def cupo_dm(conn: sqlite3.Connection, ahora: datetime, canal: Canal = PAGINA) ->
     if not enviados:  # tope 0 y nada enviado: se vuelve a mirar mañana
         return Decision(False, ahora + timedelta(hours=24, seconds=1), "tope_dia")
     salto = max(0, enviados - max(tope, 1))  # con tope 0 no hay hueco nunca: se mira al salir el más antiguo
-    fila = conn.execute(f"SELECT hecho_en {_FILTRO_24H} ORDER BY hecho_en LIMIT 1 OFFSET ?",
-                        (canal.plataforma, *RESULTADOS_QUE_CUENTAN, iso(ahora - timedelta(hours=24)), salto)).fetchone()
+    fila = conn.execute(f"SELECT hecho_en {_filtro_24h(canal)} ORDER BY hecho_en LIMIT 1 OFFSET ?",
+                        (*_args_24h(canal, ahora), salto)).fetchone()
     return Decision(False, _fecha(fila[0]) + timedelta(hours=24, seconds=1), "tope_dia")
 
 

@@ -14,6 +14,11 @@ Un archivo de texto, una línea JSON por evento, escrito con `fsync` ANTES de se
 - Un resultado sin «entregado» se vuelve a mandar al VPS (el VPS ignora un id repetido: es idempotente).
 - Si escribir en el diario falla, el trabajo no empieza (o no se pulsa Intro): sin diario no hay garantía.
 
+Base del VPS (CONTRATOS §15.4): cada trabajo trae el `base_id` de la base que lo encarga. El diario va ligado a esa
+base (evento `{"ev": "base", "id": 0, "base": "..."}`). Si llega otra base (restaurada de una copia o nueva), los ids
+ya no significan lo mismo: el diario se guarda aparte (`diario-<fecha>.jsonl`) y se empieza uno nuevo. Un diario sin
+base (de antes) adopta la primera que llega sin borrar nada; un trabajo sin `base_id` se trata como siempre.
+
 No guarda textos ni datos de personas: solo ids, tipos y el resultado (que el VPS ya tiene o va a tener).
 """
 
@@ -45,6 +50,7 @@ class Diario:
         self._candado = threading.Lock()
         self.umbral = 0  # ids <= umbral se dan por ya empezados (podados del diario)
         self.trabajos: dict[int, dict] = {}  # id → {"tipo", "pulsado", "resultado", "entregado"}
+        self.base: str | None = None  # `base_id` de la base del VPS a la que pertenecen estos ids
         self._cargar()
 
     # ------------------------------------------------------------ lectura
@@ -65,6 +71,9 @@ class Diario:
 
     def _aplicar(self, e: dict) -> None:
         ev, tid = e["ev"], int(e["id"])
+        if ev == "base":
+            self.base = str(e["base"])
+            return
         if ev == "umbral":
             self.umbral = max(self.umbral, tid)
             return
@@ -87,6 +96,8 @@ class Diario:
             del self.trabajos[tid]
         tmp = self.ruta.with_suffix(".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
+            if self.base:
+                f.write(json.dumps({"ev": "base", "id": 0, "base": self.base}) + "\n")
             f.write(json.dumps({"ev": "umbral", "id": self.umbral}) + "\n")
             for tid, t in sorted(self.trabajos.items()):
                 f.write(json.dumps({"ev": "empezado", "id": tid, "tipo": t["tipo"]}) + "\n")
@@ -114,6 +125,35 @@ class Diario:
             self._aplicar(evento)
 
     # ------------------------------------------------------------ API
+
+    def nueva_base(self, base: str) -> None:
+        """Liga el diario a `base`. Si ya era de otra base, guarda el viejo aparte y empieza uno vacío: sus ids (y sus
+        resultados sin entregar) son de otra base y no se mezclan con los de esta."""
+        if base == self.base:
+            return
+        with self._candado:
+            if self.base is not None:
+                self._guardar_aparte(base)
+                self.trabajos, self.umbral = {}, 0
+            else:
+                log.info("Diario ligado a la base %s", base)
+        self._escribir({"ev": "base", "id": 0, "base": base})
+
+    def _guardar_aparte(self, base: str) -> None:
+        if not self.ruta.exists():
+            return
+        marca = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+        viejo = self.ruta.with_name(f"diario-{marca}.jsonl")
+        n = 1
+        while viejo.exists():
+            n += 1
+            viejo = self.ruta.with_name(f"diario-{marca}-{n}.jsonl")
+        try:
+            os.replace(self.ruta, viejo)
+        except OSError as e:
+            raise ErrorDiario(f"No se pudo guardar aparte el diario de la otra base: {e}") from e
+        log.warning("La base del VPS cambió (%s → %s): diario nuevo; el anterior queda en %s",
+                    self.base, base, viejo.name)
 
     def ya_empezado(self, tid: int) -> bool:
         return tid <= self.umbral or tid in self.trabajos

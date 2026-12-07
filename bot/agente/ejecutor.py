@@ -108,9 +108,15 @@ class Ejecutor:
     # ------------------------------------------------------------ navegador
 
     def _p(self):
-        if self.sesion_abierta and sesion.ventana_abierta():
-            raise SesionAbierta("La ventana de inicio de sesión está abierta")
-        self.sesion_abierta = False
+        if self.sesion_abierta:
+            if sesion.ventana_abierta():
+                raise SesionAbierta("La ventana de inicio de sesión está abierta")
+            # Sin pestañas (Mac: botón rojo) cuenta como cerrada: se cierra ese Chrome para liberar el perfil (§15.3).
+            try:
+                sesion.cerrar_si_sin_pestanas()
+            except Exception as e:  # noqa: BLE001 — si sigue ocupado, abrir el navegador esperará o fallará
+                log.warning("No se pudo cerrar el Chrome de inicio de sesión: %s", e)
+            self.sesion_abierta = False
         if self.pantallas is None:
             self.pantallas = self._abrir_pantallas()
         self.pantallas.cuenta_id = self.cuenta_id

@@ -44,6 +44,19 @@ PROXIES_CONFIABLES = {"127.0.0.1", "::1"}
 PNG = b"\x89PNG\r\n\x1a\n"
 ARCHIVO_ZIP = ("actualizacion", "agente.zip")
 URL_ACTUALIZACION = "/api/perfil/actualizacion"
+CLAVE_BASE_ID = "base_id"  # telemetria: id aleatorio y fijo de esta base (CONTRATOS §15.4)
+
+
+def base_id(conn) -> str:
+    """Id de esta base de datos: se crea la primera vez (al azar) y ya no cambia. Va en cada trabajo para que el agente
+    ligue su diario a esta base: si la base se cambia por otra, el agente no confunde sus ids con los de la vieja."""
+    fila = conn.execute("SELECT valor FROM telemetria WHERE clave = ?", (CLAVE_BASE_ID,)).fetchone()
+    if fila and fila[0]:
+        return fila[0]
+    with db.junto(conn, inmediata=True):
+        conn.execute("INSERT OR IGNORE INTO telemetria (clave, valor) VALUES (?, ?)",
+                     (CLAVE_BASE_ID, secrets.token_hex(16)))
+    return conn.execute("SELECT valor FROM telemetria WHERE clave = ?", (CLAVE_BASE_ID,)).fetchone()[0]
 
 
 class _Limite:
@@ -213,6 +226,8 @@ async def trabajo(request: Request, espera: int = 0):
             # Agente más viejo que la versión mínima: solo se le da el trabajo de actualizarse (§6.6).
             solo = ("actualizar",) if computadora.es_vieja(conn, _version_agente(request, conn)) else None
             t = trabajos.entregar_siguiente(conn, trabajos.ahora(), solo)
+            if t is not None:
+                t["base_id"] = base_id(conn)
         finally:
             conn.close()
         if t is not None:

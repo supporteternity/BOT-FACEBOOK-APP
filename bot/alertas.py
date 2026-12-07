@@ -285,7 +285,8 @@ def enviar_alerta(conn: sqlite3.Connection, alerta: Alerta, ahora: datetime, can
 
 # Modos en los que el canal espera a una persona. El perfil también con `sesion_cerrada` (bot.perfil.freno): antes su
 # alerta de «Hay que volver a entrar» no se reintentaba nunca (auditoría 7 dic).
-MODOS_ESPERA_PERSONA = (*MODOS_PERSONA, "sesion_cerrada")
+# §15, punto 3: también `computadora_con_problemas` (su correo «necesita a una persona» se reintenta si no salió).
+MODOS_ESPERA_PERSONA = (*MODOS_PERSONA, "sesion_cerrada", "computadora_con_problemas")
 
 
 def reintentar_pendientes(conn: sqlite3.Connection, ahora: datetime) -> bool:

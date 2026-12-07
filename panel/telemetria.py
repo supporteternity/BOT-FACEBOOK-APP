@@ -59,7 +59,8 @@ _MODO_EQUIVALENTE = {"apagado": "pausado", "frenado": "limite_meta", "sesion_cer
 MODOS_PERFIL = ("activo", "descansando", "pausado", "frenado", "parado_revision", "sesion_cerrada", "apagado",
                 "sin_internet", "sin_senal", "falta_configurar")
 _MODO_PERFIL_EQUIVALENTE = {"sin_computadora": "falta_configurar", "computadora_desconectada": "sin_senal",
-                            "sin_internet_pc": "sin_internet", "actualizar_computadora": "parado_revision"}
+                            "sin_internet_pc": "sin_internet", "actualizar_computadora": "parado_revision",
+                            "computadora_con_problemas": "parado_revision", "ventana_sesion_abierta": "pausado"}
 # Nivel de los eventos del perfil que el panel aún no conoce (`admin.EVENTOS` manda si los conoce).
 NIVEL_PERFIL = {"perfil_caida": "aviso", "perfil_frenado": "aviso", "perfil_autoprueba": "aviso",
                 "perfil_sin_id": "aviso", "perfil_sesion": "critico", "perfil_revision": "critico"}

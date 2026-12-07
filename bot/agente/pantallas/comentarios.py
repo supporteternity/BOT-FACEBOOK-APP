@@ -4,8 +4,10 @@ Patrón de `studio_comentarios.py` / `reel.py` de TikTok: se escucha el JSON que
 (`/api/graphql/`, con `Escucha`) y se confirma una respuesta por la respuesta del servidor. El DOM es el plan B.
 
 - Sin id estable del comentario → no se devuelve. Nunca se inventa un id.
-- Leer: se cambia el filtro a «Todos los comentarios» (el de por defecto esconde comentarios) y se carga más hasta
-  llegar a un comentario ya conocido (o hasta el final, en un repaso).
+- Leer: se cambia el filtro a «Más recientes» (el de por defecto esconde comentarios y no va por fecha), se espera a
+  la lista nueva y se carga más hasta llegar a un comentario ya conocido (o hasta el final, en un repaso). Para parar
+  solo cuentan los comentarios de las listas que llegan DESPUÉS de poner el filtro: los del HTML inicial y los de
+  antes son los «más relevantes» (CONTRATOS §15.6). Si el filtro no quedó puesto, se lee todo (`completo`).
 - Responder: se localiza el comentario por su id, «Responder», se BORRA la mención automática, se teclea, se
   comprueba el texto y `pulsar_intro`. Confirmación: el id nuevo en la respuesta del servidor; si no llega, se recarga
   y se busca nuestra respuesta bajo el comentario.
@@ -34,8 +36,8 @@ from bot.agente.selectores import (
     OPERACIONES_COMENTARIOS,
     OPERACIONES_CREAR_COMENTARIO,
     RE_ENLACE_NUMERO,
+    RE_FILTRO_RECIENTES,
     RE_FILTRO_RELEVANTES,
-    RE_FILTRO_TODOS,
     RE_RESPONDER,
     RE_VER_MAS,
     RE_VER_RESPUESTAS,
@@ -208,14 +210,51 @@ def _no_disponible(ctx: Contexto) -> bool:
     return any(f in texto for f in NO_DISPONIBLE)
 
 
-def _es_de_cuenta(enlaces: list[str], cuenta_id: str, cuenta_alias: str = "") -> bool:
-    patron = re.compile(RE_ENLACE_NUMERO.format(numero=re.escape(cuenta_id))) if cuenta_id else None
-    for h in enlaces[:2]:  # el autor es el primer enlace del comentario
-        if patron and patron.search(h or ""):
+def _es_permanente(h: str) -> bool:
+    """El enlace permanente de un comentario o respuesta (la hora): `?comment_id=<número>` o `reply_comment_id`.
+    Los enlaces al autor también pueden llevar `comment_id`, pero no numérico (Facebook pone uno codificado)."""
+    q = parse_qs(urlparse(h or "").query)
+    return bool(q.get("reply_comment_id")) or any(_digitos(c) for c in q.get("comment_id") or [])
+
+
+def _numero_de_enlace(h: str) -> str | None:
+    """Número del perfil de un enlace de autor: profile.php?id=<n>, facebook.com/<n> o /people/<nombre>/<n>."""
+    try:
+        u = urlparse(h or "")
+    except ValueError:
+        return None
+    if u.hostname not in ("www.facebook.com", "facebook.com", "m.facebook.com"):
+        return None
+    partes = [p for p in u.path.split("/") if p]
+    if partes == ["profile.php"]:
+        return _digitos((parse_qs(u.query).get("id") or [None])[0])
+    if len(partes) == 1 and _digitos(partes[0]):
+        return partes[0]
+    if len(partes) == 3 and partes[0] == "people" and _digitos(partes[2]):
+        return partes[2]
+    return None
+
+
+def _es_de_cuenta(enlaces: list[str], cuenta_id: str, cuenta_alias: str | None = "") -> bool | None:
+    """¿El autor (primer enlace del comentario que no es su enlace permanente) es la cuenta del perfil?
+    `cuenta_alias`: el alias de la cuenta (facebook.com/<alias>); "" = no tiene; None = no se sabe.
+    True / False, o None si el autor sale por un alias y no se sabe el de la cuenta (CONTRATOS §15.1)."""
+    autores = [h for h in enlaces if h and not _es_permanente(h)][:2]  # foto y nombre: el mismo enlace
+    dudoso = False
+    for h in autores:
+        numero = _numero_de_enlace(h)
+        if numero is not None:
+            if cuenta_id and numero == cuenta_id:
+                return True
+            continue
+        alias = _alias(h)
+        if alias is None:
+            continue
+        if cuenta_alias is None:
+            dudoso = True
+        elif cuenta_alias and alias.casefold() == cuenta_alias.casefold():
             return True
-        if cuenta_alias and _alias(h) and _alias(h).casefold() == cuenta_alias.casefold():
-            return True
-    return False
+    return None if dudoso else False
 
 
 def _boton(ctx: Contexto, dentro, patron: str):
@@ -225,57 +264,72 @@ def _boton(ctx: Contexto, dentro, patron: str):
 # ---------------------------------------------------------------- leer
 
 
-def _poner_todos(ctx: Contexto) -> bool:
-    """Cambia el filtro a «Todos los comentarios». True si quedó puesto (o ya lo estaba)."""
+def _poner_recientes(ctx: Contexto, recoger) -> bool:
+    """Pide «Más recientes» y espera a que llegue la lista nueva. True si llegó (o el filtro ya estaba puesto).
+    `recoger(para_parar)` guarda lo que ha llegado; devuelve cuántas listas de comentarios había."""
     pagina = ctx.pagina
-    filtro = pagina.locator(sel("comentario_filtro").css).filter(has_text=re.compile(RE_FILTRO_RELEVANTES, re.IGNORECASE))
+    botones = pagina.locator(sel("comentario_filtro").css)
+    filtro = botones.filter(has_text=re.compile(RE_FILTRO_RELEVANTES, re.IGNORECASE))
     if not ctx.aparece(filtro, ESPERA_CARGA_MS):
-        ya = pagina.locator(sel("comentario_filtro").css).filter(has_text=re.compile(RE_FILTRO_TODOS, re.IGNORECASE))
-        return ya.count() > 0
+        # Ya en «Más recientes»: lo que se cargue al pedir más sí va por fecha (lo de la página no cuenta igual).
+        return botones.filter(has_text=re.compile(RE_FILTRO_RECIENTES, re.IGNORECASE)).count() > 0
     filtro.first.click()
     ctx.revisar()
-    opcion = pagina.locator(sel("menu_opcion").css).filter(has_text=re.compile(RE_FILTRO_TODOS, re.IGNORECASE))
+    opcion = pagina.locator(sel("menu_opcion").css).filter(has_text=re.compile(RE_FILTRO_RECIENTES, re.IGNORECASE))
     if not ctx.aparece(opcion):
+        log.warning("No aparece «Más recientes» en el filtro de comentarios: se lee todo")
         return False
+    recoger(False)  # lo que llegó antes de cambiar el filtro: se guarda, pero no sirve para parar
     opcion.first.click()
     ctx.revisar()
-    return True
+    fin = time.monotonic() + ctx.carga_ms / 1000
+    while time.monotonic() < fin:
+        if recoger(True):
+            return True
+        ctx.pagina.wait_for_timeout(PASO_MS)
+    log.warning("No llegó la lista de «Más recientes»: se lee todo")
+    return False
 
 
 def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False,
          max_paginas: int = MAX_PAGINAS) -> dict:
     """Comentarios de una publicación. Para al ver uno conocido (salvo `completo`: repaso de toda la publicación)."""
     vistos: dict[str, dict] = {}
+    para_parar: set[str] = set()  # ids que llegaron con «Más recientes» puesto (los únicos que dejan parar)
     with Escucha(ctx.pagina, RUTA_GRAPHQL) as escucha:
         ctx.ir(url)
         if _no_disponible(ctx):
             raise NoDisponible("La publicación no está disponible")
-        filtro = _poner_todos(ctx)
         paginas, fin, conocido = 0, False, False
 
-        def recoger() -> int:
-            nuevos = 0
+        def recoger(cuentan: bool = True) -> int:
+            """Guarda los comentarios de las respuestas nuevas. Devuelve cuántas listas de comentarios llegaron."""
+            listas = 0
             for op, datos in escucha.nuevos():
                 if not _es_lista_comentarios(op, datos):
                     continue
+                listas += 1
                 for n in nodos_comentario(datos):
                     c = comentario_de_nodo(n)
-                    if c is not None and c["id"] not in vistos:
-                        vistos[c["id"]] = c
-                        nuevos += 1
-            return nuevos
+                    if c is None:
+                        continue
+                    vistos.setdefault(c["id"], c)
+                    if cuentan:
+                        para_parar.add(c["id"])
+            return listas
 
+        filtro = _poner_recientes(ctx, recoger)
+        if not filtro:
+            completo = True  # sin el orden por fecha, parar en uno conocido podría dejar fuera comentarios nuevos
         ctx.pagina.wait_for_timeout(500)
-        for datos in json_inicial(ctx):  # los primeros comentarios, ya dentro de la página
+        for datos in json_inicial(ctx):  # los primeros comentarios, ya dentro de la página (no sirven para parar)
             for n in nodos_comentario(datos):
                 c = comentario_de_nodo(n)
                 if c is not None:
                     vistos.setdefault(c["id"], c)
         while True:
-            fin_espera = time.monotonic() + ESPERA_CARGA_MS / 1000
-            while recoger() == 0 and time.monotonic() < fin_espera and paginas == 0 and not vistos:
-                ctx.pagina.wait_for_timeout(PASO_MS)
-            conocido = any(c in conocidos for c in vistos)
+            recoger(filtro)
+            conocido = any(c in conocidos for c in para_parar)
             if conocido and not completo:
                 break
             mas = ctx.pagina.locator(sel("comentario_ver_mas").css).filter(has_text=re.compile(RE_VER_MAS, re.IGNORECASE))
@@ -288,9 +342,10 @@ def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False,
             paginas += 1
             fin_espera = time.monotonic() + ESPERA_CARGA_MS / 1000
             while len(vistos) == antes and time.monotonic() < fin_espera:
-                recoger()
+                recoger(filtro)
                 ctx.pagina.wait_for_timeout(PASO_MS)
-        recoger()
+        recoger(filtro)
+        conocido = any(c in conocidos for c in para_parar)
     origen = "json"
     if not vistos:
         # Plan B: el DOM (artículos con enlace permanente). Sin JSON no hay número de autor fiable: solo el enlace.
@@ -351,7 +406,7 @@ def _escribir(ctx: Contexto, editor, texto: str) -> None:
     raise ctx.error("El texto de la respuesta no coincide con el que había que escribir")
 
 
-def responder(ctx: Contexto, url: str, cid: str, texto: str, cuenta_alias: str = "") -> tuple[str, str | None]:
+def responder(ctx: Contexto, url: str, cid: str, texto: str, cuenta_alias: str | None = "") -> tuple[str, str | None]:
     """(«ok», id nuevo o None) | («no_confirmado», None). NoDisponible / ErrorPantalla / AvisoFacebook si falla."""
     if not normalizar(texto):
         raise ErrorPantalla("Texto vacío: no se publica nada")
@@ -378,9 +433,10 @@ def responder(ctx: Contexto, url: str, cid: str, texto: str, cuenta_alias: str =
                     return "ok", nuevo
             ctx.revisar()  # «Estás comentando demasiado rápido», spam… → AvisoFacebook (parada)
             ctx.pagina.wait_for_timeout(PASO_MS)
-    # Plan B: recargar y buscar nuestra respuesta bajo el comentario.
+    # Plan B: recargar y buscar nuestra respuesta bajo el comentario. Si no se sabe el alias de la cuenta y la
+    # respuesta sale con un alias, no se puede confirmar: queda incierta (nunca se da por buena a ciegas).
     ctx.pagina.wait_for_timeout(ctx.asentar_ms)
-    hecho = _respuesta_propia(ctx, url, cid, cuenta_alias, normalizar(texto)[:PREFIJO_VERIFICAR])
+    hecho, _dudoso = _buscar_propia(ctx, url, cid, cuenta_alias, normalizar(texto)[:PREFIJO_VERIFICAR])
     if hecho:
         return "ok", hecho if hecho != "?" else None
     return "no_confirmado", None
@@ -401,30 +457,52 @@ def _desplegar(ctx: Contexto, articulo) -> bool:
     return not _boton(ctx, articulo, RE_VER_RESPUESTAS).count()
 
 
-def _respuesta_propia(ctx: Contexto, url: str, cid: str, cuenta_alias: str = "", prefijo: str = "") -> str | None:
-    """Id de una respuesta NUESTRA bajo el comentario («?» si la hay pero sin id legible); None si no hay."""
+def _articulo_de(ctx: Contexto, cid: str):
+    return ctx.loc(sel("comentario")).nth(_indice(ctx, cid))
+
+
+def _buscar_propia(ctx: Contexto, url: str, cid: str, cuenta_alias: str | None = "",
+                   prefijo: str = "") -> tuple[str | None, bool]:
+    """(id de una respuesta NUESTRA bajo el comentario —«?» si la hay pero sin id legible— o None, dudoso).
+    `dudoso`: hay respuestas con alias que podrían ser nuestras, pero no se sabe el alias de la cuenta."""
     _abrir_comentario(ctx, url, cid)
-    articulo = ctx.loc(sel("comentario")).nth(_indice(ctx, cid))
+    articulo = _articulo_de(ctx, cid)
     if not _desplegar(ctx, articulo):
         raise ctx.error(f"No se pudieron desplegar las respuestas del comentario {cid}")
     fin = time.monotonic() + ESPERA_CARGA_MS / 1000
     while True:
+        dudoso = False
         for art in articulos(ctx):
             c, r = _id_de_articulo(art)
             if c != cid or r is None:
                 continue
-            if _es_de_cuenta(art.get("enlaces") or [], ctx.cuenta_id, cuenta_alias) and \
-                    normalizar(art.get("texto") or "").startswith(prefijo):
-                return r or "?"
+            if not normalizar(art.get("texto") or "").startswith(prefijo):
+                continue
+            propia = _es_de_cuenta(art.get("enlaces") or [], ctx.cuenta_id, cuenta_alias)
+            if propia:
+                return r or "?", False
+            dudoso = dudoso or propia is None
         if time.monotonic() >= fin:
-            return None
+            return None, dudoso
         ctx.pagina.wait_for_timeout(PASO_MS)
 
 
-def ya_respondido(ctx: Contexto, url: str, cid: str, cuenta_alias: str = "") -> bool | None:
-    """`ya_respondido` (§3.4): ¿hay una respuesta de la propia cuenta bajo el comentario? None = no se puede saber."""
+def _respuesta_propia(ctx: Contexto, url: str, cid: str, cuenta_alias: str | None = "", prefijo: str = "") -> str | None:
+    """Id de una respuesta NUESTRA bajo el comentario («?» si la hay pero sin id legible); None si no hay."""
+    return _buscar_propia(ctx, url, cid, cuenta_alias, prefijo)[0]
+
+
+def ya_respondido(ctx: Contexto, url: str, cid: str, cuenta_alias: str | None = "") -> bool | None:
+    """`ya_respondido` (§3.4): ¿hay una respuesta de la propia cuenta bajo el comentario? None = no se puede saber:
+    también si hay respuestas con alias y no se sabe el alias de la cuenta (CONTRATOS §15.1: nunca False a ciegas)."""
     try:
-        return _respuesta_propia(ctx, url, cid, cuenta_alias) is not None
+        propia, dudoso = _buscar_propia(ctx, url, cid, cuenta_alias)
+        if propia is not None:
+            return True
+        if dudoso:
+            log.warning("Comentario %s: hay respuestas con alias y no se sabe el de la cuenta: no se sabe", cid)
+            return None
+        return False
     except NoDisponible:
         return None
     except ErrorPantalla as e:

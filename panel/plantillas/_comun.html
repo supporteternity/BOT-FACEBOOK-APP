@@ -35,15 +35,19 @@
                       'resumen': 'La computadora del perfil está encendida, pero sin internet.', 'pasos': 'Revisa el wifi o el cable de la computadora del bot. Sigue sola cuando vuelva internet.'},
   'actualizar_computadora': {'clase': 'ambar', 'icono': 'alerta', 'titulo': 'Hay que actualizar la computadora', 'corto': 'Actualizar',
                       'resumen': 'El programa de la computadora del perfil es de una versión vieja. Hasta actualizarlo, el perfil no trabaja.', 'pasos': 'Avisa a soporte para que lo actualice.'},
+  'computadora_con_problemas': {'clase': 'rojo', 'icono': 'alerta', 'titulo': 'La computadora no puede trabajar', 'corto': 'Computadora con problemas',
+                      'resumen': 'La computadora del perfil está encendida, pero lleva más de 15 minutos sin poder usar Facebook (Chrome no abre o se quedó colgado). El perfil no escribe a nadie.', 'pasos': 'En la computadora del bot, cierra Chrome del bot y, si sigue igual, reinicia la computadora. El bot lo prueba solo cada minuto y sigue en cuanto funcione.'},
+  'ventana_sesion_abierta': {'clase': 'ambar', 'icono': 'alerta', 'titulo': 'Ventana de inicio de sesión abierta', 'corto': 'Ventana abierta',
+                      'resumen': 'En la computadora del perfil está abierta la ventana para entrar en Facebook. Mientras siga abierta, el perfil no trabaja.', 'pasos': 'Cuando hayas entrado, cierra esa ventana de Chrome (o pulsa «Ya entré» en Computadora del perfil). El perfil sigue solo.', 'enlace': ('/admin/perfil#t-sesion', 'Ir a Computadora del perfil')},
 } -%}
 
-{#- Los últimos 7 estados son del perfil personal (fila 2 de estado_bot). En modo_efectivo, los que necesitan a una
+{#- Los últimos 9 estados son del perfil personal (fila 2 de estado_bot). En modo_efectivo, los que necesitan a una
     persona o a la computadora se enseñan aunque el bot esté en pausa. -#}
 
 {%- macro modo_efectivo(modo, pausado, sin_senal=False) -%}
 {%- if modo == 'apagado' -%}apagado
 {%- elif sin_senal -%}sin_senal
-{%- elif modo in ('parado_revision', 'token_invalido', 'sesion_cerrada', 'sin_computadora', 'computadora_desconectada', 'sin_internet_pc', 'actualizar_computadora') -%}{{ modo }}
+{%- elif modo in ('parado_revision', 'token_invalido', 'sesion_cerrada', 'sin_computadora', 'computadora_desconectada', 'sin_internet_pc', 'actualizar_computadora', 'computadora_con_problemas', 'ventana_sesion_abierta') -%}{{ modo }}
 {%- elif not pausado -%}{{ 'activo' if not modo else ('reanudando' if modo == 'pausado' else modo) }}{%- else -%}pausado{%- endif -%}
 {%- endmacro -%}
 

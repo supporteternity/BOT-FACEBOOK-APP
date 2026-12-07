@@ -623,6 +623,15 @@ def _caducar(conn: sqlite3.Connection, c: sqlite3.Row | dict, ahora: datetime, m
     return "saltado"
 
 
+RE_NO_EMPEZADO = re.compile(r"^\w+: no_empezado\b")
+
+
+def no_empezado(e: BaseException) -> bool:
+    """¿El agente del perfil devolvió `no_empezado` (no tocó Facebook)? `remoto.interpretar` lo lanza como
+    `ErrorRed("<tipo>: no_empezado …", quiza_enviado=False)`."""
+    return isinstance(e, ErrorRed) and not e.quiza_enviado and bool(RE_NO_EMPEZADO.match(str(e.mensaje)))
+
+
 def _reintento(conn: sqlite3.Connection, cid: str, e: BaseException, ahora: datetime, fase: str,
                motivo: str | None) -> str:
     """Error temporal (o desconocido) en una fase: espera 1, 2, 5, 15 y 30 min (5 reintentos, 6 intentos en total);
@@ -633,6 +642,10 @@ def _reintento(conn: sqlite3.Connection, cid: str, e: BaseException, ahora: date
     aviso de atención. Una respuesta pública sin DM que agota sus intentos también pide atención."""
     c = _fila(conn, cid)
     canal = de_plataforma(c["plataforma"])
+    if no_empezado(e) and c["intentos"]:
+        # CONTRATOS §15, punto 2: la computadora no llegó a tocar Facebook (p. ej. sin internet): no gasta intento.
+        _cambiar(conn, cid, ahora, intentos=c["intentos"] - 1)
+        c = _fila(conn, cid)
     intentos = c["intentos"]
     comun = {"codigo_error": _codigo(e), "ultimo_error": _detalle(e)}
     if canal.sigue_solo and fase == "dm":
@@ -835,7 +848,22 @@ def _procesar(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime,
         _evento(conn, "error", f"No se puede preparar el mensaje privado: {e}", ahora, canal)
         _cambiar(conn, cid, ahora, listo_desde=iso(ahora + ESPERA_SIN_TEXTOS))
         return c["estado"], "textos"
+    if not canal.reintento_dm_seguro and _marca_perfil(c["post_id"]) not in texto:
+        # CONTRATOS §15, punto 8: sin la marca (`utm_content` que pone {landing}) no se podría comprobar en el chat
+        # si el DM ya llegó: no se envía. Se espera a que arreglen el texto, como sin textos.
+        _evento(conn, "falta_texto", "El mensaje privado del perfil no lleva el enlace ({landing}) con la marca de "
+                                     "la publicación: no se envía. Añade {landing} al texto «Mensaje privado».",
+                ahora, canal)
+        _cambiar(conn, cid, ahora, listo_desde=iso(ahora + ESPERA_SIN_TEXTOS))
+        return c["estado"], "textos"
     return _dm(conn, graph, c, texto_id, texto, ahora, rng, cfg, canal), None
+
+
+def _marca_perfil(post_id: str) -> str:
+    """La marca del DM del perfil en el chat, la misma que pone `bot.perfil.remoto.marca`."""
+    from bot.perfil.remoto import marca
+
+    return marca(post_id.removeprefix(PREFIJO_PERFIL))
 
 
 def _dm(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, texto_id: int, texto: str, ahora: datetime,
@@ -1300,14 +1328,18 @@ def reintentar(conn: sqlite3.Connection, comment_id: str, ahora: datetime) -> bo
 
 
 def procesar_mensajes(conn: sqlite3.Connection, graph: Graph | None, ahora: datetime, maximo: int = 50,
-                      canal: Canal = PAGINA) -> int:
+                      canal: Canal = PAGINA, salidas: int | None = None) -> int:
     """Leads básicos. Corre SIEMPRE (también en pausa, parado, en límite o con el cortacircuitos): un mensaje con
     teléfono → lead + correo + webhook enseguida, y la persona pasa al equipo (`humano`). La confirmación
     (`confirmar_numero`) queda pendiente en `leads.confirmacion` y solo sale con el bot activo y dentro de las 24 h
     del mensaje (`confirmar_pendientes`). Sin teléfono no se hace nada. Idempotente: el mensaje queda revisado
     (`procesado=1`) en la misma escritura que el lead. `graph` puede ser None (faltan los secretos de Meta): los
     leads se registran igual. Devuelve cuántos mensajes revisó más cuántas confirmaciones resolvió. Solo los mensajes,
-    leads y contactos del `canal`. Una `ParadaCanal` sale (corta la vuelta)."""
+    leads y contactos del `canal`. Una `ParadaCanal` sale (corta la vuelta).
+
+    `salidas`: cuántos mensajes pueden salir como mucho en esta llamada (confirmaciones e información juntas). El
+    perfil pasa 1 o 0 (CONTRATOS §15, punto 5: uno por paso, con la pausa de los DM); None = sin límite (Página).
+    Los leads se registran siempre, sin límite."""
     filas = conn.execute("SELECT * FROM mensajes WHERE plataforma = ? AND de = 'persona' AND procesado = 0 "
                          "ORDER BY id LIMIT ?", (canal.plataforma, maximo)).fetchall()
     hechos = 0
@@ -1327,7 +1359,25 @@ def procesar_mensajes(conn: sqlite3.Connection, graph: Graph | None, ahora: date
             _fallo_mensaje(conn, m["id"], e, ahora, canal)
             continue
         hechos += 1
-    return hechos + confirmar_pendientes(conn, graph, ahora, canal) + enviar_info_pendientes(conn, graph, ahora, canal)
+    desde = _ultima_accion(conn)
+    hechos += confirmar_pendientes(conn, graph, ahora, canal, salidas)
+    if salidas is not None:
+        salidas = max(salidas - _salidas_desde(conn, desde, canal), 0)
+    return hechos + enviar_info_pendientes(conn, graph, ahora, canal, salidas)
+
+
+def _ultima_accion(conn: sqlite3.Connection) -> int:
+    return conn.execute("SELECT COALESCE(MAX(id), 0) FROM acciones").fetchone()[0]
+
+
+def _salidas_desde(conn: sqlite3.Connection, desde: int, canal: Canal) -> int:
+    """Mensajes por Messenger que se intentaron mandar de verdad (no simulados) después de la acción `desde`."""
+    return conn.execute("SELECT COUNT(*) FROM acciones WHERE id > ? AND tipo = 'chat' AND resultado != 'simulado' "
+                        "AND plataforma = ?", (desde, canal.plataforma)).fetchone()[0]
+
+
+def _sin_salidas(conn: sqlite3.Connection, salidas: int | None, desde: int, canal: Canal) -> bool:
+    return salidas is not None and _salidas_desde(conn, desde, canal) >= salidas
 
 
 INTENTOS_MENSAJE = 5
@@ -1399,11 +1449,12 @@ def _info(conn: sqlite3.Connection, psid: str, estado: str, ahora: datetime, ant
 
 
 def enviar_info_pendientes(conn: sqlite3.Connection, graph: Graph | None, ahora: datetime,
-                           canal: Canal = PAGINA) -> int:
+                           canal: Canal = PAGINA, salidas: int | None = None) -> int:
     """Manda la información (texto `dm`) a quien la pidió por Messenger. Como `confirmar_pendientes`: nunca dos veces
     (`info_enviando` con commit antes de llamar), solo dentro de las 24 h del último mensaje de la persona y solo con
     el bot activo y el cortacircuitos cerrado. Devuelve cuántas resolvió."""
     resueltas = 0
+    desde = _ultima_accion(conn)
     for k in conn.execute("SELECT * FROM contactos WHERE plataforma = ? AND resultado = 'info_pendiente' "
                           "ORDER BY rowid", (canal.plataforma,)).fetchall():
         psid = k["user_id"]
@@ -1422,6 +1473,8 @@ def enviar_info_pendientes(conn: sqlite3.Connection, graph: Graph | None, ahora:
             continue
         if graph is None or not puede_trabajar(conn, canal) or circuito_abierto(conn, ahora, canal):
             continue
+        if _sin_salidas(conn, salidas, desde, canal):
+            continue  # perfil: ya salió el mensaje de este paso (los fuera de plazo se siguen resolviendo)
         if _mandar_info(conn, graph, k, ahora, canal):
             resueltas += 1
         if not puede_trabajar(conn, canal):
@@ -1572,12 +1625,13 @@ def _confirmacion(conn: sqlite3.Connection, lead_id: int, estado: str, ahora: da
 
 
 def confirmar_pendientes(conn: sqlite3.Connection, graph: Graph | None, ahora: datetime,
-                         canal: Canal = PAGINA) -> int:
+                         canal: Canal = PAGINA, salidas: int | None = None) -> int:
     """Manda `confirmar_numero` a los leads que lo tienen pendiente. Nunca dos veces: justo antes de llamar a Meta
     queda `enviando` (commit); si después no se sabe si salió (timeout, 5xx, el proceso murió), no se repite.
     Fuera de las 24 h del mensaje de la persona ya no se puede: `fuera_de_plazo` y evento. Con el bot parado, en
     pausa o con el cortacircuitos, la confirmación espera. Devuelve cuántas resolvió."""
     resueltas = 0
+    desde = _ultima_accion(conn)
     for lead in conn.execute("SELECT * FROM leads WHERE plataforma = ? AND confirmacion = 'pendiente' ORDER BY id",
                              (canal.plataforma,)).fetchall():
         mensaje_en = _fecha(lead["mensaje_en"] or lead["creado_en"])
@@ -1590,6 +1644,8 @@ def confirmar_pendientes(conn: sqlite3.Connection, graph: Graph | None, ahora: d
             continue
         if graph is None or not puede_trabajar(conn, canal) or circuito_abierto(conn, ahora, canal):
             continue
+        if _sin_salidas(conn, salidas, desde, canal):
+            continue  # perfil: ya salió el mensaje de este paso (los fuera de plazo se siguen resolviendo)
         if _confirmar(conn, graph, lead, ahora, canal):
             resueltas += 1
         if not puede_trabajar(conn, canal):

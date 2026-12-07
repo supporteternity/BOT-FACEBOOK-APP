@@ -16,12 +16,16 @@ Cómo se protegen I1 e I2 en este lado:
 - Si el agente muere a mitad, al volver el diario dice si se pulsó Intro: `tras_enviar` o `antes_de_enviar`.
 - `ok` en un DM solo sale de la pantalla cuando el mensaje se vio tras recargar el chat (chat.py, §3.3).
 - Si el VPS no está, el agente espera (5 s → 5 min) y no toca Facebook. Sin internet: mira cada minuto.
+- El panel suele estar en esta misma computadora (127.0.0.1): que conteste no dice nada de internet. Por eso el latido
+  mira internet cada vez y, si un trabajo falla al navegar, se mira también: sin internet → `no_empezado` (§15.2).
+- `base_id` (§15.4): el diario va ligado a la base del VPS; con otra base, diario nuevo.
 """
 
 from __future__ import annotations
 
 import logging
 import platform
+import re
 import shutil
 import sys
 import threading
@@ -41,14 +45,14 @@ from bot.agente.pantallas import (
 )
 from bot.agente.trabajos import (
     ESCRITURA,
-    MARGEN_ANTES_DE_PULSAR_S,
-    MARGEN_MINIMO_S,
     TIPOS,
     Plazo,
     Trabajo,
     TrabajoInvalido,
     error,
     es_valido,
+    margen_antes_de_pulsar,
+    margen_para_empezar,
     parada,
 )
 
@@ -59,6 +63,15 @@ ESPERA_SIN_INTERNET_S = 60
 ESPERA_SIN_AUTORIZACION_S = 300
 CADA_LATIDO_S = 60
 CLASES_EN_BLANCO = ("demasiado_rapido", "restringido")  # con estas, el navegador se va a una pestaña en blanco (§4)
+SIN_INTERNET = "sin internet en la computadora"
+# Fallos de Playwright que pueden ser «no hay internet» (CONTRATOS §15.2): errores de red de Chrome y navegaciones que
+# no terminan. Con ellos se mira si hay internet antes de decidir el resultado.
+RE_FALLO_DE_RED = re.compile(r"net::ERR_|Timeout \d+ ?ms exceeded|navigating to|ERR_INTERNET|ERR_NAME_NOT_RESOLVED",
+                             re.IGNORECASE)
+
+
+def parece_fallo_de_red(e: BaseException) -> bool:
+    return type(e).__name__ == "TimeoutError" or bool(RE_FALLO_DE_RED.search(str(e)))
 
 
 class Agente:
@@ -89,7 +102,9 @@ class Agente:
             log.error("El VPS mandó un trabajo no válido (no se hace nada): %s", e)
             self.ultimo = "trabajo_invalido"
             return self.ultimo
-        self.fallos_vps, self.sin_internet = 0, False
+        # Ojo: el panel puede estar en esta misma computadora; que conteste no quiere decir que haya internet. El
+        # `sin_internet` lo pone al día el latido (cada minuto) y un trabajo que llega a Facebook.
+        self.fallos_vps = 0
         if trabajo is None:
             self.ultimo = "sin_trabajo"
             return self.ultimo
@@ -151,6 +166,13 @@ class Agente:
     # ------------------------------------------------------------ un trabajo
 
     def atender(self, t: Trabajo) -> str:
+        if t.base_id and t.base_id != self.diario.base:
+            try:
+                self.diario.nueva_base(t.base_id)
+            except OSError as e:
+                log.error("No se pudo ligar el diario a la base %s: no se empieza (%s)", t.base_id, e)
+                self._entregar(t.id, error("no_empezado", "diario no disponible"), en_diario=False)
+                return "no_empezado"
         if self.diario.ya_empezado(t.id):
             log.warning("El VPS mandó otra vez el trabajo %s: ya_empezado (no se toca Facebook)", t.id)
             self._entregar(t.id, error("ya_empezado"), en_diario=False)
@@ -159,8 +181,8 @@ class Agente:
         previo = None
         if t.tipo not in TIPOS:
             previo = error("no_empezado", f"tipo de trabajo desconocido: {t.tipo[:40]}")
-        elif plazo.quedan() < MARGEN_MINIMO_S:
-            previo = error("no_empezado", f"quedan {max(0.0, plazo.quedan()):.0f} s (menos de {MARGEN_MINIMO_S:.0f})")
+        elif plazo.quedan() < (minimo := margen_para_empezar(t.tipo)):
+            previo = error("no_empezado", f"quedan {max(0.0, plazo.quedan()):.0f} s (menos de {minimo:.0f})")
         try:
             self.diario.empezar(t.id, t.tipo)
         except OSError as e:
@@ -177,6 +199,10 @@ class Agente:
         self._subir_captura(t.id, captura)
         nombre = "ok" if resultado.get("ok") else resultado.get("error", "?")
         log.info("Trabajo %s (%s): %s", t.id, t.tipo, nombre)
+        if resultado.get("ok"):
+            self.sin_internet = False  # llegó a Facebook
+        elif nombre == "no_empezado" and resultado.get("detalle") == SIN_INTERNET:
+            return "sin_internet"  # se espera un minuto antes de pedir otro (el latido ya lo dice)
         return nombre
 
     def _ejecutar(self, t: Trabajo, plazo: Plazo) -> tuple[dict, str | None]:
@@ -186,7 +212,7 @@ class Agente:
             nonlocal pulsado
             if t.tipo not in ESCRITURA:
                 raise AntesDeEnviar(f"Un trabajo «{t.tipo}» no puede publicar nada")
-            if plazo.vencido(MARGEN_ANTES_DE_PULSAR_S):
+            if plazo.vencido(margen_antes_de_pulsar(t.tipo)):
                 raise AntesDeEnviar("El plazo del VPS está a punto de vencer: no se pulsa Intro")
             self.diario.pulsado(t.id)  # fsync. Si falla, lanza y NO se pulsa.
             pulsado = True
@@ -225,6 +251,9 @@ class Agente:
 
             if isinstance(e, NoEmpezado) and not pulsado:
                 resultado = error("no_empezado", str(e))
+            elif parece_fallo_de_red(e) and self._sin_internet_ahora():
+                log.warning("Trabajo %s: sin internet en la computadora (%s)", t.id, str(e)[:200])
+                resultado = fallo("sin internet", error("no_empezado", SIN_INTERNET))
             else:
                 captura = getattr(e, "captura", None)
                 log.warning("Trabajo %s: %s", t.id, e)
@@ -236,6 +265,14 @@ class Agente:
             except Exception as e:  # noqa: BLE001 — solo es apuntar la cuenta para el latido
                 log.debug("tras_trabajo: %s", e)
         return resultado, captura
+
+    def _sin_internet_ahora(self) -> bool:
+        try:
+            self.sin_internet = not self.hay_internet()
+        except Exception as e:  # noqa: BLE001 — si ni eso se puede saber, se sigue como un fallo normal
+            log.debug("No se pudo mirar si hay internet: %s", e)
+            return False
+        return self.sin_internet
 
     # ------------------------------------------------------------ bucle
 
@@ -257,6 +294,19 @@ class Agente:
 # ---------------------------------------------------------------- latido
 
 
+def _ventana_sesion(ejecutor) -> bool:
+    """¿Sigue abierta la ventana de inicio de sesión? Sin pestañas cuenta como cerrada (CONTRATOS §15.3)."""
+    if not getattr(ejecutor, "sesion_abierta", False):
+        return False
+    from bot.agente import sesion
+
+    try:
+        return bool(sesion.ventana_abierta())
+    except Exception as e:  # noqa: BLE001 — solo es para el latido: se dice lo último que se sabía
+        log.debug("No se pudo mirar la ventana de inicio de sesión: %s", e)
+        return True
+
+
 def datos_latido(agente: Agente, carpeta: Path) -> dict:
     try:
         libre = round(shutil.disk_usage(carpeta).free / 1024 ** 3, 1)
@@ -270,13 +320,15 @@ def datos_latido(agente: Agente, carpeta: Path) -> dict:
         "cuenta": getattr(agente.ejecutor, "ultima_cuenta", None),  # c_user visto (número, sin más datos)
         "trabajo_en_curso": agente.en_curso,
         "internet": not agente.sin_internet,
-        "ventana_sesion": bool(getattr(agente.ejecutor, "sesion_abierta", False)),
+        "ventana_sesion": _ventana_sesion(agente.ejecutor),
         "cuelgues_24h": vigilante.cuelgues_24h(carpeta),
     }
 
 
 def latir(cliente, agente: Agente, carpeta: Path) -> dict | None:
-    """Un latido. La respuesta puede traer `cuenta_id` (la cuenta del perfil que espera el VPS)."""
+    """Un latido. La respuesta puede traer `cuenta_id` (la cuenta del perfil que espera el VPS).
+    Antes mira si hay internet (unos milisegundos con red): el panel local contesta igual sin ella (§15.2)."""
+    agente._sin_internet_ahora()
     try:
         respuesta = cliente.latido(datos_latido(agente, carpeta))
     except (SinAutorizacion, VpsCaido, RespuestaRara) as e:
@@ -289,13 +341,21 @@ def latir(cliente, agente: Agente, carpeta: Path) -> dict | None:
 
 
 def empezar_latidos(crear_cliente, agente: Agente, carpeta: Path, parar: threading.Event,
-                    cada: float = CADA_LATIDO_S) -> threading.Thread:  # pragma: no cover — hilo de verdad
+                    cada: float = CADA_LATIDO_S) -> threading.Thread:
     def latidos() -> None:
         cliente = crear_cliente()  # su propia conexión: el hilo principal puede estar en un sondeo largo
-        while not parar.is_set():
-            latir(cliente, agente, carpeta)
-            parar.wait(cada)
-        cliente.cerrar()
+        try:
+            while not parar.is_set():
+                try:
+                    latir(cliente, agente, carpeta)
+                except Exception:  # noqa: BLE001 — un error raro no puede dejar al agente sin latido para siempre
+                    log.exception("Error en el latido (se sigue)")
+                parar.wait(cada)
+        finally:
+            try:
+                cliente.cerrar()
+            except Exception as e:  # noqa: BLE001
+                log.debug("No se pudo cerrar el cliente del latido: %s", e)
 
     hilo = threading.Thread(target=latidos, name="latido-agente", daemon=True)
     hilo.start()

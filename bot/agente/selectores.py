@@ -156,6 +156,10 @@ def todos() -> dict[str, Selector]:
 
 RE_FILTRO_RELEVANTES = r"^\s*(más relevantes|most relevant|los más relevantes)\s*$"
 RE_FILTRO_TODOS = r"^\s*(todos los comentarios|all comments|más recientes|newest)\s*$"
+# CONTRATOS §15.6: se pide SIEMPRE «Más recientes» (el más nuevo primero: así se puede parar al llegar a uno conocido).
+# «Todos los comentarios» no vale: pone primero los más relevantes. Solo el principio: en el menú, cada opción lleva
+# debajo una explicación («Mostrar todos los comentarios, con los más recientes primero»).
+RE_FILTRO_RECIENTES = r"^\s*(más recientes|newest|most recent)(\s|$)"
 RE_VER_MAS = r"^\s*(ver más comentarios|view more comments|ver comentarios anteriores|view previous comments)\s*$"
 RE_RESPONDER = r"^\s*(responder|reply)\s*$"
 RE_VER_RESPUESTAS = r"(ver( las)? \d+ respuestas?|ver 1 respuesta|view (all )?\d+ repl(y|ies)|respuestas|replies)"

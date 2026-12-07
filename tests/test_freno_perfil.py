@@ -39,9 +39,11 @@ def test_paradas_que_necesitan_a_una_persona(conn, correos, clase, esperado):
     assert modo(conn)["modo"] == esperado
     assert dict(modo(conn, 1)) == pagina_antes  # la Página no se toca
     assert len(correos) == 1 and correos[0].tipo == "necesita_persona"
-    # CONTRATOS §12.5: se prueba otra vez solo a los 15 min (antes esperaba a una persona).
+    # CONTRATOS §12.5: se prueba otra vez solo a los 15 min (antes esperaba a una persona). §15, punto 9: enlace
+    # bloqueado y cuenta suspendida, no: esperan a una persona.
     assert freno.revisar(conn, AHORA + timedelta(minutes=14)) == esperado
-    assert freno.revisar(conn, AHORA + timedelta(minutes=15)) == "activo"
+    solo = clase not in ("suspendida", "contenido")
+    assert freno.revisar(conn, AHORA + timedelta(minutes=15)) == ("activo" if solo else esperado)
 
 
 def test_suspendida_avisa_como_critica(conn, correos):

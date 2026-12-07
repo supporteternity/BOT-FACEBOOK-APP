@@ -11,7 +11,8 @@ Recibe las `ParadaCanal` que devuelve el agente y decide el modo de la fila 2 de
 |-----------------------------------------|-------------------|--------------------------------------------------|
 | `sesion_cerrada`                        | `sesion_cerrada`  | una persona: INICIAR-SESION y «Reanudar»          |
 | `demasiado_rapido`, `restringido`       | `frenado` 24 h → 48 h; el 3.º en 7 días `parado_revision` | solo, al acabar la espera |
-| `verificacion`, `captcha`, `suspendida`, `contenido`, `desconocido` | `parado_revision` | una persona |
+| `verificacion`, `captcha`, `desconocido` | `parado_revision` (se prueba otra vez solo cada 15 min) | solo o una persona |
+| `contenido`, `suspendida` (§15, punto 9) | `parado_revision` sin reintento solo | una persona («Reanudar» / «Ya entré») |
 
 Cada parada manda un correo. El freno de la Página no se toca. Si la parada vino de una respuesta de desborde, el
 evento `perfil_frenado` empieza por «respuesta de desborde»: `procesar.desborde_por_modo` tampoco sigue con el
@@ -38,6 +39,7 @@ VENTANA_FRENOS = timedelta(days=7)
 CLASES_FRENO = ("demasiado_rapido", "restringido")
 MODOS_PERSONA = ("parado_revision", "sesion_cerrada")
 REPROBAR = timedelta(minutes=15)  # §12.5: las paradas se prueban otra vez solas
+SIN_REINTENTO = ("contenido", "suspendida")  # §15, punto 9: estas no; solo «Reanudar» o «Ya entré»
 QUE_HACER_VENTANA = ("En la computadora del bot, abre la ventana de Chrome del bot, resuelve lo que pide Facebook y "
                      "pulsa «Reanudar» en el panel (Inicio del perfil).")
 EXPLICACION = {
@@ -124,14 +126,22 @@ def aplicar(conn: sqlite3.Connection, p: ParadaCanal, ahora: datetime, que: str 
                               + consejo + redaccion.tecnico(detalle), captura), ahora)
         return PERFIL.modo_freno
     explicacion = EXPLICACION.get(clase, EXPLICACION["desconocido"])
-    freno.poner("parado_revision", ahora, f"Parado: {explicacion} (se prueba otra vez cada 15 min)",
-                "perfil_revision", detalle, reprobar)
     critico = clase == "suspendida"
+    if clase in SIN_REINTENTO:
+        # §15, punto 9: probar solo otra vez sería repetir lo que Facebook bloqueó: espera a una persona.
+        freno.poner("parado_revision", ahora, f"Parado: {explicacion} (espera a una persona)", "perfil_revision",
+                    detalle)
+        solo = " No lo vuelve a intentar solo: sigue cuando una persona pulse «Reanudar» (o «Ya entré»)."
+    else:
+        freno.poner("parado_revision", ahora, f"Parado: {explicacion} (se prueba otra vez cada 15 min)",
+                    "perfil_revision", detalle, reprobar)
+    que_hacer = ("avisa a soporte cuanto antes." if critico else
+                 "revisa el texto del mensaje privado (el enlace) en Textos y pulsa «Reanudar» en el panel (Inicio "
+                 "del perfil)." if clase == "contenido" else QUE_HACER_VENTANA)
     _alertar_parada(conn, Alerta("necesita_persona", redaccion.asunto(
         redaccion.TE_NECESITA, "La cuenta del perfil está suspendida" if critico else "El perfil necesita a una persona"),
         f"{explicacion}. El perfil no escribe a nadie.{solo} La Página sigue.\n\nQué hay que hacer: "
-        + ("avisa a soporte cuanto antes." if critico else QUE_HACER_VENTANA) + redaccion.tecnico(detalle), captura),
-        ahora)
+        + que_hacer + redaccion.tecnico(detalle), captura), ahora)
     return "parado_revision"
 
 

@@ -4,10 +4,12 @@
 Orden de cada vuelta:
 1. Latido del proceso (`telemetria.perfil_latido`) y, cada minuto, las confirmaciones colgadas.
 2. Computadora: estado y correo si no da señales (`computadora`).
-3. Modo (`_modo`): freno (`frenado` vuelve solo), paradas de persona, apagado, pausa, computadora y descanso.
+3. Modo (`_modo`): freno (`frenado` vuelve solo), paradas de persona, apagado, pausa, computadora, descanso,
+   ventana de inicio de sesión abierta y computadora con problemas (§15, punto 3).
 4. Leads: `procesar_mensajes` siempre (sin computadora o sin poder escribir, solo se registran).
-5. Con el perfil `activo` o `frenado` y la computadora conectada: sesión → una lectura de comentarios →
-   bandeja → un paso de la cola (un comentario). Con `frenado`, solo el desborde.
+5. Con el perfil `activo` o `frenado`, la computadora conectada, sin «Pausa» y sin la ventana de inicio de sesión
+   abierta: sesión → una lectura de comentarios → bandeja → mensajes (como mucho uno por paso) → un paso de la cola
+   (un comentario). Con `frenado`, solo el desborde.
 6. Una `ParadaCanal` en cualquier punto → `freno.aplicar` y la vuelta se corta.
 """
 
@@ -23,7 +25,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from bot import alertas, config, db, procesar
+from bot import alertas, config, db, procesar, redaccion
 from bot.canal import PERFIL, ParadaCanal
 from bot.freno import Alerta, Freno
 from bot.graph import ErrorRed
@@ -42,23 +44,31 @@ def _correo_listo() -> bool:
 
 ARCHIVO_CANDADO = "perfil.lock"
 CADA_SESION = timedelta(minutes=30)
-CADA_PUBLICACIONES = timedelta(hours=3)
+CADA_PUBLICACIONES = timedelta(minutes=20)  # §15, punto 7 (antes, 3 h)
 REPASO_COMPLETO = timedelta(hours=12)
 MOVIMIENTO_POST = timedelta(hours=3)
 MOVIMIENTO_COMENTARIO = timedelta(minutes=30)
 TRAS_FALLO_LECTURA = timedelta(minutes=10)
 CADA_COLGADAS = timedelta(minutes=1)
+# §15, punto 3: si `comprobar_sesion` no da una respuesta válida 15 min seguidos, `computadora_con_problemas`; mientras
+# falle, se prueba otra vez como mucho una vez por minuto y el correo sale como mucho una vez al día.
+PROBLEMAS_TRAS = timedelta(minutes=15)
+REPROBAR_SESION = timedelta(minutes=1)
+CORREO_PROBLEMAS = timedelta(days=1)
+EV_CORREO_PROBLEMAS = "perfil_problemas_correo"
 ESPERA_CORTA = 1.0
 ESPERA_LARGA = 10.0
 # Modos de la fila 2 que el bucle pone y quita solo. Los demás (`frenado`, `parado_revision`, `sesion_cerrada`) los
 # deciden el freno o una persona.
 TRANSITORIOS = ("activo", "pausado", "descansando", "sin_computadora", "computadora_desconectada",
-                "sin_internet_pc", "actualizar_computadora")
+                "sin_internet_pc", "actualizar_computadora", "computadora_con_problemas", "ventana_sesion_abierta")
 MENSAJES = {"activo": "Activo", "pausado": "En pausa desde el panel", "descansando": "Descansando (descanso diario)",
             "sin_computadora": "Falta vincular la computadora del perfil",
             "computadora_desconectada": "La computadora del perfil no da señales",
             "sin_internet_pc": "La computadora del perfil no tiene internet",
-            "actualizar_computadora": "Hay que actualizar la computadora del perfil"}
+            "actualizar_computadora": "Hay que actualizar la computadora del perfil",
+            "computadora_con_problemas": "La computadora del perfil no puede trabajar (Chrome no responde)",
+            "ventana_sesion_abierta": "La ventana de inicio de sesión de Facebook está abierta en la computadora"}
 
 
 class Cerebro:
@@ -79,6 +89,8 @@ class Cerebro:
         self.proxima_lectura: dict[str, datetime] = {}
         self.completo_en: dict[str, datetime] = {}
         self.sesion_en: datetime | None = None
+        self.sesion_falla_desde: datetime | None = None  # primera comprobación de sesión fallida seguida (§15.3)
+        self.proxima_sesion: datetime | None = None  # mientras falla, no antes de esto
         self.pc_antes: str | None = None
         self.colgadas_en: datetime | None = None
         self.autoprueba_dia = None
@@ -119,17 +131,57 @@ class Cerebro:
             nuevo = "pausado"
         elif ritmo_perfil.fin_descanso(self.conn, ahora):
             nuevo = "descansando"
+        elif self._ventana():
+            nuevo = "ventana_sesion_abierta"
+        elif self._con_problemas(ahora):
+            nuevo = "computadora_con_problemas"
         else:
             nuevo = "activo"
         if nuevo != modo:
             Freno(self.conn, PERFIL).poner(nuevo, ahora, MENSAJES[nuevo], "perfil_estado", f"{modo} → {nuevo}")
             log.info("Perfil: %s → %s", modo, nuevo)
+        if nuevo == "computadora_con_problemas":
+            self._alertar_problemas(ahora)
         return nuevo
 
+    def _ventana(self) -> bool:
+        """§15, punto 3: con la ventana de inicio de sesión abierta (latido) no se encargan trabajos de Facebook."""
+        return bool((computadora.ultimo_latido(self.conn) or {}).get("ventana_sesion"))
+
+    def _con_problemas(self, ahora: datetime) -> bool:
+        return self.sesion_falla_desde is not None and ahora - self.sesion_falla_desde >= PROBLEMAS_TRAS
+
+    def _alertar_problemas(self, ahora: datetime) -> None:
+        """Correo «necesita a una persona», como mucho uno al día mientras siga."""
+        if self.conn.execute("SELECT 1 FROM eventos WHERE tipo = ? AND plataforma = ? AND creado_en > ? LIMIT 1",
+                             (EV_CORREO_PROBLEMAS, PERFIL.plataforma, iso(ahora - CORREO_PROBLEMAS))).fetchone():
+            return
+        hace = int((ahora - (self.sesion_falla_desde or ahora)).total_seconds() // 60)
+        with db.junto(self.conn):
+            self.conn.execute("INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES (?, ?, ?, ?)",
+                              (EV_CORREO_PROBLEMAS, f"la computadora no puede comprobar la sesión desde hace {hace} min",
+                               iso(ahora), PERFIL.plataforma))
+        freno_perfil.alertar(self.conn, Alerta("necesita_persona", redaccion.asunto(
+            redaccion.TE_NECESITA, "La computadora del perfil necesita a una persona"),
+            f"La computadora del perfil está encendida, pero desde hace {hace} min no consigue comprobar la sesión "
+            "de Facebook (Chrome no abre, se quedó colgado o hay una ventana abierta). El perfil no escribe a nadie "
+            "ni lee comentarios. La Página sigue.\n\nQué hay que hacer: en la computadora del bot, cierra Chrome "
+            "del bot y, si sigue igual, reinicia la computadora. El bot lo prueba solo cada minuto y sigue en cuanto "
+            "funcione."), ahora)
+
     def _mensajes(self, ahora: datetime, puede: bool) -> int:
-        """Leads siempre. Con la computadora y la sesión, también confirmaciones e información (solo en `activo`)."""
+        """Leads siempre. Con la computadora y la sesión, también confirmaciones e información (solo en `activo`).
+        §15, punto 5: como mucho un mensaje por paso, con la misma pausa que los DM (`proximo_paso`)."""
         try:
-            return procesar.procesar_mensajes(self.conn, self.remoto() if puede else None, ahora, canal=PERFIL)
+            if not puede:
+                return procesar.procesar_mensajes(self.conn, None, ahora, canal=PERFIL)
+            listo = self.proximo_paso is None or ahora >= self.proximo_paso
+            desde = procesar._ultima_accion(self.conn)
+            hechos = procesar.procesar_mensajes(self.conn, self.remoto(), ahora, canal=PERFIL,
+                                                salidas=1 if listo else 0)
+            if procesar._salidas_desde(self.conn, desde, PERFIL):
+                self._pausar(solo_desborde=False)
+            return hechos
         except ParadaCanal:
             raise
         except Exception:
@@ -147,13 +199,19 @@ class Cerebro:
             self.sesion_en = None  # la computadora ve otra cuenta: se comprueba ya
         if cuenta and self.sesion_en and ahora - self.sesion_en < CADA_SESION:
             return True
+        if self.proxima_sesion is not None and ahora < self.proxima_sesion:
+            return False  # §15.3: mientras falla, como mucho una prueba por minuto
         try:
             r = self.remoto().encargar("comprobar_sesion", {}, trabajos.PLAZO_LECTURA)
         except ErrorRed as e:
             if isinstance(e, ParadaCanal):
                 raise
             log.warning("No se pudo comprobar la sesión del perfil: %s", e)
+            if self.sesion_falla_desde is None:
+                self.sesion_falla_desde = ahora
+            self.proxima_sesion = ahora + REPROBAR_SESION
             return False
+        self.sesion_falla_desde = self.proxima_sesion = None
         vista = r.get("cuenta_id")
         if r.get("sesion") is not True or not (isinstance(vista, str) and vista.isdigit() and len(vista) <= 30):
             raise ParadaCanal("sesion_cerrada", True, "la computadora no tiene la sesión de Facebook abierta")
@@ -265,6 +323,11 @@ class Cerebro:
                                            solo_desborde=solo_desborde, canal=PERFIL)
         if self._acciones() == antes:
             return bool(atendidos)  # reglas (saltado, simulado…): sin pausa
+        self._pausar(solo_desborde)
+        return True
+
+    def _pausar(self, solo_desborde: bool) -> None:
+        """La pausa tras una acción que sale (DM, respuesta o mensaje por Messenger), con su descanso largo."""
         momento = self.reloj()
         if solo_desborde:
             espera = ritmo_perfil.pausa_desborde(self.rng)
@@ -275,7 +338,6 @@ class Cerebro:
                 log.info("Perfil: descanso largo de %s min", int(largo.total_seconds() // 60))
                 espera += largo
         self.proximo_paso = momento + espera
-        return True
 
     def _autoprueba(self, ahora: datetime) -> None:
         """Una vez al día, en el descanso: el agente abre cada pantalla sin actuar y mira los selectores."""
@@ -322,6 +384,7 @@ class Cerebro:
         computadora.vigilar(self.conn, ahora)
         if pc != self.pc_antes:
             self.sesion_en = None  # la computadora volvió (o cambió): se comprueba la sesión otra vez
+            self.sesion_falla_desde = self.proxima_sesion = None
             self.pc_antes = pc
         modo = self._modo(ahora, pc)
         hizo = False
@@ -330,15 +393,20 @@ class Cerebro:
                 alertas.apuntar_sin_correo(self.conn, ahora, PERFIL)
                 self._mensajes(ahora, puede=False)
                 return ESPERA_LARGA
-            if pc == "conectada" and modo == "descansando":
+            if pc == "conectada" and modo == "descansando" and not self._ventana():
                 self._autoprueba(ahora)
-            if pc != "conectada" or modo not in ("activo", PERFIL.modo_freno) or ritmo_perfil.fin_descanso(
-                    self.conn, ahora):
+            # §15, punto 10: con «Pausa» puesta no se lee nada, aunque el perfil esté frenado. §15, punto 3: con la
+            # ventana de inicio de sesión abierta, tampoco se encarga nada de Facebook.
+            if pc != "conectada" or modo not in ("activo", PERFIL.modo_freno, "computadora_con_problemas") \
+                    or config.leer(self.conn, "perfil_orden_pausa") or self._ventana() \
+                    or ritmo_perfil.fin_descanso(self.conn, ahora):
                 self._mensajes(ahora, puede=False)
                 return ESPERA_LARGA
             if not self._sesion(ahora):
                 self._mensajes(ahora, puede=False)
                 return ESPERA_LARGA
+            if modo == "computadora_con_problemas":
+                modo = self._modo(ahora, pc)  # la sesión respondió: vuelve a `activo`
             hizo |= self._lectura(self.reloj())
             hizo |= self._bandeja(self.reloj())
             hizo |= bool(self._mensajes(self.reloj(), puede=True))

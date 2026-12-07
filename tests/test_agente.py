@@ -160,12 +160,12 @@ def test_no_pulsa_si_el_plazo_vence_mientras_escribe(vps, carpeta):
     reloj = Reloj()
 
     def lento(t, pulsar):
-        reloj.t += 30  # teclear tardó: quedan 25 − 30 s
+        reloj.t += 30  # teclear tardó: quedan 85 − 30 = 55 s, menos que el margen de un DM (60 s, CONTRATOS §15.11)
         pulsar()
         return trabajos.ok()
 
     ag, ej = hacer_agente(vps, carpeta, {"enviar_dm": lento}, reloj=reloj)
-    vps.encargar(1, "enviar_dm", DM, quedan_s=25)
+    vps.encargar(1, "enviar_dm", DM, quedan_s=85)
     assert ag.vuelta() == "antes_de_enviar"
     assert ej.pulsaciones == []
     assert not Diario(carpeta).fue_pulsado(1)

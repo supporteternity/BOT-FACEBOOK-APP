@@ -121,6 +121,8 @@ NOMBRES_MODO = {
     "sesion_cerrada": "Hay que volver a entrar en Facebook", "sin_computadora": "Falta vincular la computadora",
     "computadora_desconectada": "La computadora no da señales", "actualizar_computadora": "Hay que actualizar la computadora",
     "sin_internet_pc": "La computadora no tiene internet",
+    "computadora_con_problemas": "La computadora no puede trabajar",  # §15, punto 3
+    "ventana_sesion_abierta": "Ventana de inicio de sesión abierta",
 }
 # Selector de canal del panel (P5): cookie del navegador, no de la sesión. Sin cookie o con un valor raro, la Página.
 COOKIE_CANAL = "panel_canal"
@@ -130,7 +132,8 @@ RE_VOLVER = re.compile(r"/(leads|registro|publicaciones|ajustes|textos|correo|co
                        r"|admin/perfil|admin/perfil/avisos)?")  # auditoría 7 dic: también «Computadora del perfil»
 # Modos del perfil en que el bot no trabaja y espera algo (Registro: «seguirá cuando…»).
 MODOS_ESPERA_PERFIL = ("frenado", "parado_revision", "sesion_cerrada", "sin_computadora", "computadora_desconectada",
-                       "sin_internet_pc", "actualizar_computadora")
+                       "sin_internet_pc", "actualizar_computadora", "computadora_con_problemas",
+                       "ventana_sesion_abierta")
 # Topes del perfil (respuesta del dueño, 1 dic): los de más de 500 (750 y 1000) solo con «Entiendo el riesgo».
 TOPES_PERFIL_RIESGO = tuple(t for t in config.TOPES_DIA["perfil_tope_diario_dm"][0]
                             if t > config.TOPES_DIA["perfil_tope_diario_dm"][1])

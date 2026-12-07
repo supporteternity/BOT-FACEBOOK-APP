@@ -3,12 +3,16 @@
 - `numero_de(alias)`: de un alias (`/ana.lopez`) al número de la persona, leyendo su perfil. Solo mira.
 - `publicaciones(cuenta_id)`: ids de las publicaciones y reels de la biografía del perfil.
 - `notificaciones()`: publicaciones que salen en «X comentó tu publicación». Solo sirven de señal (se agrupan).
+- `alias_de_cuenta(numero)`: el alias de la propia cuenta (facebook.com/<alias>), por la dirección a la que lleva
+  Facebook al abrir `profile.php?id=<número>` (CONTRATOS §15.1). Solo mira.
 """
 
 from __future__ import annotations
 
 import logging
 import re
+import time
+from urllib.parse import parse_qs, urlparse
 
 from bot.agente.pantallas import NoDisponible
 from bot.agente.pantallas.comun import Contexto, normalizar
@@ -43,6 +47,47 @@ def numero_de(ctx: Contexto, alias: str) -> str:
     if not numeros:
         raise ctx.error(f"No se pudo leer el número de {alias} en su perfil")
     return numeros[0]
+
+
+# Rutas de una sola parte que no son el alias de nadie (Facebook lleva aquí si algo va mal).
+RUTAS_QUE_NO_SON_ALIAS = frozenset({"login", "login.php", "checkpoint", "home.php", "recover", "two_step_verification",
+                                    "watch", "groups", "messages", "notifications", "marketplace", "reel", "help"})
+ESPERA_ALIAS_MS = 3_000
+
+
+def alias_de_url(url: str, numero: str) -> str | None:
+    """Alias de la cuenta `numero` según la dirección de su perfil. "" = no tiene (sigue en profile.php?id=<número>);
+    None = no se sabe (otra página: inicio de sesión, verificación, otro perfil…)."""
+    try:
+        u = urlparse(url or "")
+    except ValueError:
+        return None
+    if u.scheme != "https" or u.hostname != "www.facebook.com":
+        return None
+    partes = [p for p in u.path.split("/") if p]
+    if partes == ["profile.php"]:
+        return "" if (parse_qs(u.query).get("id") or [None])[0] == numero else None
+    if len(partes) == 3 and partes[0] == "people":  # /people/<nombre>/<número>: sin alias, se le ve por el número
+        return "" if partes[2] == numero else None
+    if len(partes) != 1 or partes[0].lower() in RUTAS_QUE_NO_SON_ALIAS or partes[0].isdigit():
+        return None
+    return partes[0] if re.fullmatch(r"[A-Za-z0-9.\-_]{1,80}", partes[0]) else None
+
+
+def alias_de_cuenta(ctx: Contexto, numero: str) -> str | None:
+    """Abre el perfil de la cuenta por su número y lee a qué dirección la lleva Facebook. "" = no tiene alias;
+    None = no se pudo saber. Facebook puede llevar ahí después de cargar: se espera un poco a que cambie."""
+    ctx.ir(url_perfil(numero))
+    fin = time.monotonic() + ESPERA_ALIAS_MS / 1000
+    while True:
+        alias = alias_de_url(ctx.pagina.url, numero)
+        if alias or time.monotonic() >= fin:
+            break
+        ctx.pagina.wait_for_timeout(250)
+    ctx.revisar()
+    if alias is None:
+        log.warning("No se pudo saber el alias de la cuenta del perfil (dirección: %s)", ctx.pagina.url[:120])
+    return alias
 
 
 def _ids(enlaces: list[dict]) -> list[dict]:

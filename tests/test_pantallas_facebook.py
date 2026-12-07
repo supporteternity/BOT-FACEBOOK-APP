@@ -319,6 +319,88 @@ def test_repaso_completo_y_formato(fb):
     assert por_id["9100"]["autor_id"] is None and por_id["9100"]["autor_alias"] == "solo.alias"
 
 
+def test_pide_mas_recientes_y_no_todos_los_comentarios(fb, falso):
+    # CONTRATOS §15.6: «Todos los comentarios» pone primero los relevantes; solo «Más recientes» va por fecha.
+    r = fb.leer_comentarios(f"{B}/5", {"9005"}, completo=False)
+    assert r["filtro"] is True
+    assert fb.nav.pagina.locator("#filtro").inner_text() == "Más recientes"
+    assert "recientes" in falso.ordenes and "todos" not in falso.ordenes
+
+
+def test_los_relevantes_del_html_no_sirven_para_dejar_de_leer(fb, falso):
+    # Auditoría 7 dic: el HTML trae los «más relevantes» (9008 y 9002). Antes, con 9002 conocido, se paraba ahí
+    # mismo y se perdían 9007…9003. Ahora se espera a la lista de «Más recientes».
+    falso.inicial_en_html = falso.inicial_relevantes = True
+    r = fb.leer_comentarios(f"{B}/5", {"9002"}, completo=False)
+    ids = {c["id"] for c in r["comentarios"]}
+    assert r["filtro"] is True and r["conocido"] is True
+    assert {"9007", "9006", "9005", "9004", "9003"} <= ids
+
+
+def test_sin_filtro_puesto_se_lee_todo(fb, falso):
+    # Si «Más recientes» no queda puesto, parar en uno conocido podría dejar fuera comentarios: se lee como completo.
+    falso.inicial_en_html = True  # sin botón de filtro, y el HTML ya trae la primera página
+    r = fb.leer_comentarios(f"{B}/5", {"9008"}, completo=False)
+    ids = {c["id"] for c in r["comentarios"]}
+    assert r["filtro"] is False and r["fin"] is True
+    assert {f"{9000 + i}" for i in range(1, 9)} <= ids
+
+
+def test_sin_mas_recientes_en_el_menu_se_lee_todo(fb, falso):
+    falso.sin_recientes = True
+    r = fb.leer_comentarios(f"{B}/5", {"9008"}, completo=False)
+    assert r["filtro"] is False
+    assert "todos" not in falso.ordenes  # nunca se elige «Todos los comentarios» en su lugar
+
+
+# ---------------------------------------------------------------- respuestas propias con alias (§15.1)
+
+
+@pytest.fixture
+def fb_alias(nav, falso, tmp_path):
+    """La cuenta tiene alias: sus respuestas salen como facebook.com/salvaje.oficial. Carpeta del agente nueva (sin
+    alias guardado)."""
+    falso.alias_cuenta = "salvaje.oficial"
+    falso.publicaciones["5"].comentarios.append(Comentario(
+        "9700", "1700", "Con Alias", "info",
+        respuestas=[Comentario("9701", None, "Salvaje", "Ya te lo mandé, revisa tus mensajes", alias="salvaje.oficial")]))
+    falso.publicaciones["5"].comentarios.append(Comentario(
+        "9800", "1800", "Otra", "info",
+        respuestas=[Comentario("9801", None, "Ana López", "yo también quiero", alias="ana.lopez")]))
+    nav.contexto.unroute("**/*")
+    falso.instalar(nav.contexto)
+    p = PantallasFacebook(nav, random.Random(1), tecleo_ms=(1, 3), carpeta=tmp_path, carga_ms=5_000,
+                          elemento_ms=2_000, verificar_ms=2_000, asentar_ms=100)
+    p.cuenta_id = "100"
+    yield p
+    nav.pagina.goto("about:blank")
+
+
+def test_ya_respondido_reconoce_las_respuestas_propias_por_alias(fb_alias, falso, tmp_path):
+    assert fb_alias.ya_respondido(f"{B}/5", "9700") is True
+    assert fb_alias.ya_respondido(f"{B}/5", "9800") is False  # la respuesta es de otra persona con alias
+    assert fb_alias.alias_propio() == "salvaje.oficial"
+    assert "salvaje.oficial" in (tmp_path / "cuenta_alias.json").read_text(encoding="utf-8")
+    visitas_perfil = [u for u in falso.visitas if "profile.php?id=100" in u]
+    assert len(visitas_perfil) == 1  # se averiguó una sola vez
+
+
+def test_sin_saber_el_alias_ya_respondido_no_dice_que_no(fb_alias, monkeypatch):
+    from bot.agente.pantallas import perfil
+
+    monkeypatch.setattr(perfil, "alias_de_cuenta", lambda ctx, numero: None)  # no se pudo averiguar
+    assert fb_alias.ya_respondido(f"{B}/5", "9700") is None
+    assert fb_alias.ya_respondido(f"{B}/5", "9800") is None  # una respuesta con alias podría ser nuestra
+    assert fb_alias.ya_respondido(f"{B}/5", "9007") is False  # sin respuestas: se sabe
+
+
+def test_respuesta_con_alias_se_confirma_recargando(fb_alias, falso):
+    falso.publicaciones["6"].comentarios[0].respuestas = []
+    estado, _ = fb_alias.responder(f"{B}/6", "9300", "Ya te lo mandé", Pulsar())
+    assert estado == "ok"
+    assert falso.publicaciones["6"].comentarios[0].respuestas[0].alias == "salvaje.oficial"
+
+
 def test_publicacion_borrada_no_disponible(fb):
     with pytest.raises(NoDisponible):
         fb.leer_comentarios(f"{B}/10", set(), completo=False)

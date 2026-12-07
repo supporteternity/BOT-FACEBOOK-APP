@@ -12,6 +12,7 @@ Resultados (uno de, regla 8 de §2.7): `ok(...)`, `error("antes_de_enviar" | "tr
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -29,6 +30,23 @@ MARGEN_MINIMO_S = 20.0
 # Justo antes de pulsar Intro se mira otra vez el plazo: si ya casi venció, NO se pulsa (`antes_de_enviar`).
 # Así, lo que el VPS da por caducado (incierto) nunca se envía después a sus espaldas.
 MARGEN_ANTES_DE_PULSAR_S = 3.0
+# CONTRATOS §15.11 (7 dic): más margen en lo que escribe a una persona. El VPS deja de esperar al vencer el plazo y
+# marca el comentario como incierto; con este margen, lo que sale siempre llega a tiempo de confirmarse.
+MARGENES_ANTES_DE_PULSAR_S = {"enviar_dm": 60.0, "enviar_mensaje": 60.0, "responder": 45.0}
+
+# `base_id` de la base del VPS (CONTRATOS §15.4): texto corto aleatorio. Lo raro se ignora (como si no viniera).
+RE_BASE_ID = re.compile(r"[A-Za-z0-9_\-]{8,64}")
+
+
+def margen_antes_de_pulsar(tipo: str) -> float:
+    return MARGENES_ANTES_DE_PULSAR_S.get(tipo, MARGEN_ANTES_DE_PULSAR_S)
+
+
+def margen_para_empezar(tipo: str) -> float:
+    """Con menos de esto no se empieza: un trabajo que escribe necesita llegar a Intro con su margen y algo más."""
+    if tipo in MARGENES_ANTES_DE_PULSAR_S:
+        return MARGENES_ANTES_DE_PULSAR_S[tipo] + MARGEN_MINIMO_S
+    return MARGEN_MINIMO_S
 
 ERRORES = frozenset({"antes_de_enviar", "tras_enviar", "cerrado", "chat_sin_confirmar", "no_disponible",
                      "no_empezado", "ya_empezado", "parada"})
@@ -48,6 +66,7 @@ class Trabajo:
     tipo: str
     datos: dict = field(default_factory=dict)
     quedan_s: float = 0.0
+    base_id: str | None = None  # la base del VPS que lo encarga (None = VPS viejo: como antes)
 
     @classmethod
     def desde_json(cls, crudo: Any) -> Trabajo:
@@ -64,7 +83,9 @@ class Trabajo:
         quedan = crudo.get("quedan_s")
         if isinstance(quedan, bool) or not isinstance(quedan, int | float):
             quedan = 0.0  # sin plazo conocido: se trata como vencido (no se empieza)
-        return cls(tid, str(tipo or ""), datos, float(quedan))
+        base = crudo.get("base_id", datos.get("base_id"))
+        base = base if isinstance(base, str) and RE_BASE_ID.fullmatch(base) else None
+        return cls(tid, str(tipo or ""), datos, float(quedan), base)
 
 
 class Plazo:

@@ -40,6 +40,11 @@ Códigos:
 ```
 
 - `id`: entero > 0. Sin id válido, el agente no hace nada (no puede ni contestar).
+- **`base_id`** (CONTRATOS §15.4): id aleatorio y fijo de la base del VPS (`telemetria.base_id`), arriba del todo
+  (`{"id", "tipo", "datos", "quedan_s", "base_id"}`; también se acepta dentro de `datos`). El diario del agente va
+  ligado a él: con otra base, el diario viejo se guarda aparte (`diario-<fecha>.jsonl`) y se empieza uno nuevo, así
+  no se responde `ya_empezado` a ids de otra base ni se le mandan sus resultados. Sin `base_id` (VPS viejo): como
+  antes. Un diario de antes (sin base) adopta la primera que llega sin borrar nada.
 - **`quedan_s`** (decisión): segundos que le quedan al trabajo según el reloj del VPS (`vence_en − ahora`). §2.7 dice «los segundos que le quedan» sin nombre. Se cuenta desde que llega, con el reloj de la computadora. **Sin `quedan_s` (o no numérico) = 0 → `no_empezado`.**
 - `datos.cuenta_id` (opcional, en cualquier trabajo): número de la cuenta del perfil (`perfil_cuenta_id`). El vigía para si la cookie `c_user` es otra. También vale en la respuesta del latido.
 - Los ids de personas y comentarios pueden venir con o sin `perfil:` delante. El agente lo quita.
@@ -86,6 +91,10 @@ Decisiones:
 - `contenido` (enlace denunciado) es una clase de parada nueva: §3.3 la manda a `parado_revision`. El VPS la trata como `desconocido` si no la conoce.
 - `no_empezado` también sale si: el tipo es desconocido, el diario no se puede escribir, la ventana de inicio de sesión está abierta o `actualizar` no existe aún.
 - **`detalle` puede llevar el número de la persona** (para soporte). Nunca textos de mensajes.
+- **Sin internet** (CONTRATOS §15.2): si un trabajo falla al navegar (`net::ERR_…`, navegación que no termina) antes
+  de pulsar Intro, el agente mira si hay internet. Sin internet → `no_empezado` con `detalle: "sin internet en la
+  computadora"`, el latido dice `internet: false` y el agente espera 1 min antes de pedir otro. Con Intro pulsado
+  sigue siendo `tras_enviar`.
 
 ## 5. Latido (cada 60 s, en un hilo aparte)
 
@@ -94,6 +103,13 @@ Decisiones:
  "chrome": "131.0.6778.33", "cuenta": "<c_user o null>", "trabajo_en_curso": 41, "internet": true, "ventana_sesion": false, "cuelgues_24h": 0}
 ```
 
+- `internet`: se mira en cada latido (abrir una conexión con 1.1.1.1 / 8.8.8.8 / Facebook). El panel suele estar en
+  esta misma computadora: que conteste no dice nada de internet (CONTRATOS §15.2).
+- `ventana_sesion`: la ventana de inicio de sesión está abierta **y le queda alguna pestaña**. En Mac el botón rojo
+  cierra la ventana pero no Chrome: sin pestañas cuenta como cerrada y ese Chrome se cierra para liberar el perfil
+  (CONTRATOS §15.3). Las pestañas se cuentan por el puerto de depuración local con el que se abre esa ventana
+  (`--remote-debugging-port=0`, `DevToolsActivePort`, `/json/list`); si no se puede, manda el proceso.
+- El hilo del latido no se para por un error raro: lo apunta en el log y sigue.
 - Respuesta: si trae `cuenta_id` (número), el agente la usa para el vigía. El resto (`version_minima`, `actualizar`) es del VPS: el agente no deja de pedir trabajo por ello (el VPS no le dará).
 - `chrome`: la versión de Chrome, leída por CDP tras el primer trabajo con el navegador abierto (null hasta entonces).
 - `cuenta_alias` (opcional, texto `[A-Za-z0-9._-]{1,100}`): el VPS lo acepta y lo enseña, pero este agente aún no lo
@@ -115,7 +131,7 @@ Decisiones:
 
 1. **Diario** (`diario.jsonl`, con `fsync`): `empezado` antes de tocar Facebook; `pulsado` justo antes de Intro; `resultado`; `entregado`.
 2. **Un id ya visto → `ya_empezado`**, sin tocar Facebook. También tras reiniciar el agente. Si el VPS reusara ids (base restaurada de una copia), el agente se negaría: es lo conservador. Nunca se reenvía el resultado viejo de ese id (podría ser de otro trabajo).
-3. **Margen**: con menos de 20 s → `no_empezado`. Justo antes de Intro se mira otra vez: con 3 s o menos, **no se pulsa** → `antes_de_enviar`. Lo que el VPS da por caducado nunca se envía a sus espaldas.
+3. **Margen**: con menos de 20 s → `no_empezado`. Justo antes de Intro se mira otra vez: con el margen o menos, **no se pulsa** → `antes_de_enviar`. Margen (CONTRATOS §15.11): **60 s** en `enviar_dm` y `enviar_mensaje`, **45 s** en `responder`, 3 s en lo demás. Un trabajo que escribe no empieza si no le quedan su margen + 20 s (80 s un DM, 65 s una respuesta). Lo que el VPS da por caducado nunca se envía a sus espaldas.
 4. Si no se puede apuntar `pulsado` en el diario, no se pulsa.
 5. Un trabajo de lectura no puede pulsar Intro (se corta antes).
 6. **Corte del agente a mitad**: al volver, el trabajo sin resultado se devuelve como `tras_enviar` si consta `pulsado`, o `antes_de_enviar` si no. Nunca se repite.
@@ -129,6 +145,13 @@ Decisiones:
 
 - Grupos: el dueño dijo «todos los chats». El agente **no** lee grupos (no son de una persona y `confirmar_numero` en un grupo sería raro). ¿Se confirma?
 - Cabeceras con alias: si Facebook enlaza la cabecera del chat al alias y no al número, hace falta que el VPS mande `alias` en `enviar_dm` / `dm_ya_enviado`. Sin él → `chat_sin_confirmar` → `respuesta_alt`. Se verá en la fase 0.
-- `ya_respondido` y la respuesta confirmada «por recarga» buscan una respuesta de la cuenta bajo el comentario. Si la cuenta se muestra con alias, el VPS debe mandar `cuenta_alias`.
+- `ya_respondido` y la respuesta confirmada «por recarga» buscan una respuesta de la cuenta bajo el comentario.
+  Resuelto (CONTRATOS §15.1): el agente averigua el alias de la cuenta una vez (abre `profile.php?id=<cuenta>` y lee
+  a qué dirección lleva Facebook) y lo guarda en `cuenta_alias.json` de su carpeta (7 días; «sin alias», 1 día). Si
+  el VPS manda `cuenta_alias`, manda ese. Mientras no lo sepa, una respuesta con alias bajo el comentario hace que
+  `ya_respondido` devuelva `null` (nunca `false`).
+- Lectura de comentarios (CONTRATOS §15.6): se pide **«Más recientes»** (nunca «Todos los comentarios») y se espera a
+  la lista nueva. Solo los comentarios que llegan después de poner el filtro sirven para dejar de leer (los del HTML
+  inicial son los «más relevantes»). Si el filtro no queda puesto, se lee como `completo` (`filtro: false`).
 - Todos los selectores y textos están `POR_CALIBRAR` (fase 0). Los nombres de operación de `/api/graphql/` también.
 - El VPS debe entender `quedan_s`, `marca` y `contenido` como aquí. Si P2 elige otros nombres, se cambia aquí primero.

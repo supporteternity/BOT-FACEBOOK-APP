@@ -36,6 +36,8 @@ PANTALLAS_FIJAS = {
     "solicitudes": "https://www.facebook.com/messages/requests/",
 }
 PANTALLAS_CON_URL = ("publicacion", "reel", "chat")
+# Pantallas de selectores.py que se miran en otra de las de arriba (11 dic: si no, nunca se comprobaban).
+OTRO_NOMBRE = {"comentarios": "publicacion", "bandeja": "chats"}
 ESPERA_PAGINA_MS = 4000
 
 
@@ -68,7 +70,8 @@ def cargar_selectores(nombre_modulo: str = "bot.agente.selectores") -> list:
     except ImportError:
         return []
     vistos, lista = set(), []
-    for valor in vars(modulo).values():
+    todos = getattr(modulo, "todos", None)  # 11 dic: selectores.py los guarda en un diccionario (`todos()`)
+    for valor in [*(todos().values() if callable(todos) else []), *vars(modulo).values()]:
         if all(hasattr(valor, a) for a in ("nombre", "css", "pantalla", "estado")) and id(valor) not in vistos:
             vistos.add(id(valor))
             lista.append(valor)
@@ -76,7 +79,8 @@ def cargar_selectores(nombre_modulo: str = "bot.agente.selectores") -> list:
 
 
 def _clave(pantalla: str) -> str:
-    return str(pantalla).strip().lower().replace("ó", "o").replace("í", "i").replace(" ", "_")
+    clave = str(pantalla).strip().lower().replace("ó", "o").replace("í", "i").replace(" ", "_")
+    return OTRO_NOMBRE.get(clave, clave)
 
 
 def urls_de_pantallas(publicacion: str | None = None, reel: str | None = None, chat: str | None = None) -> dict:

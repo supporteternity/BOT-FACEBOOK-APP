@@ -302,3 +302,24 @@ def test_probador_solo_acepta_urls_de_facebook(sin_facebook, capsys):
 def test_probador_no_importa_playwright_en_el_ensayo(selectores_falsos, sin_facebook, monkeypatch):
     monkeypatch.setitem(sys.modules, "playwright", None)  # si alguien lo importa, falla
     assert probador.main([]) == 0
+
+
+def test_probador_encuentra_los_selectores_de_verdad(monkeypatch):
+    """11 dic: los selectores viven en `selectores.todos()` (no como variables del módulo) y el probador no
+    encontraba ninguno: la fase 0 decía «falta selectores.py» y no comprobaba nada."""
+    monkeypatch.delitem(sys.modules, "bot.agente.selectores", raising=False)
+    from bot.agente import selectores
+
+    encontrados = probador.cargar_selectores()
+    assert {s.nombre for s in encontrados} == set(selectores.todos())
+
+
+def test_probador_tiene_url_para_cada_pantalla_de_verdad(monkeypatch):
+    """Cada selector de verdad tiene una pantalla que el probador sabe abrir (comentarios → la publicación,
+    bandeja → la lista de chats): ninguno se queda en «pantalla sin URL en este script»."""
+    monkeypatch.delitem(sys.modules, "bot.agente.selectores", raising=False)
+    urls = probador.urls_de_pantallas("https://www.facebook.com/ana/posts/1", "https://www.facebook.com/reel/2",
+                                      "https://www.facebook.com/messages/t/3")
+    filas = probador.plan(probador.cargar_selectores(), urls)
+    assert filas and [f.nombre for f in filas if f.resultado != "ENSAYO"] == []
+    assert {f.detalle for f in filas if f.pantalla == "publicacion"} == {"https://www.facebook.com/ana/posts/1"}

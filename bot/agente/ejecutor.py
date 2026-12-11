@@ -102,7 +102,8 @@ class Ejecutor:
         self.pantallas = None
         self.cuenta_id = ""  # la que dice el VPS (latido o datos del trabajo)
         self.ultima_cuenta: str | None = None  # c_user visto la última vez (va en el latido)
-        self.sesion_abierta = False
+        # CONTRATOS §16: si arranca con la ventana de inicio de sesión de INICIAR-SESION abierta, no abre su Chrome.
+        self.sesion_abierta = (self.carpeta / "sesion_chrome.pid").exists()
         self.version_chrome: str | None = None  # la de Chrome abierto la última vez (va en el latido)
 
     # ------------------------------------------------------------ navegador

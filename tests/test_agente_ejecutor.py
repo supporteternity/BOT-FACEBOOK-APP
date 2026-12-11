@@ -239,3 +239,24 @@ def test_vigilante_detecta_cuelgue():
     assert v.colgado()
     v.latido()
     assert not v.colgado()
+
+
+def test_agente_que_arranca_con_la_ventana_de_sesion_abierta_no_abre_su_chrome(pf, tmp_path, monkeypatch):
+    """CONTRATOS §16: en Windows la tarea del agente se relanza sola cada minuto aunque INICIAR-SESION tenga abierta la
+    ventana de inicio de sesión. El agente nuevo la da por abierta (sesion_chrome.pid) y no abre su Chrome."""
+    (tmp_path / "sesion_chrome.pid").write_text("4242", encoding="utf-8")
+    abierta = [True]
+    monkeypatch.setattr(sesion, "ventana_abierta", lambda: abierta[0])
+    monkeypatch.setattr(sesion, "cerrar_si_sin_pestanas", lambda: False)
+    abiertas = []
+    ej = Ejecutor(abrir_pantallas=lambda: abiertas.append(1) or pf, carpeta=tmp_path)
+    assert ej.sesion_abierta is True
+    with pytest.raises(SesionAbierta):
+        ej.hacer(T("enviar_dm", **DM), nada)
+    assert abiertas == []
+    abierta[0] = False  # la persona cerró la ventana: sigue solo
+    assert ej.hacer(T("enviar_dm", **DM), nada)["ok"] is True and abiertas == [1]
+
+
+def test_agente_sin_ventana_de_sesion_no_la_da_por_abierta(pf, tmp_path):
+    assert Ejecutor(abrir_pantallas=lambda: pf, carpeta=tmp_path).sesion_abierta is False

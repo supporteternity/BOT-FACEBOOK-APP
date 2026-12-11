@@ -1260,7 +1260,13 @@ def iniciar_sesion(datos: Path | None = None, preguntar: Preguntar = input) -> i
     perfil.mkdir(parents=True, exist_ok=True)
     instalado = servicio_instalado("agente")
     if instalado:
-        parar("agente")
+        if _sistema(None) == "win32":
+            # CONTRATOS §16: solo terminarla, no desactivarla. Si la persona cierra esta ventana negra, Windows mata
+            # Python sin pasar por el `finally` y la tarea quedaba desactivada para siempre. El agente que relanza el
+            # disparador de cada minuto ve sesion_chrome.pid y no abre su Chrome mientras esta ventana siga abierta.
+            _schtasks("/End", "/TN", f"{PREFIJO_WIN}-agente")
+        else:
+            parar("agente")
         cerrar_chrome_del_bot(perfil)
         time.sleep(2)  # que Chrome suelte el perfil
     pid = datos / "sesion_chrome.pid"

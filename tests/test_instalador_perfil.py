@@ -804,3 +804,25 @@ def test_iniciar_sesion_en_mac_instala_google_chrome_si_falta(monkeypatch, datos
     monkeypatch.setattr(inst, "_abrir_chrome", lambda chrome, perfil: abiertos.append(chrome) or (_ for _ in ()).throw(RuntimeError("fin")))
     assert inst.iniciar_sesion(datos, respuestas("")) == 1  # se para en el Chrome falso: lo que importa es que llegó
     assert abiertos == [Path("/chrome")]
+
+
+def test_iniciar_sesion_en_windows_no_desactiva_la_tarea_del_agente(monkeypatch, datos, tmp_path, sistema_falso):
+    """CONTRATOS §16: si la persona cierra la ventana negra mientras entra en Facebook, Windows mata Python sin pasar
+    por el `finally`. Con la tarea del agente desactivada, nadie la volvía a lanzar. Mientras la ventana de inicio de
+    sesión está abierta, la tarea solo se termina (/End), no se desactiva."""
+    monkeypatch.setattr(inst, "_sistema", lambda s=None: s or "win32")
+    monkeypatch.setattr(inst, "ruta_chrome", lambda app=None, sistema=None: tmp_path / "Google Chrome")
+    monkeypatch.setattr(inst, "servicio_instalado", lambda n, s=None: True)
+    monkeypatch.setattr(inst, "cerrar_chrome_del_bot", lambda p, s=None: None)
+    monkeypatch.setattr(inst.subprocess, "Popen", ChromeFalso)
+    durante = []
+
+    def preguntar(_texto):  # aquí la persona podría cerrar la ventana negra: lo que haya quedado hecho, se queda
+        durante.extend(sistema_falso)
+        return ""
+
+    assert inst.iniciar_sesion(datos, preguntar) == 0
+    tarea = f"{inst.PREFIJO_WIN}-agente"
+    assert ("schtasks", "/End", "/TN", tarea) in durante  # el agente se para mientras tanto
+    assert ("schtasks", "/Change", "/TN", tarea, "/DISABLE") not in durante
+    assert ("schtasks", "/Run", "/TN", tarea) in sistema_falso  # y al acabar bien, se lanza enseguida

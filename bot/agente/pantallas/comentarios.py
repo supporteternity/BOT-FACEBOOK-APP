@@ -261,6 +261,43 @@ def _boton(ctx: Contexto, dentro, patron: str):
     return dentro.locator(sel("comentario_responder").css).filter(has_text=re.compile(patron, re.IGNORECASE))
 
 
+# ---------------------------------------------------------------- reels
+
+
+ESPERA_PANEL_MS = 3_000
+
+
+def _abrir_panel_reel(ctx: Contexto, url: str) -> None:
+    """En un reel (/reel/<id>) los comentarios no salen hasta pulsar «Comentar» (11 dic). Si ya se ven comentarios o
+    el filtro, no se pulsa nada. Pulsar «Comentar» solo abre el panel: no publica nada."""
+    if "/reel/" not in (url or ""):
+        return
+    ya = ctx.pagina.locator(f'{sel("comentario").css} a[href*="comment_id="], {sel("comentario_filtro").css}')
+    boton = ctx.pagina.locator(sel("reel_comentar").css)
+    fin = time.monotonic() + ESPERA_PANEL_MS / 1000
+    while time.monotonic() < fin:
+        if ya.count() and _visible(ya.first) and not (boton.count() and _visible(boton.first)):
+            return
+        if boton.count() and _visible(boton.first):
+            break
+        ctx.pagina.wait_for_timeout(PASO_MS)
+    if not (boton.count() and _visible(boton.first)):
+        return
+    filtro = ya.filter(has_text=re.compile(RE_FILTRO_RELEVANTES + "|" + RE_FILTRO_RECIENTES, re.IGNORECASE))
+    if filtro.count() and _visible(filtro.first):
+        return  # el panel ya está abierto
+    boton.first.click()
+    ctx.revisar()
+    ctx.aparece(ya, ESPERA_CARGA_MS)
+
+
+def _visible(loc) -> bool:
+    try:
+        return loc.is_visible()
+    except Exception:  # noqa: BLE001
+        return False
+
+
 # ---------------------------------------------------------------- leer
 
 
@@ -300,6 +337,7 @@ def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False,
         ctx.ir(url)
         if _no_disponible(ctx):
             raise NoDisponible("La publicación no está disponible")
+        _abrir_panel_reel(ctx, url)
         paginas, fin, conocido = 0, False, False
 
         def recoger(cuentan: bool = True) -> int:
@@ -370,6 +408,8 @@ def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False,
 def _abrir_comentario(ctx: Contexto, url: str, cid: str):
     """Abre el enlace del comentario y devuelve su artículo. NoDisponible si ya no está."""
     ctx.ir(url_comentario(url, cid))
+    if _indice(ctx, cid) is None and not _no_disponible(ctx):
+        _abrir_panel_reel(ctx, url)
     fin = time.monotonic() + ctx.carga_ms / 1000
     while True:
         i = _indice(ctx, cid)

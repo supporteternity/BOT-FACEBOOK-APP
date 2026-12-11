@@ -71,6 +71,7 @@ class Publicacion:
     borrada: bool = False
     cerrada: bool = False  # comentarios desactivados
     reel: bool = False
+    panel_cerrado: bool = False  # reel real (11 dic): los comentarios salen al pulsar «Comentar»
 
 
 @dataclass
@@ -413,12 +414,15 @@ if (sol) {
             return self._pagina('<div role="main"><div role="article" aria-label="Publicación"><div dir="auto">'
                                 f'Publicación {post}</div></div><p>Este comentario se eliminó.</p></div>')
         cerrada = '<p>Los comentarios están desactivados.</p>' if pub.cerrada else ""
+        panel = pub.panel_cerrado
         cuerpo = (f'<div role="main"><div role="article" aria-label="Publicación de {escape(self.nombre_cuenta)}">'
                   f'<div dir="auto">Publicación {post}</div></div>{cerrada}'
+                  + ('<div role="button" id="abrir" aria-label="Comentar" tabindex="0"><span>💬</span></div>'
+                     '<div id="zona" style="display:none">' if panel else '')
                   + ('' if foco or (self.inicial_en_html and not self.inicial_relevantes) else
                      '<div role="button" id="filtro" tabindex="0">Más relevantes</div>')
                   + '<div id="lista"></div><div role="button" id="mas" tabindex="0" style="display:none">'
-                  'Ver más comentarios</div></div>')
+                  'Ver más comentarios</div>' + ('</div>' if panel else '') + '</div>')
         script = """<script>%(gql)s
 const POST = %(post)s, CERRADA = %(cerrada)s, FOCO = %(foco)s;
 const lista = document.getElementById('lista'), mas = document.getElementById('mas');
@@ -496,6 +500,7 @@ if (filtro) filtro.onclick = () => {
   document.body.appendChild(m);
 };
 const OP_LISTA = %(op_lista)s, INICIAL = %(inicial)s, SIN_RECIENTES = %(sin_recientes)s;
+function iniciar() {
 if (FOCO) lista.appendChild(articulo(FOCO, null));
 else if (INICIAL) {
   const c = INICIAL.data.node.comment_rendering_instance.comments;
@@ -504,6 +509,10 @@ else if (INICIAL) {
   if (!%(inicial_relevantes)s) orden = 'todos';
   mas.style.display = c.page_info.has_next_page ? '' : 'none';
 } else cargar(true);
+}
+const ABRIR = document.getElementById('abrir');
+if (ABRIR) ABRIR.onclick = () => { document.getElementById('zona').style.display = ''; ABRIR.remove(); iniciar(); };
+else iniciar();
 </script>""" % {"gql": self._gql_js(), "post": json.dumps(post), "cerrada": json.dumps(pub.cerrada),  # noqa: UP031
                 "foco": json.dumps(self._nodo(c) if c else None), "op_lista": json.dumps(self.op_lista),
                 "sin_recientes": json.dumps(self.sin_recientes),

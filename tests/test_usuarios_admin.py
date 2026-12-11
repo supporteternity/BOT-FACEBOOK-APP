@@ -130,7 +130,7 @@ def test_soporte_recupera_el_acceso_escribiendo_una_contrasena_en_el_env(conn, d
 
 def test_cookie_de_antes_de_los_usuarios_pide_entrar_otra_vez(conn, dueno):
     c = nuevo_cliente()
-    c.cookies.set("panel_bot", "9999999999.abc")
+    c.cookies.set("panel_bot_fb", "9999999999.abc")
     assert c.get("/", follow_redirects=False).headers["location"] == "/entrar"
 
 

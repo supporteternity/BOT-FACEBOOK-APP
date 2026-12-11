@@ -223,11 +223,18 @@ def test_latido_del_perfil_solo_con_computadora_vinculada(conn, correos):
         conn.execute("UPDATE telemetria SET valor = ? WHERE clave = 'perfil_latido'",
                      (iso(AHORA - timedelta(minutes=20)),))
     assert alertas.revisar_latido_perfil(conn, AHORA)
-    assert not alertas.revisar_latido_perfil(conn, AHORA + timedelta(minutes=5))  # como mucho uno por hora
+    assert not alertas.revisar_latido_perfil(conn, AHORA + timedelta(minutes=5))
+    assert not alertas.revisar_latido_perfil(conn, AHORA + timedelta(hours=3))  # uno por caída (11 dic)
+    assert len(correos) == 1
     asunto, cuerpo = correos[0]
     assert "perfil no responde" in asunto and "La Página sigue igual" in cuerpo
+    with conn:  # vuelve y se cae otra vez: otro correo
+        conn.execute("UPDATE telemetria SET valor = ? WHERE clave = 'perfil_latido'", (iso(AHORA + timedelta(hours=4)),))
+    assert alertas.revisar_latido_perfil(conn, AHORA + timedelta(hours=4, minutes=16)) and len(correos) == 2
+    with conn:
+        conn.execute("UPDATE telemetria SET valor = ? WHERE clave = 'perfil_latido'", (iso(AHORA + timedelta(hours=5)),))
     config.guardar(conn, "perfil_apagado", True)
-    assert not alertas.revisar_latido_perfil(conn, AHORA + timedelta(hours=2))
+    assert not alertas.revisar_latido_perfil(conn, AHORA + timedelta(hours=7))
 
 
 def test_el_vigilante_del_panel_revisa_el_latido_del_perfil(conn, correos):

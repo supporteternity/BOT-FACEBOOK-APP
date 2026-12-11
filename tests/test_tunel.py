@@ -531,8 +531,10 @@ def test_alerta_sin_latido(datos, correo):
     _telemetria(datos, tunel_latido=iso(AHORA - timedelta(minutes=16)), tunel_url=URL1, tunel_meta_url=URL1)
     assert alertas.revisar_tunel(datos, AHORA)
     assert ASUNTO in correo[0]["Subject"] and "sin dar señales" in correo[0].get_content()
-    assert not alertas.revisar_tunel(datos, AHORA + timedelta(minutes=30))  # como mucho una vez por hora
-    assert alertas.revisar_tunel(datos, AHORA + timedelta(minutes=61))
+    assert not alertas.revisar_tunel(datos, AHORA + timedelta(minutes=30))
+    assert not alertas.revisar_tunel(datos, AHORA + timedelta(hours=5))  # uno por caída (11 dic)
+    _telemetria(datos, tunel_latido=iso(AHORA + timedelta(hours=6)))  # vuelve y se cae otra vez: otro correo
+    assert alertas.revisar_tunel(datos, AHORA + timedelta(hours=6, minutes=16)) and len(correo) == 2
 
 
 def test_alerta_sin_direccion(datos, correo):

@@ -112,8 +112,8 @@ def test_sin_latido_3_min_sin_computadora_15_min_correo_y_vuelve(conn, vps, corr
     assert correos == []
     correr(c, agente, reloj, 12 * 60)
     assert len(correos) == 1 and correos[0].asunto.endswith(computadora.ASUNTO_CAIDA)
-    correr(c, agente, reloj, 30 * 60)
-    assert len(correos) == 1  # como mucho uno por hora
+    correr(c, agente, reloj, 90 * 60)
+    assert len(correos) == 1  # uno por caída (decisión del usuario, 11 dic)
     agente.conectado = True
     correr(c, agente, reloj, 60)
     assert modo(conn) == "activo"

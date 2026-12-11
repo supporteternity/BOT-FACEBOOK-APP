@@ -40,7 +40,9 @@ def puerto() -> int:
         valor = int(_ajuste("PUBLICO_PUERTO") or config.PUBLICO_PUERTO_POR_DEFECTO)
     except ValueError:
         return config.PUBLICO_PUERTO_POR_DEFECTO
-    return valor if 0 < valor < 65536 else config.PUBLICO_PUERTO_POR_DEFECTO
+    if not 0 < valor < 65536:
+        return config.PUBLICO_PUERTO_POR_DEFECTO
+    return config.sin_puerto_de_tiktok(valor, config.PUBLICO_PUERTO_POR_DEFECTO)
 
 
 def dominio_fijo() -> str:

@@ -4,7 +4,7 @@
   (`perfil_agente`) y a `estado_bot.ultimo_latido` de la fila 2. Nunca cambia el modo: eso lo decide el proceso
   `perfil`.
 - `estado`: `sin_vincular` · `desconectada` (sin latido 3 min) · `sin_internet` · `actualizar` · `conectada`.
-- `vigilar`: sin latido 15 min → correo (`alertas.enviar_alerta`, como mucho uno por hora). Si vuelve tras más de
+- `vigilar`: sin latido 15 min → correo (`alertas.enviar_alerta`, uno por caída: decisión del usuario, 11 dic). Si vuelve tras más de
   30 min caída → correo «ya volvió».
 """
 
@@ -16,7 +16,7 @@ import re
 import sqlite3
 from datetime import datetime, timedelta
 
-from bot import config, db, redaccion
+from bot import alertas, config, db, redaccion
 from bot.freno import Alerta
 from bot.perfil import VERSION_MINIMA_AGENTE, version_tupla, vinculo
 from bot.ritmo import _fecha, iso
@@ -152,9 +152,12 @@ def vigilar(conn: sqlite3.Connection, ahora: datetime) -> bool:
             _poner(conn, CLAVE_CAIDA, iso(desde))
         if ahora - desde < ALERTA_TRAS:
             return False
+        asunto = redaccion.asunto(redaccion.TE_NECESITA, ASUNTO_CAIDA)
+        if alertas.avisado_desde(conn, f"perfil_computadora|{asunto}", desde):
+            return False  # uno por caída: ya se avisó de esta
         hace = redaccion.duracion((ahora - desde).total_seconds())
         return _alerta(conn, Alerta(
-            "perfil_computadora", redaccion.asunto(redaccion.TE_NECESITA, ASUNTO_CAIDA),
+            "perfil_computadora", asunto,
             f"La computadora del perfil lleva {hace} sin dar señales. Mientras tanto el perfil no atiende comentarios "
             "ni lee los chats. La Página sigue con normalidad.\n\n"
             "Qué hay que hacer: comprueba que la computadora del bot está encendida y con internet. Si lo está, "

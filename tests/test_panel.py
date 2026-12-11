@@ -58,7 +58,7 @@ def test_contrasena_con_enie_o_tildes_deja_volver_a_entrar(conn):
 def test_cookie_rara_no_da_error_y_pide_entrar(conn):
     (config.carpeta_datos() / ".env").write_text(f"PANEL_CONTRASENA={CONTRASENA}\n", encoding="utf-8")
     c = TestClient(crear_app(), base_url="http://127.0.0.1")
-    r = c.get("/", headers={"Cookie": "panel_bot=ñandú".encode()}, follow_redirects=False)  # bytes, como un navegador
+    r = c.get("/", headers={"Cookie": "panel_bot_fb=ñandú".encode()}, follow_redirects=False)  # bytes, como un navegador
     assert r.status_code == 303 and r.headers["location"] == "/entrar"
 
 
@@ -484,13 +484,13 @@ def test_la_cookie_no_se_puede_alargar_ni_copiar_de_la_version_anterior(cliente)
     import hashlib
     import hmac
 
-    valor = cliente.cookies.get("panel_bot")
+    valor = cliente.cookies.get("panel_bot_fb")
     expira, _, firma = valor.partition(".")
-    cliente.cookies.set("panel_bot", f"{int(expira) + 365 * 86400}.{firma}")  # «caduca dentro de un año»
+    cliente.cookies.set("panel_bot_fb", f"{int(expira) + 365 * 86400}.{firma}")  # «caduca dentro de un año»
     assert cliente.get("/", follow_redirects=False).status_code == 303
     # La cookie de antes (siempre la misma, sacada de la contraseña) ya no vale.
     vieja = hmac.new(CONTRASENA.encode(), b"panel-bot-tiktok", hashlib.sha256).hexdigest()
-    cliente.cookies.set("panel_bot", vieja)
+    cliente.cookies.set("panel_bot_fb", vieja)
     assert cliente.get("/", follow_redirects=False).status_code == 303
 
 

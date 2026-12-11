@@ -346,6 +346,19 @@ CLAVES_SECRETAS = ("SMTP_HOST", "SMTP_PUERTO", "SMTP_USUARIO", "SMTP_CONTRASENA"
 GRAPH_VERSION_POR_DEFECTO = "v27.0"
 PANEL_HOST_POR_DEFECTO, PANEL_PUERTO_POR_DEFECTO = "127.0.0.1", 8766
 PUBLICO_PUERTO_POR_DEFECTO = 8767  # la puerta pública (webhook y páginas legales), solo para el túnel
+# 11 dic: el panel del bot de TikTok, en la misma computadora (BOT-TIKTOK-APP, fijo). En Windows dos programas pueden
+# escuchar en el mismo puerto sin error y las visitas se reparten entre los dos paneles: aquí nunca se usa.
+PUERTOS_TIKTOK = frozenset({8765})
+
+
+def sin_puerto_de_tiktok(puerto: int, por_defecto: int) -> int:
+    """`puerto`, salvo que sea uno del bot de TikTok: entonces `por_defecto` (y queda en el log)."""
+    if puerto in PUERTOS_TIKTOK:
+        import logging
+
+        logging.getLogger("bot").warning("El puerto %d es del bot de TikTok: se usa el %d", puerto, por_defecto)
+        return por_defecto
+    return puerto
 # CENTRAL_URL / CENTRAL_CLAVE / INSTALACION_ID (29 nov, PLAN-PANEL-ADMIN A4): servidor central de soporte, la clave que
 # dio al conectar esta instalación y el identificador de la instalación. Los pone el panel (Administración › Salud).
 # PANEL_CONTRASENA y SOPORTE_CLAVE: solo el resumen (pbkdf2), nunca la clave (auditoría 26 nov, hallazgo 19; una

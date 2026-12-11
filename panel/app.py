@@ -55,7 +55,9 @@ plantillas = Jinja2Templates(directory=str(AQUI / "plantillas"))
 # «?v=…» en los enlaces a estilo.css y panel.js: cambia cuando cambian los archivos, así el navegador
 # no se queda con una versión vieja guardada tras una actualización.
 plantillas.env.globals["version_estaticos"] = str(max(int(f.stat().st_mtime) for f in (AQUI / "estaticos").rglob("*.*")))
-COOKIE = "panel_bot"
+# 11 dic: no puede llamarse como la del panel de TikTok («panel_bot»). Los dos corren en 127.0.0.1 y las cookies
+# no distinguen puertos: entrar aquí echaba del panel de TikTok (CONTRATOS §«Panel»).
+COOKIE = "panel_bot_fb"
 HOST, PUERTO = config.PANEL_HOST_POR_DEFECTO, config.PANEL_PUERTO_POR_DEFECTO
 # Auditoría 26 nov (hallazgos 10 y 13). El panel solo atiende peticiones dirigidas a su dominio (PANEL_DOMINIO) o a
 # este ordenador por su nombre local: una web que haga que su dominio apunte aquí («DNS rebinding»), o quien llegue
@@ -2300,7 +2302,7 @@ def direccion() -> tuple[str, int]:
         puerto = int(_ajuste_web("PANEL_PUERTO") or PUERTO)
     except ValueError:
         puerto = PUERTO
-    return host, puerto
+    return host, config.sin_puerto_de_tiktok(puerto, PUERTO)
 
 
 def arrancar(host: str | None = None, puerto: int | None = None) -> None:

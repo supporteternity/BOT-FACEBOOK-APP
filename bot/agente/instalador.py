@@ -82,7 +82,7 @@ SERVICIOS_SERVIDOR = ("web", "trabajar", "perfil", "tunel", "copia")
 SERVICIOS_TODO = ("web", "trabajar", "perfil", "tunel", "agente", "despierto", "copia")
 SERVICIOS_CON_PYTHON_BOT = ("web", "trabajar", "perfil", "tunel", "agente")  # `python -m bot <nombre>`
 URL_PANEL_LOCAL = "http://127.0.0.1:8766"
-ESPERA_PANEL_S = 120  # la primera vez «web» crea la base: puede tardar un poco
+ESPERA_PANEL_S = 300  # la primera vez «web» crea la base: puede tardar un poco
 HORA_COPIA = (3, 30)  # copia diaria de bot.db a las 3:30 (hora de la computadora)
 DIAS_COPIAS = 14
 VAR_DATOS_SERVIDOR = "BOT_FB_DATOS"  # la de bot/config.py
@@ -1147,7 +1147,12 @@ def cerrar_chrome_del_bot(perfil: Path, sistema: str | None = None) -> None:
 
 def _cerrar_con_cuidado(proc: subprocess.Popen) -> None:
     if proc.poll() is None:
-        proc.terminate()  # cierre normal: Chrome guarda las cookies antes de salir
+        if sys.platform == "win32":
+            # En Windows `terminate()` es TerminateProcess: mata a Chrome de golpe y la sesión recién iniciada puede
+            # perderse sin guardar. `taskkill` sin /F es como pulsar la X: Chrome guarda las cookies y sale.
+            subprocess.run(["taskkill", "/PID", str(proc.pid)], capture_output=True, check=False, **sin_ventana())
+        else:
+            proc.terminate()  # cierre normal: Chrome guarda las cookies antes de salir
         try:
             proc.wait(timeout=20)
         except subprocess.TimeoutExpired:
@@ -1196,7 +1201,9 @@ def _abrir_chrome(chrome: Path, perfil: Path, espera_pid_s: float = 30):
     """En Mac, por macOS (`open -n -a`): así el «responsable» del proceso es Chrome y no la Terminal, y macOS le
     pide a Chrome el permiso de Bluetooth. Sin él, el QR de Facebook (passkey del celular, que conecta por
     Bluetooth) salía pero el celular nunca conectaba (5 dic). El pid se lee del `SingletonLock` del perfil."""
-    orden = [f"--user-data-dir={perfil}", *ARGS_PERFIL, URL_FACEBOOK]
+    # Windows: un Chrome corriente, sin las banderas del llavero de Mac (Facebook no dejaba entrar con el QR).
+    orden = [f"--user-data-dir={perfil}", *(["--no-first-run", "--no-default-browser-check"] if sys.platform == "win32"
+                                            else ARGS_PERFIL), URL_FACEBOOK]
     app = next((p for p in chrome.parents if p.suffix == ".app"), None)
     if sys.platform != "darwin" or app is None:
         return subprocess.Popen([str(chrome), *orden], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1511,13 +1518,10 @@ def _instalar_todo(preguntar: Preguntar, enviar: Enviar, sistema: str, bajar: Ba
         return 1
     print("6/8 Creando los accesos directos en el Escritorio…")
     accesos_directos(app, URL_PANEL_LOCAL, sistema)
-    print("7/8 Entrar en Facebook con tu cuenta. Si quieres que el bot conteste como tu Página, cambia a la Página "
-          "dentro de esa ventana antes de cerrarla…")
-    if _respuesta_si(preguntar("    ¿Abrir ahora la ventana para entrar en Facebook? (S/n) ") or "s"):
-        iniciar_sesion(datos, preguntar)
-    else:
-        print(f"    Más tarde: doble clic en «{ACCESO_SESION}» en el Escritorio.")
-    print("8/8 Registrando el arranque automático de todo el bot…")
+    # 11 dic: el arranque automático va ANTES de entrar en Facebook. Antes iba después, y si la persona cerraba el
+    # instalador en ese paso (o el Chrome de inicio de sesión no se cerraba), solo quedaba el panel: sin Página, sin
+    # perfil y sin agente, y nadie detectaba la cuenta. `iniciar_sesion` ya para el agente y lo vuelve a arrancar.
+    print("7/8 Registrando el arranque automático de todo el bot…")
     if anterior:
         # Reinstalación: lo de la versión de antes se para justo ahora, no antes (revisión independiente, D5). Si la
         # vinculación fallaba o la persona cerraba la ventana entre medias, el bot se quedaba parado (en Windows,
@@ -1532,6 +1536,12 @@ def _instalar_todo(preguntar: Preguntar, enviar: Enviar, sistema: str, bajar: Ba
     # Como «anterior», solo una versión a la que se pueda volver en modo «todo» (D4).
     volver = Path(anterior) if anterior and soporta_modo_todo(Path(anterior)) else None
     guardar_versiones(datos, app, volver)
+    print("8/8 Entrar en Facebook con tu cuenta. Si quieres que el bot conteste como tu Página, cambia a la Página "
+          "dentro de esa ventana antes de cerrarla…")
+    if _respuesta_si(preguntar("    ¿Abrir ahora la ventana para entrar en Facebook? (S/n) ") or "s"):
+        iniciar_sesion(datos, preguntar)
+    else:
+        print(f"    Más tarde: doble clic en «{ACCESO_SESION}» en el Escritorio.")
     print("\nListo. Todo el bot (panel, Página y perfil) trabaja en esta computadora y arranca solo al encenderla.")
     print(f"Abro el panel en el navegador: {URL_PANEL_LOCAL}")
     print(f"Más tarde: doble clic en «{ACCESO_PANEL}» en el Escritorio.")

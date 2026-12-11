@@ -94,7 +94,6 @@ INTENTOS_DM_SEGUIDOS = 3  # DM con error temporal: como mucho 3 intentos, uno po
 REINTENTO_DM = timedelta(minutes=1)
 REPROBAR_PARADA = timedelta(minutes=15)  # token o permisos: se prueba otra vez solo
 RECORDAR_PARADA = timedelta(hours=24)  # correo de la parada: uno al pararse y un recordatorio al día
-AVISO_CAIDA_CADA = timedelta(hours=1)  # «Meta no responde»: como mucho un correo por hora (sin pausa)
 ATENCION_CADA = timedelta(minutes=15)  # correo de «personas que necesitan atención»: agrupado
 # Modo desborde (CONTRATOS §5, decisión del usuario 1 dic): sin hueco para el DM, respuesta pública que pide escribir
 # por Messenger. Ritmo propio: `tope_diario_desborde` en 24 h y al menos SEPARACION_DESBORDE entre una y otra.
@@ -399,10 +398,12 @@ def revisar_cortacircuitos(conn: sqlite3.Connection, ahora: datetime, canal: Can
     desde la última vez que saltó."""
     if circuito_abierto(conn, ahora, canal):
         return False
-    if canal.sigue_solo and (ultima := _ultima_caida(conn, canal)) and ahora - _fecha(ultima) < AVISO_CAIDA_CADA:
-        return False  # §12: ya se avisó hace menos de una hora
     desde = _ultima_caida(conn, canal) or ""
     marcas = ",".join("?" * len(TIPOS_LLAMADA))
+    if canal.sigue_solo and desde and not conn.execute(
+            f"SELECT 1 FROM acciones WHERE plataforma = ? AND tipo IN ({marcas}) AND hecho_en > ? "
+            "AND resultado NOT IN ('temporal', 'simulado') LIMIT 1", (canal.plataforma, *TIPOS_LLAMADA, desde)).fetchone():
+        return False  # un aviso por caída (usuario, 11 dic): desde el último, nada ha vuelto a salir bien
     filas = conn.execute(f"SELECT comentario_id, resultado FROM acciones WHERE plataforma = ? AND tipo IN ({marcas}) "
                          "AND hecho_en > ? AND resultado != 'simulado' ORDER BY id DESC LIMIT 100",
                          (canal.plataforma, *TIPOS_LLAMADA, desde)).fetchall()

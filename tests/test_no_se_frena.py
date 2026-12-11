@@ -226,6 +226,36 @@ def test_racha_de_errores_avisa_como_mucho_una_vez_por_hora_y_no_para(base, fals
     assert sum("Meta no responde" in a for a, _ in correos) == 1
 
 
+def _acciones(conn, canal, resultado, ids, momento):
+    with conn:
+        for i in ids:
+            conn.execute("INSERT INTO acciones (tipo, comentario_id, resultado, hecho_en, plataforma) "
+                         "VALUES ('dm', ?, ?, ?, ?)", (i, resultado, iso(momento), canal.plataforma))
+
+
+@pytest.mark.parametrize("canal", [CANAL_PAGINA, PERFIL])
+def test_no_responde_un_solo_correo_por_caida(base, correos, canal):
+    """Decisión del usuario, 11 dic: «Meta no responde» (y «El perfil no responde») salía cada hora mientras durara
+    la caída. Ahora, uno por caída: no se repite hasta que algo vuelve a salir bien y se cae otra vez."""
+    quien = "Meta no responde" if canal is CANAL_PAGINA else "El perfil no responde"
+    momento = AHORA
+    _acciones(base, canal, "temporal", [f"a{i}" for i in range(5)], momento)
+    procesar.revisar_cortacircuitos(base, momento, canal)
+    for horas in (1, 2, 5):  # la caída sigue: más errores, ningún correo más
+        momento = AHORA + timedelta(hours=horas, minutes=1)
+        _acciones(base, canal, "temporal", [f"b{horas}{i}" for i in range(5)], momento)
+        procesar.revisar_cortacircuitos(base, momento, canal)
+    assert sum(quien in a for a, _ in correos) == 1
+    assert len(eventos(base, canal.ev_caida)) == 1
+    # Algo sale bien (vuelve) y se cae otra vez: otra caída, otro correo.
+    momento += MINUTO
+    _acciones(base, canal, "ok", ["ok1"], momento)
+    momento += MINUTO
+    _acciones(base, canal, "temporal", [f"c{i}" for i in range(5)], momento)
+    procesar.revisar_cortacircuitos(base, momento, canal)
+    assert sum(quien in a for a, _ in correos) == 2
+
+
 # ---------------------------------------------------------------- 4. error raro de Meta
 
 

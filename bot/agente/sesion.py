@@ -39,9 +39,16 @@ ARG_PUERTO = "--remote-debugging-port=0"  # 0 = un puerto libre cualquiera, solo
 ESPERA_LISTA_S = 2
 
 
+ARGS_WINDOWS = ["--no-first-run", "--no-default-browser-check"]
+
+
 def _orden(chrome: Path, perfil: Path) -> list[str]:
     from bot.agente.navegador import ARGS_PERFIL
 
+    if sys.platform == "win32":
+        # Windows: un Chrome corriente, sin puerto de depuración ni banderas del llavero de Mac. Con ellas Facebook
+        # no dejaba entrar con el QR (passkey del celular). Las pestañas no se pueden contar: se vigila el proceso.
+        return [str(chrome), f"--user-data-dir={perfil}", *ARGS_WINDOWS, URL_INICIO_SESION]
     return [str(chrome), f"--user-data-dir={perfil}", *ARGS_PERFIL, ARG_PUERTO, URL_INICIO_SESION]
 
 
@@ -123,8 +130,7 @@ def _pid_vivo(pid: int) -> bool:
     import os
 
     if sys.platform.startswith("win"):
-        r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True, **sin_ventana(), check=False)
-        return str(pid) in r.stdout
+        return _chrome_nuestro_windows(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -132,6 +138,23 @@ def _pid_vivo(pid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def _chrome_nuestro_windows(pid: int) -> bool:
+    """Windows: ¿el pid es el Chrome de inicio de sesión de ESTE bot? (11 dic) Windows reutiliza los pid enseguida y
+    el bot de TikTok abre y cierra Chromes todo el rato: con solo «¿existe el pid?», un Chrome de TikTok podía heredar
+    el pid viejo. El agente creía la ventana abierta (no trabajaba) y «Ya entré» cerraba el Chrome de TikTok. Se mira
+    que su línea de órdenes lleve nuestro perfil. Si no se puede preguntar (PowerShell falla), basta con que exista."""
+    from bot.agente import navegador
+
+    r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                        f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"],
+                       capture_output=True, text=True, errors="replace", **sin_ventana(), check=False)
+    if r.returncode == 0:
+        return f"--user-data-dir={navegador.carpeta_perfil()}".lower() in (r.stdout or "").lower()
+    r = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True,
+                       **sin_ventana(), check=False)
+    return str(pid) in r.stdout
 
 
 def _lista_cdp(puerto: int) -> list:
@@ -172,6 +195,7 @@ def ventana_abierta(lista=_lista_cdp) -> bool:
     except (OSError, ValueError):
         return False
     if not _pid_vivo(pid):
+        archivo_pid().unlink(missing_ok=True)  # 11 dic: un pid viejo no se guarda (Windows lo reutiliza)
         return False
     if pestanas_abiertas(lista) == 0:
         log.info("La ventana de inicio de sesión ya no tiene pestañas: se da por cerrada")
@@ -212,6 +236,10 @@ def cerrar_ventana(espera_s: float = 20) -> bool:
     limite = time.monotonic() + espera_s
     while time.monotonic() < limite and _pid_vivo(pid):
         time.sleep(0.5)
+    if sys.platform.startswith("win") and _pid_vivo(pid):
+        # 11 dic: si no se cerró, se fuerza (como hace el instalador). Abierto, se queda con el perfil y el agente no
+        # puede abrir su Chrome ni comprobar la sesión: el perfil no detectaba la cuenta ni empezaba a trabajar.
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, **sin_ventana(), check=False)
     archivo_pid().unlink(missing_ok=True)
     return True
 

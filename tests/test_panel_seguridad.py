@@ -121,7 +121,7 @@ def test_en_local_sigue_valiendo_http(entorno):
 
 
 def _cookie(r) -> str:
-    return next(v for k, v in r.headers.multi_items() if k == "set-cookie" and v.startswith("panel_bot="))
+    return next(v for k, v in r.headers.multi_items() if k == "set-cookie" and v.startswith("panel_bot_fb="))
 
 
 def test_cookie_secure_con_panel_https(entorno):
@@ -302,3 +302,22 @@ def test_sin_https_no_hay_hsts(entorno):
 def test_estaticos_se_pueden_guardar_en_cache(entorno):
     r = cliente_dominio().get("/estaticos/estilo.css")
     assert r.status_code == 200 and r.headers.get("cache-control") != "no-store"
+
+
+# ---------------------------------------------------------------- convivencia con el panel de TikTok
+
+
+COOKIES_TIKTOK = {"panel_bot", "panel_bot_tras_entrar"}  # ../BOT TIK TOK/BOT-TIKTOK-APP/panel/app.py
+
+
+def test_entrar_y_salir_no_tocan_la_sesion_del_panel_de_tiktok(entorno):
+    """11 dic: los dos paneles corren en 127.0.0.1 y las cookies no distinguen puertos. Con el mismo nombre
+    (`panel_bot`), entrar al panel de Facebook echaba del de TikTok, y «Salir» también."""
+    c = TestClient(crear_app(), base_url="http://127.0.0.1:8766")
+    c.cookies.set("panel_bot", "sesion-del-panel-de-tiktok")
+    puestas = [v.split("=", 1)[0] for k, v in entrar(c).headers.multi_items() if k == "set-cookie"]
+    puestas += [v.split("=", 1)[0] for k, v in c.post("/salir", follow_redirects=False).headers.multi_items()
+                if k == "set-cookie"]
+    assert "panel_bot_fb" in puestas
+    assert not COOKIES_TIKTOK & set(puestas)
+    assert not COOKIES_TIKTOK & {panel_app.COOKIE, panel_app.COOKIE_CANAL}

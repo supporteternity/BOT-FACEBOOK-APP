@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from bot import __version__, config, db
@@ -25,7 +26,33 @@ def direccion_web() -> tuple[str, int]:
     secretos = config.cargar_secretos()
     host = os.environ.get("PANEL_HOST") or secretos.get("PANEL_HOST") or config.PANEL_HOST_POR_DEFECTO
     puerto = os.environ.get("PANEL_PUERTO") or secretos.get("PANEL_PUERTO") or str(config.PANEL_PUERTO_POR_DEFECTO)
-    return host, int(puerto)
+    return host, config.sin_puerto_de_tiktok(int(puerto), config.PANEL_PUERTO_POR_DEFECTO)
+
+
+def asegurar_salida(orden: str) -> bool:
+    """Windows: el Programador de tareas arranca el bot con pythonw.exe, que NO tiene consola: `sys.stdout` y
+    `sys.stderr` son None. uvicorn (el panel) llama a `sys.stdout.isatty()` al configurar sus logs y se caía justo
+    al arrancar, sin dejar ni un error (8 dic, instalación en Windows: el panel no respondía bajo la tarea y sí a
+    mano). Sin consola, la salida y los errores van a `<datos>/logs/<orden>.errores.log`. Devuelve True si cambió."""
+    if sys.stdout is not None and sys.stderr is not None and sys.stdin is not None:
+        return False
+    if orden == "agente":
+        from bot.agente import carpeta_datos as carpeta
+    else:
+        carpeta = config.carpeta_datos
+    try:
+        logs = carpeta(crear=True) / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        archivo = open(logs / f"{orden}.errores.log", "a", encoding="utf-8", errors="replace", buffering=1)  # noqa: SIM115
+    except OSError:
+        archivo = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115 — al menos que nada falle por no tener salida
+    if sys.stdout is None:
+        sys.stdout = archivo
+    if sys.stderr is None:
+        sys.stderr = archivo
+    if sys.stdin is None:
+        sys.stdin = open(os.devnull, encoding="utf-8")  # noqa: SIM115
+    return True
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -41,6 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("agente", help="Arranca el agente del perfil (en la computadora del cliente, con Chrome)")
     sub.add_parser("tunel", help="Abre la puerta pública (http://127.0.0.1:8767) y el túnel de Cloudflare hacia ella")
     args = parser.parse_args(argv)
+    asegurar_salida(args.orden)
 
     if args.orden == "agente":
         from bot.agente.bucle import main as agente

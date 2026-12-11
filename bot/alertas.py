@@ -3,6 +3,8 @@
 - enviar_alerta: frenos y "necesita a una persona". La misma alerta no se repite antes de 1 h.
 - revisar_cola: cola > `cola_alerta` (máx. 1 email cada 12 h).
 - revisar_latido: el proceso «trabajar» no da señales hace > 15 min (lo llama el panel).
+  Los avisos de caída (latido, latido del perfil, túnel y computadora del perfil) mandan UN correo por caída
+  (decisión del usuario, 11 dic): antes, uno cada hora mientras durara (40 en 19 h). Ver `avisado_desde`.
 - revisar_resumen: resumen diario a las 09:00 de Utah, una vez al día (lo llama el panel).
 - revisar_fallos_repetidos: el MISMO fallo 5 veces en 24 h → aviso a soporte.
 - revisar_latido_perfil: con el perfil en uso (computadora vinculada), el proceso «perfil» del VPS no da señales hace
@@ -218,6 +220,13 @@ def _ultima(conn: sqlite3.Connection, clave: str) -> datetime | None:
     return _fecha(fila[0]) if fila and fila[0] else None
 
 
+def avisado_desde(conn: sqlite3.Connection, clave: str, desde: datetime) -> bool:
+    """¿Ya salió un correo de esta clave en la caída que empezó en `desde` (el último latido)? Un correo por caída
+    (decisión del usuario, 11 dic): no se repite hasta que vuelve y se cae otra vez. Solo cuenta el que salió."""
+    ultima = _ultima(conn, clave)
+    return ultima is not None and ultima >= desde
+
+
 def correo_arreglado(conn: sqlite3.Connection, ahora: datetime) -> None:
     """Se guardó en el panel un correo nuevo que ya pasó la prueba: las esperas por fallos anteriores se acaban."""
     with conn:
@@ -366,8 +375,9 @@ def revisar_latido(conn: sqlite3.Connection, ahora: datetime) -> bool:
     # Apagado desde el panel no.
     if e is None or e["modo"] == "apagado" or config.leer(conn, "apagado"):
         return False
-    hace = ahora - _fecha(e["ultimo_latido"])
-    if hace <= LATIDO_MAX:
+    desde = _fecha(e["ultimo_latido"])
+    hace = ahora - desde
+    if hace <= LATIDO_MAX or avisado_desde(conn, "sin_actividad", desde):
         return False
     return _enviar_registrado(
         conn, "sin_actividad", "alerta_email",
@@ -375,7 +385,7 @@ def revisar_latido(conn: sqlite3.Connection, ahora: datetime) -> bool:
         f"El bot lleva {redaccion.duracion(hace.total_seconds())} sin dar señales de vida, así que no está atendiendo comentarios.\n\n"
         "Qué tienes que hacer: reenvía este correo a soporte. Los comentarios no se pierden: esperan en la cola y el "
         "bot los atiende cuando vuelva.",
-        ahora, no_antes_de=REPETIR_TRAS)
+        ahora)
 
 
 def _latido_perfil(conn: sqlite3.Connection) -> datetime | None:
@@ -397,7 +407,7 @@ def revisar_latido_perfil(conn: sqlite3.Connection, ahora: datetime) -> bool:
     if desde is None:
         return False
     hace = ahora - desde
-    if hace <= LATIDO_MAX:
+    if hace <= LATIDO_MAX or avisado_desde(conn, "sin_actividad_perfil", desde):
         return False
     return _enviar_registrado(
         conn, "sin_actividad_perfil", "alerta_email",
@@ -407,7 +417,7 @@ def revisar_latido_perfil(conn: sqlite3.Connection, ahora: datetime) -> bool:
         "sin dar señales de vida, así que el perfil no está atendiendo comentarios. La Página sigue igual.\n\n"
         "Qué tienes que hacer: reenvía este correo a soporte. Los comentarios no se pierden: el bot los lee cuando "
         "vuelva.",
-        ahora, no_antes_de=REPETIR_TRAS)
+        ahora)
 
 
 def _momento_telemetria(estado: dict, clave_: str) -> datetime | None:
@@ -418,7 +428,7 @@ def _momento_telemetria(estado: dict, clave_: str) -> datetime | None:
 
 
 def revisar_tunel(conn: sqlite3.Connection, ahora: datetime) -> bool:
-    """«La Página no recibe comentarios: el túnel no funciona» (como mucho una vez por hora). Solo si el servicio del
+    """«La Página no recibe comentarios: el túnel no funciona» (un correo por caída). Solo si el servicio del
     túnel se usa (hay `tunel_latido`) y la Página está conectada. Salta si el túnel lleva > 15 min sin latido, sin
     dirección, o con una dirección nueva que Meta aún no tiene (> 15 min desde el primer intento con META_APP_ID)."""
     from bot import tunel
@@ -427,13 +437,14 @@ def revisar_tunel(conn: sqlite3.Connection, ahora: datetime) -> bool:
     latido = _momento_telemetria(estado, tunel.LATIDO)
     if latido is None or not tunel.pagina_conectada() or config.leer(conn, "apagado"):
         return False
-    motivo = None
+    motivo, inicio = None, latido  # inicio: desde cuándo dura esta caída (un correo por caída)
     if ahora - latido > LATIDO_MAX:
         motivo = (f"El servicio del túnel lleva {redaccion.duracion((ahora - latido).total_seconds())} sin dar "
                   "señales de vida.")
     elif not estado.get(tunel.URL):
         desde = _momento_telemetria(estado, tunel.SIN_URL_DESDE)
         if desde and ahora - desde > LATIDO_MAX:
+            inicio = desde
             motivo = (f"El túnel lleva {redaccion.duracion((ahora - desde).total_seconds())} sin dirección de internet."
                       + (f" Motivo: {estado[tunel.AVISO]}" if estado.get(tunel.AVISO) else ""))
     elif estado.get(tunel.META_URL) != estado[tunel.URL] and config.cargar_secretos().get("META_APP_ID"):
@@ -441,10 +452,11 @@ def revisar_tunel(conn: sqlite3.Connection, ahora: datetime) -> bool:
         # después, saltaría enseguida una alerta falsa).
         desde = _momento_telemetria(estado, tunel.META_DESDE)
         if desde and ahora - desde > LATIDO_MAX:
+            inicio = desde
             motivo = (f"Meta todavía no tiene la dirección nueva del túnel ({estado[tunel.URL]}/webhook) desde hace "
                       f"{redaccion.duracion((ahora - desde).total_seconds())}."
                       + (f" Último error: {estado[tunel.META_ERROR]}" if estado.get(tunel.META_ERROR) else ""))
-    if motivo is None:
+    if motivo is None or avisado_desde(conn, "tunel_caido", inicio):
         return False
     return _enviar_registrado(
         conn, "tunel_caido", "alerta_email",
@@ -454,7 +466,7 @@ def revisar_tunel(conn: sqlite3.Connection, ahora: datetime) -> bool:
         "volver el túnel).\n\n"
         "Qué tienes que hacer: comprueba que la computadora del bot está encendida y con internet. Si sigue igual, "
         "reenvía este correo a soporte.",
-        ahora, no_antes_de=REPETIR_TRAS)
+        ahora)
 
 
 # ---------------------------------------------------------------- resumen diario

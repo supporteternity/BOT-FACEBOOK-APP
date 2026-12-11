@@ -522,7 +522,9 @@ def test_instalar_todo_en_mac(instalacion, sistema_falso, datos, servidor, capsy
     preguntar = respuestas("", "s")
     assert inst.instalar(preguntar, enviar, "darwin", bajar_falso(tgz_con("cloudflared", MACHO))) == 0
     resto = ("trabajar", "perfil", "tunel", "agente", "despierto", "copia")
-    assert instalacion == [("registrar", inst.APP, ("web",)), ("sesion",), ("registrar", inst.APP, resto)]
+    # 11 dic: todo registrado ANTES de entrar en Facebook. Si la persona cierra el instalador en ese paso (o Chrome
+    # no se cierra), el bot ya está completo: antes se quedaba solo el panel, sin Página ni perfil.
+    assert instalacion == [("registrar", inst.APP, ("web",)), ("registrar", inst.APP, resto), ("sesion",)]
     assert inst.leer_modo(datos) == {"modo": "todo", "datos_servidor": str(servidor)}
     assert inst.leer_vinculo(datos)[0] == "http://127.0.0.1:8766"
     assert (servidor / "bin" / "cloudflared").is_file()
@@ -544,6 +546,20 @@ def test_instalar_todo_en_windows_sin_abrir_facebook(instalacion, datos, servido
     acceso = Path(os.environ["HOME"]) / "Desktop" / "Panel del bot de Facebook.url"
     assert "URL=http://127.0.0.1:8766" in acceso.read_text(encoding="utf-8")
     assert (servidor / "bin" / "cloudflared.exe").is_file()
+
+
+def test_instalar_todo_cerrado_al_entrar_en_facebook_deja_el_bot_completo(monkeypatch, instalacion, datos,
+                                                                          servidor):
+    """11 dic (Windows del cliente: solo el panel funcionaba). Si el paso de Facebook no vuelve (la persona cierra
+    el instalador, Chrome no se cierra…), todo lo demás ya está registrado."""
+    def cerrado(datos, preguntar=None):
+        raise KeyboardInterrupt  # la ventana del instalador se cierra aquí
+
+    monkeypatch.setattr(inst, "iniciar_sesion", cerrado)
+    with pytest.raises(KeyboardInterrupt):
+        inst.instalar(respuestas("1", "s"), panel_local(), "win32", bajar_falso(EXE))
+    registrados = {n for h in instalacion if h[0] == "registrar" for n in h[2]}
+    assert {"web", "trabajar", "perfil", "tunel", "agente"} <= registrados
 
 
 def test_instalar_todo_sin_internet_para_cloudflared_sigue(instalacion, datos, servidor, capsys):
@@ -578,14 +594,14 @@ def test_reinstalar_todo_para_lo_de_antes_y_no_rehace_el_vinculo(instalacion, da
     enviar = panel_local()
     assert inst.instalar(respuestas("", "", "n"), enviar, "darwin", sin_internet) == 0
     resto = ("trabajar", "perfil", "tunel", "agente", "despierto", "copia")
-    # D5: lo de antes se para justo antes de registrar el resto (paso 8), no en el paso 4.
+    # D5: lo de antes se para justo antes de registrar el resto (paso 7), no en el paso 4.
     assert instalacion[-7:] == [("parar", n) for n in resto] + [("registrar", inst.APP, resto)]
     assert instalacion[0] == ("registrar", inst.APP, ("web",))
     assert enviar.enviados == [] and inst.leer_vinculo(datos) == antes
 
 
 def test_reinstalar_todo_cortada_a_medias_no_deja_el_bot_parado(instalacion, datos, servidor, capsys):
-    """D5: si la vinculación falla (o la persona cierra la ventana antes del paso 8), nada de lo de antes se ha
+    """D5: si la vinculación falla (o la persona cierra la ventana antes del paso 7), nada de lo de antes se ha
     parado: el bot sigue trabajando con la versión que tenía."""
     assert inst.instalar(respuestas("", "n"), panel_local(), "darwin", sin_internet) == 0
     inst.borrar_vinculo(datos)

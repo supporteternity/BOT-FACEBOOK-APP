@@ -142,6 +142,38 @@ def test_bot_sin_actividad(conn, correo):
     assert correo[0]["Subject"].startswith("🔴 Bot de Facebook · No responde desde hace")
 
 
+def test_sin_actividad_un_solo_correo_por_caida(conn, correo):
+    """Decisión del usuario, 11 dic: antes salía un correo cada hora mientras durara la caída (40 en 19 h)."""
+    with conn:
+        conn.execute("UPDATE estado_bot SET modo='activo', ultimo_latido=?", (iso(AHORA - timedelta(minutes=16)),))
+    assert alertas.revisar_latido(conn, AHORA)
+    for horas in (1, 2, 19):
+        assert not alertas.revisar_latido(conn, AHORA + timedelta(hours=horas, minutes=1))
+    assert len(correo) == 1
+    # Vuelve a dar señales y se cae otra vez: es otra caída, otro correo.
+    with conn:
+        conn.execute("UPDATE estado_bot SET ultimo_latido=?", (iso(AHORA + timedelta(hours=20)),))
+    assert not alertas.revisar_latido(conn, AHORA + timedelta(hours=20, minutes=5))
+    assert alertas.revisar_latido(conn, AHORA + timedelta(hours=20, minutes=16))
+    assert len(correo) == 2
+
+
+def test_sin_actividad_si_el_correo_falla_se_reintenta(conn, correo, monkeypatch):
+    """Solo cuenta el correo que salió: si falló, la caída sigue sin avisar."""
+    with conn:
+        conn.execute("UPDATE estado_bot SET modo='activo', ultimo_latido=?", (iso(AHORA - timedelta(minutes=16)),))
+
+    enviar = alertas._enviar
+
+    def caido(*a, **k):
+        raise OSError("sin internet")
+    monkeypatch.setattr(alertas, "_enviar", caido)
+    assert not alertas.revisar_latido(conn, AHORA)
+    monkeypatch.setattr(alertas, "_enviar", enviar)  # vuelve internet
+    assert alertas.revisar_latido(conn, AHORA + alertas.ESPERA_TRAS_FALLO + timedelta(minutes=1))
+    assert len(correo) == 1
+
+
 def test_sin_actividad_no_avisa_si_lo_apagaron_desde_el_panel(conn, correo):
     with conn:
         conn.execute("UPDATE estado_bot SET modo='apagado', ultimo_latido=?", (iso(AHORA - timedelta(hours=8)),))

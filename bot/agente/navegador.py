@@ -172,6 +172,7 @@ class Navegador:
                 viewport=None,  # tamaño de ventana normal de Chrome
                 args=[*ARGS_CHROME, *self.args_extra],
                 ignore_default_args=list(SIN_ARGS_DE_FABRICA),
+                chromium_sandbox=True,  # si no, Playwright pone --no-sandbox (barra amarilla en Chrome, 11 dic)
             )
         except ErrorPlaywright as e:
             self._pw.stop()

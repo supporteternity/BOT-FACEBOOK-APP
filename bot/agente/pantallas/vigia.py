@@ -26,6 +26,7 @@ from bot.agente.pantallas import AvisoFacebook
 from bot.agente.selectores import (
     AVISOS,
     DIALOGOS_CONOCIDOS,
+    DIALOGOS_CONOCIDOS_EXACTOS,
     DIALOGOS_CONOCIDOS_FIN,
     MARCAS_CAPTCHA,
     RUTAS_SIN_SESION,
@@ -53,7 +54,8 @@ def texto_visible(html: str) -> str:
 
 def _es_conocido(nombre: str) -> bool:
     n = (nombre or "").strip().casefold()
-    return bool(n) and (n.startswith(DIALOGOS_CONOCIDOS) or n.endswith(DIALOGOS_CONOCIDOS_FIN))
+    return bool(n) and (n.startswith(DIALOGOS_CONOCIDOS) or n.endswith(DIALOGOS_CONOCIDOS_FIN)
+                        or n in DIALOGOS_CONOCIDOS_EXACTOS)
 
 
 class _Lector(HTMLParser):

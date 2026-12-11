@@ -135,6 +135,27 @@ def test_ventana_desconocida_para_y_la_conocida_no():
     assert vigia.analizar(conocida, f"{B}/", "100", "100") is None
 
 
+def test_el_panel_de_messenger_no_para():
+    """Cliente, 11 dic: en el Facebook real, con la sesión iniciada, la portada tiene una ventana con
+    aria-label «Messenger» (el panel de chats). No es un aviso: el bot se paraba en comprobar_sesion."""
+    panel = '<html><body><div role="dialog" aria-label="Messenger"><div role="grid">chats</div></div></body></html>'
+    modal = '<html><body><div role="dialog" aria-modal="true" aria-label="Messenger">x</div></body></html>'
+    assert vigia.analizar(panel, f"{B}/", "100", "100") is None
+    assert vigia.analizar(modal, f"{B}/", "100", "100") is None
+
+
+def test_dentro_del_panel_de_messenger_se_sigue_parando():
+    """Solo se conoce la ventana llamada exactamente «Messenger»: un PIN dentro, otro nombre o un aviso, paran."""
+    pin = ('<html><body><div role="dialog" aria-label="Messenger">'
+           '<div role="dialog" aria-modal="true" aria-label="Introduce tu PIN">x</div></div></body></html>')
+    otro = '<html><body><div role="dialog" aria-modal="true" aria-label="Messenger: introduce tu PIN">x</div></body></html>'
+    aviso = ('<html><body><div role="dialog" aria-modal="true" aria-label="Messenger">'
+             '<p>Se ha bloqueado temporalmente tu cuenta</p></div></body></html>')
+    assert vigia.analizar(pin, f"{B}/", "100", "100")[0] == "desconocido"
+    assert vigia.analizar(otro, f"{B}/", "100", "100")[0] == "desconocido"
+    assert vigia.analizar(aviso, f"{B}/", "100", "100")[0] == "restringido"
+
+
 def test_pin_de_los_chats_cifrados_para(falso):
     falso.personas["111"].modo = "pin"
     r = vigia.analizar(falso.html_de(f"{B}/messages/t/111"), f"{B}/messages/t/111", "100", "100")

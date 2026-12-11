@@ -323,3 +323,37 @@ def test_probador_tiene_url_para_cada_pantalla_de_verdad(monkeypatch):
     filas = probador.plan(probador.cargar_selectores(), urls)
     assert filas and [f.nombre for f in filas if f.resultado != "ENSAYO"] == []
     assert {f.detalle for f in filas if f.pantalla == "publicacion"} == {"https://www.facebook.com/ana/posts/1"}
+
+
+def test_probador_guarda_html_y_captura_de_cada_pantalla(tmp_path):
+    """11 dic: para calibrar con el Facebook real hace falta ver la página, no solo contar elementos."""
+    import probar_selectores_perfil as probador
+
+    class Pagina:
+        url = "https://www.facebook.com/reel/1"
+
+        def content(self):
+            return "<html>reel</html>"
+
+        def screenshot(self, path, full_page):
+            Path(path).write_bytes(b"png")
+
+    probador.guardar_pantalla(Pagina(), tmp_path, "reel")
+    assert (tmp_path / "reel.html").read_text(encoding="utf-8") == "<html>reel</html>"
+    assert (tmp_path / "reel.png").read_bytes() == b"png"
+    assert "reel/1" in (tmp_path / "reel.url.txt").read_text(encoding="utf-8")
+
+
+def test_probador_una_pantalla_que_no_se_puede_guardar_no_corta_la_prueba(tmp_path):
+    import probar_selectores_perfil as probador
+
+    class Rota:
+        url = "x"
+
+        def content(self):
+            raise RuntimeError("navegando")
+
+        def screenshot(self, path, full_page):
+            raise RuntimeError("navegando")
+
+    probador.guardar_pantalla(Rota(), tmp_path, "chats")  # no lanza

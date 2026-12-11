@@ -6,6 +6,7 @@ Con `--de-verdad` (solo con permiso del dueño para ese día y con una persona d
 - para el agente mientras dura la prueba y lo vuelve a arrancar al final;
 - abre el Chrome del bot con su sesión y SOLO MIRA: entra en cada pantalla y cuenta lo que encuentra.
   No escribe, no envía, no comenta, no hace clic.
+- Guarda el HTML y una captura de cada pantalla en <datos del agente>/calibracion/<fecha> para calibrar.
 - Pide escribir «SI» antes de empezar.
 
 Uso (desde la carpeta del bot, en la computadora del perfil):
@@ -136,6 +137,18 @@ def confirmar(preguntar: Callable[[str], str] = input, es_terminal: bool | None 
         return False
 
 
+def guardar_pantalla(pagina, carpeta: Path, nombre: str) -> None:
+    """Guarda el HTML, una captura y la dirección de la pantalla (para calibrar los selectores a distancia, 11 dic).
+    Si no se puede, se avisa y la prueba sigue."""
+    carpeta.mkdir(parents=True, exist_ok=True)
+    try:
+        (carpeta / f"{nombre}.url.txt").write_text(str(pagina.url), encoding="utf-8")
+        (carpeta / f"{nombre}.html").write_text(pagina.content(), encoding="utf-8")
+        pagina.screenshot(path=str(carpeta / f"{nombre}.png"), full_page=False)
+    except Exception as e:  # noqa: BLE001
+        print(f"  (no se pudo guardar la pantalla {nombre}: {type(e).__name__})")
+
+
 def probar_de_verdad(selectores: list, urls: dict) -> list[Fila]:  # pragma: no cover — Facebook real (fase 0)
     """Abre el Chrome del bot (con su sesión), entra en cada pantalla y cuenta los elementos. No actúa."""
     from playwright.sync_api import sync_playwright
@@ -151,6 +164,9 @@ def probar_de_verdad(selectores: list, urls: dict) -> list[Fila]:  # pragma: no 
         if f.resultado == "ENSAYO":
             por_pantalla.setdefault(f.pantalla, []).append(f)
     css = {s.nombre: s.css for s in selectores}
+    from datetime import datetime
+
+    carpeta = datos / "calibracion" / datetime.now().strftime("%Y%m%d-%H%M%S")
     instalado = inst.servicio_instalado("agente")
     if instalado:
         inst.parar("agente")
@@ -158,9 +174,13 @@ def probar_de_verdad(selectores: list, urls: dict) -> list[Fila]:  # pragma: no 
     try:
         with sync_playwright() as p:
             contexto = p.chromium.launch_persistent_context(
-                str(datos / "perfil"), executable_path=str(chrome), headless=False, args=inst.ARGS_PERFIL)
+                str(datos / "perfil"), executable_path=str(chrome), headless=False, args=inst.ARGS_PERFIL,
+                chromium_sandbox=True)
             pagina = contexto.pages[0] if contexto.pages else contexto.new_page()
             try:
+                pagina.goto("https://www.facebook.com/", wait_until="domcontentloaded")
+                pagina.wait_for_timeout(ESPERA_PAGINA_MS)
+                guardar_pantalla(pagina, carpeta, "inicio")
                 for pantalla, lista in por_pantalla.items():
                     try:
                         pagina.goto(urls[pantalla], wait_until="domcontentloaded")
@@ -169,6 +189,7 @@ def probar_de_verdad(selectores: list, urls: dict) -> list[Fila]:  # pragma: no 
                         for f in lista:
                             f.resultado, f.detalle = "FALLA", f"no cargó: {type(e).__name__}"
                         continue
+                    guardar_pantalla(pagina, carpeta, pantalla)
                     for f in lista:
                         try:
                             n = pagina.locator(css[f.nombre]).count()
@@ -180,6 +201,7 @@ def probar_de_verdad(selectores: list, urls: dict) -> list[Fila]:  # pragma: no 
     finally:
         if instalado:
             inst.arrancar("agente")
+    print(f"\nPantallas guardadas (HTML y captura) en: {carpeta}\nComprime esa carpeta y mándala a soporte.")
     return filas
 
 

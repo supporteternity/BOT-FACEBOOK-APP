@@ -563,3 +563,124 @@ def test_chrome_del_bot_no_se_anuncia_como_automatizado(nav):
         assert pagina.evaluate("() => navigator.webdriver") is not True
     finally:
         pagina.close()
+
+
+# ---------------------------------------------------------------- todo junto (11 dic)
+
+
+def test_simulacion_completa_cerebro_api_agente_y_chrome(nav, tmp_path, monkeypatch):
+    """La simulación más completa posible sin cuenta de Facebook (11 dic): el cerebro y la API de verdad encargan; el
+    agente de verdad (bucle, cliente HTTP, diario, latido, ejecutor) los hace con las pantallas de verdad, en un Chrome
+    real, contra el Facebook falso (sin internet). Comentarios → DM → «revisa tus mensajes»; quien no acepta
+    mensajes → solo `respuesta_alt`; la persona contesta con su teléfono → lead, correo y `confirmar_numero`."""
+    from datetime import UTC, datetime, timedelta
+
+    from agente_falso import Reloj, app_api
+    from fastapi.testclient import TestClient
+
+    from bot import alertas, config, db, textos
+    from bot.agente import bucle as agente_bucle
+    from bot.agente import red
+    from bot.agente.cliente import Cliente
+    from bot.perfil import api, bucle, trabajos, vinculo
+    from bot.perfil.remoto import marca
+
+    monkeypatch.setenv(config.VAR_CARPETA_DATOS, str(tmp_path / "datos"))
+    conn = db.preparar(sembrar=False)
+    inicio = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)  # 11:00 en Utah, lejos del descanso
+    correos = []
+    monkeypatch.setattr(alertas, "_enviar", lambda asunto, *a, **k: correos.append(asunto) or True)
+    textos.sembrar(conn)
+    config.guardar(conn, "inicio_desde", (inicio - timedelta(days=30)).isoformat())
+    config.guardar(conn, "landing", "https://salvaje.test/info")
+    config.guardar(conn, "perfil_modo_prueba", False)
+    config.guardar(conn, "emails_alerta", ["duena@salvaje.test"])
+
+    def hace(minutos):
+        return int((inicio + timedelta(minutes=minutos)).timestamp())
+
+    falso = FalsoFacebook(
+        personas={"111": Persona("111", "Ana López"), "222": Persona("222", "Luis Cerrado", modo="cerrados"),
+                  "333": Persona("333", "Eva Ruiz")},
+        publicaciones={"5": Publicacion("5", [Comentario("9003", "333", "Eva Ruiz", "info", creado=hace(3)),
+                                              Comentario("9002", "222", "Luis Cerrado", "info", creado=hace(2)),
+                                              Comentario("9001", "111", "Ana López", "info", creado=hace(1))])})
+    nav.contexto.unroute("**/*")
+    falso.instalar(nav.contexto)
+    fb = PantallasFacebook(nav, random.Random(1), tecleo_ms=(1, 3), carga_ms=5_000, elemento_ms=2_000,
+                           verificar_ms=2_000, asentar_ms=100)
+
+    reloj = Reloj(inicio)
+    monkeypatch.setattr(trabajos, "ahora", reloj)
+    api.limite_api.vaciar()
+    api.limite_alta.vaciar()
+    monkeypatch.setattr(api.limite_api, "maximo", 10**9)
+    monkeypatch.setattr(red, "hay_internet", lambda *a, **k: True)
+    panel = "http://127.0.0.1:8766"
+    cliente = Cliente(panel, "", espera_sondeo_s=0)
+    cliente._http.close()
+    cliente._http = TestClient(app_api(), base_url=panel, headers=dict(cliente._http.headers))
+    cliente.alta(vinculo.nuevo_codigo(conn, reloj()), {"sistema": "darwin"})
+    carpeta = tmp_path / "agente"
+    carpeta.mkdir()
+    agente = Agente(cliente, Ejecutor(abrir_pantallas=lambda: fb, carpeta=carpeta), Diario(carpeta),
+                    hay_internet=lambda: True)
+    ultimo = [None]
+
+    def latir_si_toca():
+        if ultimo[0] is None or reloj() - ultimo[0] >= timedelta(seconds=60):
+            assert agente_bucle.latir(cliente, agente, carpeta) is not None
+            ultimo[0] = reloj()
+
+    def dormir(s):
+        reloj.avanzar(s)
+        latir_si_toca()
+        agente.vuelta()
+
+    cerebro = bucle.Cerebro(conn, reloj=reloj, dormir=dormir, rng=random.Random(11), sondeo_s=2)
+    bucle.arrancar(conn, reloj())
+    escrito = False
+    try:
+        while reloj() < inicio + timedelta(hours=6):
+            latir_si_toca()
+            reloj.avanzar(cerebro.vuelta())
+            agente.vuelta()
+            with conn:  # la dueña activa la publicación en el panel
+                conn.execute("UPDATE publicaciones SET activa = 1 WHERE id = 'perfil:5'")
+            if not escrito and any(e["numero"] == "111" for e in falso.enviados):
+                falso.personas["111"].historial.append(Msg(False, "Mi número es 801 555 1234"))
+                escrito = True
+            estados = dict(conn.execute("SELECT user_id, estado FROM comentarios").fetchall())
+            lead = conn.execute("SELECT confirmacion FROM leads").fetchone()
+            if len(estados) == 3 and all(e in ("completado", "completado_alt") for e in estados.values()) \
+                    and lead and lead[0] == "enviada":
+                break
+        else:
+            pytest.fail("No terminó en 6 h simuladas: "
+                        f"{dict(conn.execute('SELECT id, estado FROM comentarios').fetchall())}, "
+                        f"eventos {[tuple(e) for e in conn.execute('SELECT tipo, detalle FROM eventos')]}")
+
+        assert estados == {"perfil:111": "completado", "perfil:222": "completado_alt", "perfil:333": "completado"}
+        # Un DM por persona (Luis no acepta mensajes), con el enlace y la marca de la publicación.
+        dms = [e for e in falso.enviados if marca("5") in e["texto"]]
+        assert sorted(e["numero"] for e in dms) == ["111", "333"]
+        assert all("salvaje.test/info" in e["texto"] for e in dms)
+        # Una respuesta pública por comentario; la de Luis es la alternativa (nunca «revisa tus mensajes»).
+        assert sorted(str(p["padre"]) for p in falso.publicados) == ["9001", "9002", "9003"]
+        hechas = {(f[0].rsplit("_", 1)[-1], f[1]) for f in conn.execute(
+            "SELECT comentario_id, tipo FROM acciones WHERE resultado = 'ok' AND tipo IN ('dm', 'respuesta', "
+            "'respuesta_alt')")}
+        assert hechas == {("9001", "dm"), ("9001", "respuesta"), ("9003", "dm"), ("9003", "respuesta"),
+                          ("9002", "respuesta_alt")}
+        # El teléfono de Ana: lead, correo y confirmación por el chat.
+        [lead] = conn.execute("SELECT * FROM leads").fetchall()
+        assert lead["user_id"] == "perfil:111" and lead["telefono"] and lead["correo_en"]
+        confirmaciones = [e for e in falso.enviados if e["numero"] == "111" and marca("5") not in e["texto"]]
+        assert len(confirmaciones) == 1
+        assert confirmaciones[0]["texto"] in textos.TEXTOS_DE_FABRICA["confirmar_numero"]
+        assert conn.execute("SELECT COUNT(*) FROM trabajos_perfil WHERE estado IN ('pendiente', 'entregado')"
+                            ).fetchone()[0] == 0
+        assert all("facebook.com" not in u.split("/")[2] for u in falso.bloqueados)  # nada salió a internet
+    finally:
+        nav.pagina.goto("about:blank")
+        conn.close()

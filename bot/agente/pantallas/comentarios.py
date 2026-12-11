@@ -286,9 +286,26 @@ def _abrir_panel_reel(ctx: Contexto, url: str) -> None:
     filtro = ya.filter(has_text=re.compile(RE_FILTRO_RELEVANTES + "|" + RE_FILTRO_RECIENTES, re.IGNORECASE))
     if filtro.count() and _visible(filtro.first):
         return  # el panel ya está abierto
-    boton.first.click()
+    i = _en_pantalla(boton)
+    if i is None:
+        log.warning("Reel sin botón «Comentar» a la vista: no se abre el panel")
+        return
+    boton.nth(i).click()
     ctx.revisar()
     ctx.aparece(ya, ESPERA_CARGA_MS)
+
+
+_EN_PANTALLA = """els => els.findIndex(e => { const r = e.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight; })"""
+
+
+def _en_pantalla(loc) -> int | None:
+    """Índice del primero que se ve dentro de la ventana (Facebook ya tiene cargado el siguiente reel, más abajo)."""
+    try:
+        i = loc.evaluate_all(_EN_PANTALLA)
+    except Exception:  # noqa: BLE001
+        return None
+    return i if isinstance(i, int) and i >= 0 else None
 
 
 def _visible(loc) -> bool:

@@ -417,12 +417,17 @@ if (sol) {
         panel = pub.panel_cerrado
         cuerpo = (f'<div role="main"><div role="article" aria-label="Publicación de {escape(self.nombre_cuenta)}">'
                   f'<div dir="auto">Publicación {post}</div></div>{cerrada}'
-                  + ('<div role="button" id="abrir" aria-label="Comentar" tabindex="0"><span>💬</span></div>'
+                  # Como el real (calibración del 11 dic): «Comment, N comments», y el botón del SIGUIENTE reel ya
+                  # cargado más abajo, fuera de la vista (pulsarlo no abre los comentarios de este).
+                  + (f'<div role="button" id="abrir" aria-expanded="false" aria-label="Comment, '
+                     f'{len(pub.comentarios)} comments" tabindex="0"><span>💬</span></div>'
                      '<div id="zona" style="display:none">' if panel else '')
                   + ('' if foco or (self.inicial_en_html and not self.inicial_relevantes) else
                      '<div role="button" id="filtro" tabindex="0">Más relevantes</div>')
                   + '<div id="lista"></div><div role="button" id="mas" tabindex="0" style="display:none">'
-                  'Ver más comentarios</div>' + ('</div>' if panel else '') + '</div>')
+                  'Ver más comentarios</div>' + ('</div>' if panel else '') + '</div>'
+                  + ('<div style="position:absolute;top:3000px"><div role="button" id="otro" aria-expanded="false" '
+                     'aria-label="Comment, 16 comments" tabindex="0"><span>💬</span></div></div>' if panel else ''))
         script = """<script>%(gql)s
 const POST = %(post)s, CERRADA = %(cerrada)s, FOCO = %(foco)s;
 const lista = document.getElementById('lista'), mas = document.getElementById('mas');

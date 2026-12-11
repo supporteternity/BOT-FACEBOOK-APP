@@ -137,8 +137,9 @@ _def("comentario_ver_mas", '[role="button"]', "comentarios", nota="«Ver más co
 _def("comentario_responder", '[role="button"]', "comentarios", nota="«Responder» / «Reply» dentro del comentario")
 _def("comentario_ver_respuestas", '[role="button"]', "comentarios", nota="«Ver 1 respuesta» / «View all 3 replies»")
 _def("comentario_editor", '[role="textbox"][contenteditable="true"]', "comentarios")
-_def("reel_comentar", '[role="button"][aria-label="Comentar"], [role="button"][aria-label="Comment"]', "reel",
-     nota="en /reel/<id> los comentarios salen al pulsarlo (11 dic). Pulsarlo no publica nada")
+_def("reel_comentar", '[role="button"][aria-label^="Comment"], [role="button"][aria-label^="Comentar"]', "reel",
+     CONFIRMADO, nota="real (calibración 11 dic): «Comment, 13 comments». Hay otro del siguiente reel fuera de la "
+                      "vista: se pulsa el que está en pantalla. Pulsarlo no publica nada")
 
 # Biografía y notificaciones
 _def("publicacion_enlace", 'a[href*="/posts/"], a[href*="/reel/"], a[href*="/videos/"], a[href*="story_fbid="]',

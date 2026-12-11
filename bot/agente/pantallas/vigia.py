@@ -9,7 +9,8 @@ Señales (de más a menos fiables):
 - Avisos (demasiado rápido, restringido, suspendida): textos dentro de ZONAS DE AVISO (role alert/status/dialog,
   aria-live, aria-modal). Nunca en el resto de la página ni dentro de un comentario (`role=article`) o de la lista de
   mensajes (`role=grid/row/log`): «vas demasiado rápido» escrito por alguien no es un aviso.
-- Ventana modal que no está en la lista de conocidas → desconocido.
+- Ventana modal (aria-modal o alertdialog) que no está en la lista de conocidas → desconocido. Un role=dialog sin
+  aria-modal (desplegable que no tapa la página) no para por su nombre (11 dic).
 
 Sin Playwright: `analizar` trabaja con el HTML, la URL y la cookie. `revisar` lo aplica al navegador.
 """
@@ -77,7 +78,9 @@ class _Lector(HTMLParser):
         if tag in ("script", "style", "noscript", "template"):
             self.ignorar += 1
         rol = a.get("role", "").lower()
-        es_modal = a.get("aria-modal") == "true" or rol in ("dialog", "alertdialog")
+        # Solo para por su nombre la ventana que TAPA la página (aria-modal o alertdialog). Un role=dialog sin
+        # aria-modal es un desplegable (Messenger, cuenta, un chat abierto): no para, pero se leen sus avisos (abajo).
+        es_modal = a.get("aria-modal") == "true" or rol == "alertdialog"
         conocido = es_modal and _es_conocido(a.get("aria-label", ""))
         if es_modal and not self.contenido and not conocido:
             self.modales.append(a.get("aria-label") or "sin nombre")

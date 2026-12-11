@@ -156,6 +156,24 @@ def test_dentro_del_panel_de_messenger_se_sigue_parando():
     assert vigia.analizar(aviso, f"{B}/", "100", "100")[0] == "restringido"
 
 
+def test_un_panel_que_no_tapa_la_pagina_no_para():
+    """Facebook real (11 dic): los desplegables (cuenta, chats abiertos, crear…) son role=dialog SIN aria-modal: no
+    tapan la página. No paran por su nombre, pero un aviso dentro sí."""
+    for nombre in ("Your profile", "Chat con Ana", "Crear", "Account controls and settings", ""):
+        etiqueta = f' aria-label="{nombre}"' if nombre else ""
+        panel = f'<html><body><div role="dialog"{etiqueta}><span>hola</span></div></body></html>'
+        assert vigia.analizar(panel, f"{B}/", "100", "100") is None, nombre
+    aviso = '<html><body><div role="dialog" aria-label="Chat con Ana"><p>Vas demasiado rápido</p></div></body></html>'
+    assert vigia.analizar(aviso, f"{B}/", "100", "100")[0] == "demasiado_rapido"
+
+
+def test_una_ventana_que_tapa_la_pagina_sigue_parando():
+    for html in ('<div role="dialog" aria-modal="true" aria-label="Your profile">x</div>',
+                 '<div role="alertdialog" aria-label="Aviso">x</div>',
+                 '<div aria-modal="true" aria-label="Algo nuevo">x</div>'):
+        assert vigia.analizar(f"<html><body>{html}</body></html>", f"{B}/", "100", "100")[0] == "desconocido"
+
+
 def test_pin_de_los_chats_cifrados_para(falso):
     falso.personas["111"].modo = "pin"
     r = vigia.analizar(falso.html_de(f"{B}/messages/t/111"), f"{B}/messages/t/111", "100", "100")

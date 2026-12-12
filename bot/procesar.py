@@ -71,6 +71,7 @@ MAX_INTENTOS = len(REINTENTOS) + 1  # 1 intento + 5 reintentos
 CADUCIDAD = timedelta(days=7)  # Meta solo deja responder en privado a un comentario de hace menos de 7 días
 VENTANA_MENSAJES = timedelta(hours=24)  # Messenger: se puede contestar dentro de las 24 h del mensaje
 ESPERA_SIN_TEXTOS = timedelta(minutes=15)
+AVISO_FALTA_TEXTO = timedelta(hours=24)  # CONTRATOS §17, punto 3
 EN_COLA = ("pendiente", "reintentar", "dm_enviado")
 FINALES = ("completado", "completado_alt", "completado_desborde", "completado_error", "saltado", "simulado",
            "fallido")
@@ -859,10 +860,13 @@ def _procesar(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime,
         return c["estado"], "textos"
     if not canal.reintento_dm_seguro and _marca_perfil(c["post_id"]) not in texto:
         # CONTRATOS §15, punto 8: sin la marca (`utm_content` que pone {landing}) no se podría comprobar en el chat
-        # si el DM ya llegó: no se envía. Se espera a que arreglen el texto, como sin textos.
-        _evento(conn, "falta_texto", "El mensaje privado del perfil no lleva el enlace ({landing}) con la marca de "
-                                     "la publicación: no se envía. Añade {landing} al texto «Mensaje privado».",
-                ahora, canal)
+        # si el DM ya llegó: no se envía. Se espera a que arreglen el texto, como sin textos. El aviso, como mucho uno
+        # cada 24 h (CONTRATOS §17: antes llenaba el Registro, uno cada 10 s).
+        if not conn.execute("SELECT 1 FROM eventos WHERE tipo = 'falta_texto' AND plataforma = ? AND creado_en > ? "
+                            "LIMIT 1", (canal.plataforma, iso(ahora - AVISO_FALTA_TEXTO))).fetchone():
+            _evento(conn, "falta_texto", "El mensaje privado del perfil no lleva el enlace ({landing}) con la marca "
+                                         "de la publicación: no se envía. Añade {landing} al texto «Mensaje privado».",
+                    ahora, canal)
         _cambiar(conn, cid, ahora, listo_desde=iso(ahora + ESPERA_SIN_TEXTOS))
         return c["estado"], "textos"
     return _dm(conn, graph, c, texto_id, texto, ahora, rng, cfg, canal), None

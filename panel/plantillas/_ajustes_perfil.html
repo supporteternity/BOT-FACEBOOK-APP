@@ -34,7 +34,7 @@
         <span><strong>Entiendo el riesgo.</strong> Hace falta marcarla para subir a 750 o 1000 al día.</span></label>
       <p class="ayuda">Durante el calentamiento el tope real es más bajo, elijas lo que elijas: <strong>100 al día la primera semana y 250 la segunda</strong>, contando desde el primer mensaje privado del perfil. Después, el que elijas aquí. {% if calentamiento %}Ahora: {{ calentamiento.texto }}.{% endif %}</p>
     </fieldset>
-    <div class="campo">
+    <div class="campo" id="desborde-perfil">
       <label class="interruptor"><input type="checkbox" name="perfil_desborde" value="1" {% if cfg.perfil_desborde %}checked{% endif %}>
         <span>Modo desborde: nunca dejar a nadie esperando<span class="ayuda">Si no hay hueco para el mensaje privado (se llegó al máximo del día o Facebook frenó al perfil), el perfil contesta en el comentario pidiendo que le escriban la palabra clave (se cambia en los ajustes de la Página), y a quien escribe le manda la información.</span></span></label>
     </div>

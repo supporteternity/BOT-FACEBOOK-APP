@@ -13,7 +13,9 @@ Los mensajes propios (los del bot o los que el dueño escribe a mano) no se guar
 
 Chats antiguos (CONTRATOS §15.12, 12 dic): la primera lectura del chat de alguien que el bot no conoce (y que no es
 una solicitud) es solo el punto de partida: se guarda con `procesado = 1` (sin leads, confirmación ni información).
-Lo que escriba después sí cuenta.
+Lo que escriba después sí cuenta. Desde §18 (12 dic), eso solo vale en la primera lectura de toda la bandeja. Después,
+en un chat nuevo de un desconocido sí cuenta lo último que escribió la persona: lo que va tras el último mensaje que no
+es suyo, como mucho los 5 últimos.
 """
 
 from __future__ import annotations
@@ -34,6 +36,8 @@ RE_FIRMA = re.compile(r"[A-Za-z0-9_\-:.]{1,200}")
 MAX_CHATS = 15
 MAX_MENSAJES = 200
 MAX_TEXTO = 2000
+ULTIMOS_NUEVOS = 5  # CONTRATOS §18: de un chat desconocido, como mucho estos últimos mensajes cuentan como nuevos
+BANDEJA_LEIDA = "bandeja_leida_entera"  # clave en `telemetria`: una lectura ya volvió sin `pendientes` (§18)
 
 
 def datos_trabajo(conn: sqlite3.Connection) -> dict:
@@ -45,6 +49,17 @@ def datos_trabajo(conn: sqlite3.Connection) -> dict:
     return {"firmas": firmas, "max_chats": MAX_CHATS}
 
 
+def _desde_nuevos(lista: list) -> int:
+    """CONTRATOS §18: en la primera lectura del chat de un desconocido (con la bandeja ya leída antes), lo nuevo es lo
+    que la persona escribió después del último mensaje que no es suyo (nuestro o sin saber de quién), como mucho los
+    `ULTIMOS_NUEVOS` últimos. Devuelve el índice desde el que cuenta."""
+    limite = -1
+    for i, m in enumerate(lista):
+        if not isinstance(m, dict) or m.get("propio") is not False:
+            limite = i
+    return max(limite + 1, len(lista) - ULTIMOS_NUEVOS)
+
+
 def guardar(conn: sqlite3.Connection, resultado: dict, ahora: datetime) -> int:
     """Guarda lo leído. Devuelve cuántos mensajes nuevos de personas quedaron por revisar."""
     chats = resultado.get("chats") if isinstance(resultado, dict) else None
@@ -53,6 +68,9 @@ def guardar(conn: sqlite3.Connection, resultado: dict, ahora: datetime) -> int:
     todos = config.leer(conn, "perfil_bandeja") == "todos"
     nuevos = 0
     with db.junto(conn, inmediata=True):
+        # CONTRATOS §18: ¿la bandeja ya se leyó entera alguna vez? La primera lectura va por tandas de 15 chats: hasta
+        # que una vuelve sin `pendientes`, todo chat desconocido es historial. Se mira antes de esta lectura.
+        ya_leida = conn.execute("SELECT 1 FROM telemetria WHERE clave = ?", (BANDEJA_LEIDA,)).fetchone() is not None
         for chat in chats[:100]:
             if not isinstance(chat, dict) or not RE_NUMERO.fullmatch(str(chat.get("numero") or "")):
                 continue
@@ -67,9 +85,13 @@ def guardar(conn: sqlite3.Connection, resultado: dict, ahora: datetime) -> int:
                          "'mensaje', ?)", (user_id, nombre, PERFIL.plataforma))
             if nombre:
                 conn.execute("UPDATE contactos SET usuario = ? WHERE user_id = ? AND usuario = ''", (nombre, user_id))
-            # Solo el punto de partida: historial de alguien que el bot no conocía (CONTRATOS §15.12).
-            de_antes = 1 if not conocido and chat.get("solicitud") is not True else 0
-            for m in mensajes[:MAX_MENSAJES]:
+            # Historial de alguien que el bot no conocía (CONTRATOS §15.12 y §18): desde `desde`, lo nuevo.
+            lista = mensajes[:MAX_MENSAJES]
+            desde = 0
+            if not conocido and chat.get("solicitud") is not True:
+                desde = _desde_nuevos(lista) if ya_leida else len(lista)
+            for i, m in enumerate(lista):
+                de_antes = 1 if i < desde else 0
                 if not isinstance(m, dict) or m.get("propio") is not False:
                     continue  # propio o sin saberlo: no es un mensaje de la persona
                 firma, texto = m.get("firma"), m.get("texto")
@@ -84,6 +106,10 @@ def guardar(conn: sqlite3.Connection, resultado: dict, ahora: datetime) -> int:
             if isinstance(ultima, str) and RE_FIRMA.fullmatch(ultima):
                 # En la misma transacción que los mensajes: si algo falla, ni lo uno ni lo otro.
                 conn.execute("UPDATE contactos SET ultimo_visto = ? WHERE user_id = ?", (ultima, user_id))
+        pendientes = resultado.get("pendientes")
+        if not ya_leida and type(pendientes) is int and pendientes == 0:
+            conn.execute("INSERT OR IGNORE INTO telemetria (clave, valor) VALUES (?, ?)", (BANDEJA_LEIDA, iso(ahora)))
+            log.info("Bandeja del perfil leída entera: desde ahora, los chats nuevos cuentan")
     if nuevos:
         log.info("Bandeja del perfil: %s mensaje(s) nuevo(s)", nuevos)
     return nuevos

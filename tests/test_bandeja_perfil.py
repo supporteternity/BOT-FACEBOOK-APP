@@ -164,3 +164,87 @@ def test_arreglo_unico_no_manda_confirmaciones_ni_informacion_pendientes_del_per
     assert bandeja.arreglo_chats_antiguos(conn, AHORA) is False
     bucle.arrancar(conn, AHORA)
     assert conn.execute("SELECT COUNT(*) FROM leads WHERE confirmacion = 'pendiente'").fetchone()[0] == 2
+
+
+# ------------------------------------------- chat nuevo de un desconocido, con la bandeja ya leída (CONTRATOS §18)
+
+
+def ya_leida(conn):
+    """La bandeja ya se leyó entera una vez (una lectura volvió sin `pendientes`)."""
+    bandeja.guardar(conn, {"chats": [chat("111", [("z1", False, "Hola de hace tiempo")])], "pendientes": 0}, AHORA)
+
+
+def procesados(conn, numero):
+    return [(m["texto"], m["procesado"]) for m in mensajes(conn) if m["user_id"] == f"perfil:{numero}"]
+
+
+def test_chat_nuevo_tras_la_primera_lectura_cuenta_lo_ultimo_que_escribio(conn):
+    config.guardar(conn, "perfil_modo_prueba", False)
+    ya_leida(conn)
+    r = {"chats": [chat("999", [("a1", False, "Mi número es 801 555 1234"), ("a2", True, "Gracias"),
+                                ("a3", False, "Me pasas lo de la academia?")])]}
+    assert bandeja.guardar(conn, r, AHORA) == 1
+    assert procesados(conn, "999") == [("Mi número es 801 555 1234", 1), ("Me pasas lo de la academia?", 0)]
+    procesar.procesar_mensajes(conn, None, AHORA, canal=PERFIL)
+    assert conn.execute("SELECT COUNT(*) FROM leads").fetchone()[0] == 0  # el teléfono viejo no hace lead
+    assert conn.execute("SELECT resultado FROM contactos WHERE user_id = 'perfil:999'").fetchone()[0] == \
+        "info_pendiente"
+
+
+def test_alguien_que_escribe_por_primera_vez_recibe_respuesta(conn):
+    config.guardar(conn, "perfil_modo_prueba", False)
+    ya_leida(conn)
+    r = {"chats": [chat("999", [("a1", False, "Hola"), ("a2", False, "Mi número es 801 555 1234")])]}
+    assert bandeja.guardar(conn, r, AHORA) == 2
+    procesar.procesar_mensajes(conn, None, AHORA, canal=PERFIL)
+    lead = conn.execute("SELECT * FROM leads").fetchone()
+    assert lead["user_id"] == "perfil:999" and lead["confirmacion"] == "pendiente"
+
+
+def test_de_un_chat_desconocido_cuentan_como_mucho_los_ultimos_5(conn):
+    ya_leida(conn)
+    r = {"chats": [chat("999", [(f"a{i}", False, f"mensaje {i}") for i in range(8)])]}
+    assert bandeja.guardar(conn, r, AHORA) == bandeja.ULTIMOS_NUEVOS
+    assert [p for _, p in procesados(conn, "999")] == [1, 1, 1, 0, 0, 0, 0, 0]
+
+
+def test_un_mensaje_sin_saber_de_quien_es_tambien_corta(conn):
+    ya_leida(conn)
+    lista = [{"firma": "a1", "propio": False, "texto": "Mi número es 801 555 1234"},
+             {"firma": "a2", "texto": "¿de quién?"}, {"firma": "a3", "propio": False, "texto": "academia"}]
+    r = {"chats": [{"numero": "999", "nombre": "X", "solicitud": False, "mensajes": lista, "firma_ultima": "a3"}]}
+    assert bandeja.guardar(conn, r, AHORA) == 1
+    assert procesados(conn, "999") == [("Mi número es 801 555 1234", 1), ("academia", 0)]
+
+
+def test_si_su_ultimo_mensaje_es_nuestro_nada_cuenta(conn):
+    ya_leida(conn)
+    r = {"chats": [chat("999", [("a1", False, "academia"), ("a2", True, "Te la mando")])]}
+    assert bandeja.guardar(conn, r, AHORA) == 0
+
+
+def test_la_primera_lectura_de_toda_la_bandeja_sigue_siendo_historial(conn):
+    """Lo del 12 dic no se repite: en la primera lectura, todos los chats desconocidos son punto de partida."""
+    r = {"chats": [chat("111", [("z1", False, "Mi número es 801 555 1234")]),
+                   chat("222", [("y1", False, "academia")])]}
+    assert bandeja.guardar(conn, r, AHORA) == 0
+
+
+def test_la_primera_lectura_por_tandas_no_contesta_chats_viejos(conn):
+    """La primera lectura abre 15 chats y deja el resto en `pendientes`: las tandas siguientes también son historial."""
+    config.guardar(conn, "perfil_modo_prueba", False)
+    tanda1 = {"chats": [chat(str(100 + i), [(f"t{i}", False, "hola")]) for i in range(15)], "pendientes": 25}
+    assert bandeja.guardar(conn, tanda1, AHORA) == 0
+    tanda2 = {"chats": [chat("555", [("v1", False, "Mi número es 801 555 1234")])], "pendientes": 10}
+    assert bandeja.guardar(conn, tanda2, AHORA) == 0
+    tanda3 = {"chats": [chat("556", [("w1", False, "academia")])], "pendientes": 0}
+    assert bandeja.guardar(conn, tanda3, AHORA) == 0  # la última tanda de la primera lectura, también historial
+    procesar.procesar_mensajes(conn, None, AHORA, canal=PERFIL)
+    assert conn.execute("SELECT COUNT(*) FROM leads").fetchone()[0] == 0
+    # Ya leída entera: un chat nuevo de hoy sí cuenta.
+    assert bandeja.guardar(conn, {"chats": [chat("557", [("x1", False, "academia")])], "pendientes": 0}, AHORA) == 1
+
+
+def test_sin_pendientes_en_el_resultado_no_se_da_por_leida(conn):
+    bandeja.guardar(conn, {"chats": [chat("111", [("z1", False, "hola")])]}, AHORA)
+    assert bandeja.guardar(conn, {"chats": [chat("222", [("y1", False, "academia")])]}, AHORA) == 0

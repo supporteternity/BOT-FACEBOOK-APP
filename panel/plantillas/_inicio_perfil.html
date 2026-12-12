@@ -39,6 +39,10 @@
 </section>
 {% endif %}
 
+{% if not cfg_desborde %}
+<div class="aviso aviso-ambar aviso-desborde-apagado" role="alert">{{ c.icono('alerta') }}<div><h2>Messenger: el perfil no manda la información</h2><p>El modo desborde del perfil está apagado. Quien escriba la palabra clave por Messenger no recibe la información. Los teléfonos sí se guardan como leads.</p><a class="boton boton-paso" href="/ajustes?vista=perfil#desborde-perfil">Encender en Ajustes</a></div></div>
+{% endif %}
+
 <p class="aviso aviso-ambar aviso-chats-perfil" role="note">{{ c.icono('info') }}<span>El bot lee todos los chats individuales del perfil (no los de grupo): si un amigo o familiar escribe un teléfono o "info", también se trata como lead.</span></p>
 
 <p id="anuncio-estado" class="solo-lector" aria-live="polite"></p>

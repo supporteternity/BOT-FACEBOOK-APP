@@ -992,6 +992,15 @@ def crear_app() -> FastAPI:
             hay = activos.get(tipo, 0) > 0
             pasos.append({"hecho": hay, "texto": f"{TIPOS_TEXTO[tipo]}: {'listo' if hay else 'escribe al menos una versión'}",
                           "enlace": f"/textos#grupo-{tipo}", "boton": "Escribir", "opcional": False})
+        if canal is PERFIL and activos.get("dm", 0) > 0:
+            # CONTRATOS §17, punto 1: sin {landing} el perfil no manda el DM (§15.8). Con una versión basta para
+            # frenarlo: el bot elige una al azar.
+            sin = conn.execute("SELECT COUNT(*) FROM textos WHERE tipo = 'dm' AND activo = 1 "
+                               "AND instr(contenido, '{landing}') = 0").fetchone()[0]
+            pasos.append({"hecho": not sin, "texto": "Mensaje privado: todas las versiones llevan {landing}" if not sin
+                          else f"Mensaje privado: añade {{landing}} ({sin} versión{'es' if sin > 1 else ''} sin "
+                               "él). Sin el enlace, el perfil no manda el mensaje a nadie",
+                          "enlace": "/textos#grupo-dm", "boton": "Ir a Textos", "opcional": False})
         real = not cfg[clave_canal(canal, "modo_prueba")]
         pasos.append({"hecho": real, "texto": ("Modo de prueba del perfil quitado: el perfil escribe a todos" if real else
                                                "Quitar el modo de prueba del perfil (ahora solo escribe a los usuarios "
@@ -1542,11 +1551,20 @@ def crear_app() -> FastAPI:
         """El navegador manda cada salto de línea como CR+LF: se guarda solo LF (un CR tecleado sería Intro)."""
         return contenido.replace("\r\n", "\n").replace("\r", "\n").strip()
 
+    def _dm_sin_landing(tipo: str, contenido: str, activo: bool) -> bool:
+        """CONTRATOS §17, punto 2: con la computadora del perfil vinculada, un «Mensaje privado» activo tiene que
+        llevar {landing} (sin él, el perfil no lo manda)."""
+        from bot.perfil import vinculo
+
+        return tipo == "dm" and activo and "{landing}" not in contenido and vinculo.vinculada()
+
     @app.post("/textos/nuevo")
     def nuevo_texto(tipo: str = Form(...), contenido: str = Form(...), conn=Depends(conexion)):
         if tipo in TIPOS_TEXTO and contenido.strip():
             if _numero_en_publico(tipo, contenido):  # D44
                 return RedirectResponse(f"/textos?error=numero#grupo-{tipo}", status_code=303)
+            if _dm_sin_landing(tipo, contenido, True):
+                return RedirectResponse(f"/textos?error=landing#grupo-{tipo}", status_code=303)
             with conn:
                 conn.execute("INSERT INTO textos (tipo, contenido) VALUES (?, ?)", (tipo, _sin_cr(contenido)))
         return RedirectResponse(f"/textos#grupo-{tipo}", status_code=303)
@@ -1561,6 +1579,8 @@ def crear_app() -> FastAPI:
         if contenido.strip():
             if _numero_en_publico(tipo, contenido):  # D44
                 return RedirectResponse(f"/textos?error=numero#grupo-{tipo}", status_code=303)
+            if _dm_sin_landing(tipo, contenido, activo == "1"):
+                return RedirectResponse(f"/textos?error=landing#grupo-{tipo}", status_code=303)
             with conn:
                 conn.execute("UPDATE textos SET contenido = ?, activo = ? WHERE id = ?",
                              (_sin_cr(contenido), 1 if activo == "1" else 0, texto_id))

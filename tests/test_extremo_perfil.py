@@ -41,6 +41,7 @@ class FacebookEnMemoria:
         self.posts: dict[str, list[dict]] = {}
         self.cerrados: set[str] = set()
         self.pulsados = 0
+        self.tipo = "post"
 
     # navegador
     def cerrar(self):
@@ -91,6 +92,8 @@ class FacebookEnMemoria:
         return bool(self.respuestas.get(cid))
 
     def leer_publicaciones(self, cuenta, reels=True):
+        if self.tipo == "reel":  # un reel recién subido, con su enlace de reel
+            return [{"id": p, "url": f"https://www.facebook.com/reel/{p}", "tipo": "reel"} for p in self.posts]
         return [{"id": p, "url": f"https://www.facebook.com/{CUENTA}/posts/{p}", "tipo": "post"} for p in self.posts]
 
     def leer_comentarios(self, url, conocidos, completo):
@@ -125,7 +128,8 @@ def correos(monkeypatch):
     return enviados
 
 
-def test_perfil_de_punta_a_punta(conn, monkeypatch, tmp_path, correos):
+@pytest.mark.parametrize("tipo", ["post", "reel"])
+def test_perfil_de_punta_a_punta(conn, monkeypatch, tmp_path, correos, tipo):
     textos.sembrar(conn)
     config.guardar(conn, "landing", "https://salvaje.example/info")
     config.guardar(conn, "perfil_modo_prueba", False)
@@ -145,6 +149,7 @@ def test_perfil_de_punta_a_punta(conn, monkeypatch, tmp_path, correos):
     carpeta = tmp_path / "agente"
     carpeta.mkdir()
     fb = FacebookEnMemoria()
+    fb.tipo = tipo
     agente = agente_bucle.Agente(cliente, Ejecutor(abrir_pantallas=lambda: fb, carpeta=carpeta), Diario(carpeta),
                                  hay_internet=lambda: True)
     fb.posts[POST] = [comentario("1", ANA, INICIO + timedelta(minutes=1)),
@@ -166,16 +171,12 @@ def test_perfil_de_punta_a_punta(conn, monkeypatch, tmp_path, correos):
 
     cerebro = bucle.Cerebro(conn, reloj=reloj, dormir=dormir, rng=random.Random(11), sondeo_s=2)
     bucle.arrancar(conn, reloj())
-    activada = escrito = False
+    escrito = False
     fin = INICIO + timedelta(hours=6)
     while reloj() < fin:
         latir_si_toca()
         reloj.avanzar(cerebro.vuelta())
         agente.vuelta()
-        if not activada and conn.execute("SELECT 1 FROM publicaciones WHERE id = ?", (f"perfil:{POST}",)).fetchone():
-            with conn:  # la dueña activa la publicación en el panel (llegan desactivadas)
-                conn.execute("UPDATE publicaciones SET activa = 1 WHERE id = ?", (f"perfil:{POST}",))
-            activada = True
         if not escrito and fb.mensajes_con(ANA, marca(POST)):
             fb.escribe_la_persona(ANA, "Mi número es 801 555 1234")
             escrito = True
@@ -187,6 +188,9 @@ def test_perfil_de_punta_a_punta(conn, monkeypatch, tmp_path, correos):
     else:
         pytest.fail(f"El perfil no terminó en 6 h simuladas: {dict(conn.execute('SELECT id, estado FROM comentarios'))}")
 
+    # La publicación (o el reel) se detectó sola y trabajó sin que nadie la activara en el panel.
+    pub = conn.execute("SELECT tipo, activa FROM publicaciones WHERE id = ?", (f"perfil:{POST}",)).fetchone()
+    assert (pub["tipo"], pub["activa"]) == (tipo, 1)
     # La computadora quedó vinculada y con la cuenta del perfil comprobada.
     assert conn.execute("SELECT modo FROM estado_bot WHERE id = 2").fetchone()[0] == "activo"
     assert conn.execute("SELECT COUNT(*) FROM trabajos_perfil WHERE tipo = 'comprobar_sesion' AND estado = 'hecho'"

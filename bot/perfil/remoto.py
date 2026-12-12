@@ -53,6 +53,7 @@ class PerfilRemoto:
         self.sondeo_s = sondeo_s
         self._dm_en: dict[str, datetime] = {}
         self.ultimo: tuple[int, str, str | None] | None = None  # (id, tipo, comentario) del último trabajo
+        self.salidas = 0  # escrituras que pudieron sacar algo en Facebook (CONTRATOS §22)
 
     # ------------------------------------------------------------ encargar y esperar
 
@@ -65,7 +66,10 @@ class PerfilRemoto:
         while True:
             t = trabajos.leer(self.conn, tid)
             if t["estado"] == "hecho":
-                return interpretar(tipo, json.loads(t["resultado"]))
+                resultado = json.loads(t["resultado"])
+                if tipo in trabajos.ESCRITURA and pudo_salir(resultado):
+                    self.salidas += 1
+                return interpretar(tipo, resultado)
             if t["estado"] in ("pendiente", "entregado") and self.reloj() < vence:
                 self.dormir(self.sondeo_s)
                 continue
@@ -80,6 +84,8 @@ class PerfilRemoto:
                 e.no_empezado = True  # §15.2: no llegó a la computadora, no tocó Facebook: no gasta intento
                 raise e
             log.warning("Trabajo %s (%s) entregado y sin resultado: no se sabe si se hizo", tid, tipo)
+            if tipo in trabajos.ESCRITURA:
+                self.salidas += 1
             raise ErrorRed(f"trabajo {tipo} sin resultado de la computadora del perfil", quiza_enviado=True)
 
     # ------------------------------------------------------------ datos de la base
@@ -170,6 +176,19 @@ class PerfilRemoto:
         falta = self.rng.uniform(*ESPERA_TRAS_DM) - (self.reloj() - inicio).total_seconds()
         if falta > 0:
             self.dormir(falta)
+
+
+NO_SALIO = ("antes_de_enviar", "no_empezado", "cerrado", "no_disponible")
+
+
+def pudo_salir(resultado) -> bool:
+    """¿Este resultado de una escritura pudo sacar algo en Facebook? Ante la duda, sí (CONTRATOS §22)."""
+    r = trabajos.validar_resultado(resultado)
+    if r is None or r.get("ok") is True:
+        return True
+    if r["error"] == "parada":
+        return not r["sin_enviar"]
+    return r["error"] not in NO_SALIO
 
 
 def interpretar(tipo: str, resultado) -> dict:

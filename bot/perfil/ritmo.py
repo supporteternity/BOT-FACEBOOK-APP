@@ -7,6 +7,7 @@ solo añade el tecleo humano.
   de 30 s. También durante el calentamiento (CONTRATOS §21): el calentamiento solo limita el tope diario
   (100 → 250 → elegido, `bot.ritmo.tope_dm`), no la pausa.
 - Descanso largo de 5–15 min cada 12–20 acciones.
+- Tras un intento que no sacó nada (CONTRATOS §22): 30–60 s, sin gastar el turno ni contar para el descanso largo.
 - Desborde con el perfil frenado: 20–40 s entre respuestas (el mínimo de 20 s lo pone también `procesar`).
 - Lecturas de publicaciones y comentarios: 20 por hora como mucho. Bandeja: cada 3–6 min, 20 por hora como mucho.
 """
@@ -25,6 +26,7 @@ PAUSA_MINIMA = timedelta(seconds=30)
 LARGO_CADA = (12, 20)
 LARGO_DURA = (5 * 60, 15 * 60)
 PAUSA_DESBORDE = (20.0, 40.0)
+PAUSA_SIN_SALIDA = (30.0, 60.0)  # tras un intento que no sacó nada (CONTRATOS §22)
 LECTURAS_HORA = 20
 BANDEJA_HORA = 20
 BANDEJA_CADA = (3 * 60, 6 * 60)
@@ -67,6 +69,11 @@ def pausa(conn: sqlite3.Connection, ahora: datetime, rng: random.Random) -> time
     """Pausa al azar tras atender un comentario: media ±50 %, nunca menos de 30 s."""
     media = pausa_media(conn, ahora).total_seconds()
     return max(PAUSA_MINIMA, timedelta(seconds=media * rng.uniform(0.5, 1.5)))
+
+
+def pausa_sin_salida(rng: random.Random) -> timedelta:
+    """Tras acciones que no sacaron nada en Facebook: no gastan el turno de un DM (CONTRATOS §22)."""
+    return timedelta(seconds=rng.uniform(*PAUSA_SIN_SALIDA))
 
 
 def pausa_desborde(rng: random.Random) -> timedelta:

@@ -177,10 +177,11 @@ class Cerebro:
                 return procesar.procesar_mensajes(self.conn, None, ahora, canal=PERFIL)
             listo = self.proximo_paso is None or ahora >= self.proximo_paso
             desde = procesar._ultima_accion(self.conn)
+            salidas = self.remoto().salidas
             hechos = procesar.procesar_mensajes(self.conn, self.remoto(), ahora, canal=PERFIL,
                                                 salidas=1 if listo else 0)
             if procesar._salidas_desde(self.conn, desde, PERFIL):
-                self._pausar(solo_desborde=False)
+                self._tras_acciones(salidas, solo_desborde=False)
             return hechos
         except ParadaCanal:
             raise
@@ -318,13 +319,21 @@ class Cerebro:
         solo_desborde = modo != "activo" or procesar.circuito_abierto(self.conn, ahora, PERFIL) is not None
         if solo_desborde and procesar.desborde_por_modo(self.conn, ahora, PERFIL) is None:
             return False
-        antes = self._acciones()
+        antes, salidas = self._acciones(), self.remoto().salidas
         atendidos = procesar.procesar_lote(self.conn, self.remoto(), ahora, self.rng, maximo=1, reloj=self.reloj,
                                            solo_desborde=solo_desborde, canal=PERFIL)
         if self._acciones() == antes:
             return bool(atendidos)  # reglas (saltado, simulado…): sin pausa
-        self._pausar(solo_desborde)
+        self._tras_acciones(salidas, solo_desborde)
         return True
+
+    def _tras_acciones(self, salidas_antes: int, solo_desborde: bool) -> None:
+        """Si algo pudo salir en Facebook, la pausa de siempre. Si no (p. ej. la pública no encontró el comentario),
+        30–60 s: un intento fallido no gasta el turno de los DMs de detrás (CONTRATOS §22)."""
+        if self.remoto().salidas != salidas_antes:
+            self._pausar(solo_desborde)
+        else:
+            self.proximo_paso = self.reloj() + ritmo_perfil.pausa_sin_salida(self.rng)
 
     def _pausar(self, solo_desborde: bool) -> None:
         """La pausa tras una acción que sale (DM, respuesta o mensaje por Messenger), con su descanso largo."""

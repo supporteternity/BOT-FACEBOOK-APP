@@ -308,3 +308,47 @@ def test_sin_correo_el_perfil_no_encarga_nada_a_la_computadora(conn, vps, monkey
     monkeypatch.setattr(bucle, "_correo_listo", lambda: True)
     correr(c, agente, reloj, 60)
     assert conn.execute("SELECT COUNT(*) FROM trabajos_perfil WHERE tipo = 'comprobar_sesion'").fetchone()[0] >= 1
+
+
+# ---------------------------------------------------------------- CONTRATOS §22: un intento sin salida no gasta turno
+
+
+@pytest.mark.parametrize("resultado,salio", [
+    ({"ok": True, "respuesta_id": "r1"}, True),
+    ({"error": "antes_de_enviar", "detalle": "No se encontró el comentario"}, False),
+    ({"error": "no_empezado"}, False),
+    ({"error": "cerrado"}, False),
+    ({"error": "no_disponible"}, False),
+    ({"error": "tras_enviar"}, True),
+    ({"error": "ya_empezado"}, True),
+    ({"error": "chat_sin_confirmar"}, True),
+    ({"error": "parada", "clase": "captcha", "sin_enviar": True}, False),
+    ({"error": "parada", "clase": "captcha", "sin_enviar": False}, True),
+    ({"error": "parada", "clase": "captcha"}, True),  # sin `sin_enviar` claro: quizá salió
+    ({"raro": 1}, True),  # resultado no válido: ante la duda, salió
+])
+def test_pudo_salir(resultado, salio):
+    from bot.perfil.remoto import pudo_salir
+
+    assert pudo_salir(resultado) is salio
+
+
+def test_la_publica_que_no_encuentra_el_comentario_no_frena_los_dm(conn, vps, monkeypatch):
+    """El caso del cliente (12 dic): la respuesta en el reel falla sin publicar nada. Sus reintentos van primero en la
+    cola, pero ya no se llevan la pausa entera: el DM del siguiente sale enseguida."""
+    from bot.perfil import ritmo as ritmo_perfil
+
+    _, agente, reloj = vps
+    monkeypatch.setattr(ritmo_perfil, "pausa", lambda conn, ahora, rng: timedelta(minutes=20))
+    activar_post(conn)
+    agente.posts[POST] = [comentario(str(i), str(700 + i), INICIO) for i in (1, 2)]
+    agente.errores["responder"] = {"error": "antes_de_enviar", "detalle": "No se encontró el comentario"}
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 5 * 60)
+    dm = dict(conn.execute("SELECT id, dm_en IS NOT NULL FROM comentarios").fetchall())
+    assert dm == {f"perfil:{POST}_1": 1, f"perfil:{POST}_2": 0}  # el 1.º: DM y 20 min de pausa
+    correr(c, agente, reloj, 20 * 60)  # 1.ª pausa acabada: reintento fallido de la pública (30–60 s) y el DM del 2.º
+    dm = dict(conn.execute("SELECT id, dm_en IS NOT NULL FROM comentarios").fetchall())
+    assert dm == {f"perfil:{POST}_1": 1, f"perfil:{POST}_2": 1}
+    assert agente.mensajes_con("702", "") == 1
+    assert agente.respuestas == {}  # nada se publicó

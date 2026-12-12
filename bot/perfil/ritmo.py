@@ -4,8 +4,8 @@ solo añade el tecleo humano.
 - Descanso diario `perfil_descanso` (por defecto 02:00–06:00) en la hora del dueño (`perfil_zona`): no sale nada.
   Los comentarios de la noche esperan a que acabe.
 - Pausa entre comentarios: media = «Cada cuánto escribe» (`perfil_cada_dm`, CONTRATOS §14.1), ±50 %, nunca menos
-  de 30 s. Durante el calentamiento (100 → 250 → elegido, `bot.ritmo.tope_dm`) manda la más lenta de las dos: la
-  elegida o `3600 / DMs por hora` (tope del calentamiento entre las horas activas, 24 h − descanso).
+  de 30 s. También durante el calentamiento (CONTRATOS §21): el calentamiento solo limita el tope diario
+  (100 → 250 → elegido, `bot.ritmo.tope_dm`), no la pausa.
 - Descanso largo de 5–15 min cada 12–20 acciones.
 - Desborde con el perfil frenado: 20–40 s entre respuestas (el mínimo de 20 s lo pone también `procesar`).
 - Lecturas de publicaciones y comentarios: 20 por hora como mucho. Bandeja: cada 3–6 min, 20 por hora como mucho.
@@ -19,8 +19,6 @@ from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from bot import config
-from bot import ritmo as ritmo_base
-from bot.canal import PERFIL
 from bot.perfil import trabajos
 
 PAUSA_MINIMA = timedelta(seconds=30)
@@ -60,17 +58,9 @@ def horas_activas(conn: sqlite3.Connection) -> float:
     return max(1.0, 24 - minutos / 60)
 
 
-def dm_por_hora(conn: sqlite3.Connection, ahora: datetime) -> float:
-    return ritmo_base.tope_dm(conn, ahora, PERFIL) / horas_activas(conn)
-
-
 def pausa_media(conn: sqlite3.Connection, ahora: datetime) -> timedelta:
-    elegida = float(config.leer(conn, "perfil_cada_dm"))
-    if ritmo_base.tope_dm(conn, ahora, PERFIL) >= config.leer(conn, "perfil_tope_diario_dm") and elegida > 0:
-        return timedelta(seconds=elegida)  # sin calentamiento: la elegida
-    por_hora = dm_por_hora(conn, ahora)
-    repartida = 3600 / por_hora if por_hora > 0 else 3600.0
-    return timedelta(seconds=max(elegida, repartida))
+    """La elegida en «Cada cuánto escribe», también durante el calentamiento (CONTRATOS §21)."""
+    return timedelta(seconds=float(config.leer(conn, "perfil_cada_dm")))
 
 
 def pausa(conn: sqlite3.Connection, ahora: datetime, rng: random.Random) -> timedelta:

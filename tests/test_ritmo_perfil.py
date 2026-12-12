@@ -44,11 +44,14 @@ def test_por_defecto_cada_2_minutos_y_medio(conn):
     assert ritmo.pausa_media(conn, AHORA).total_seconds() == pytest.approx(150)
 
 
-@pytest.mark.parametrize("cada,media_s", [(40, 288), (150, 288), (450, 450)])
-def test_en_el_calentamiento_manda_la_mas_lenta(conn, cada, media_s):
+@pytest.mark.parametrize("dias", [0, 6, 9, 13])
+@pytest.mark.parametrize("cada", [450, 150, 40])
+def test_en_el_calentamiento_tambien_la_elegida(conn, dias, cada):
+    """CONTRATOS §21: el calentamiento limita el tope del día, no la pausa."""
     config.guardar(conn, "perfil_cada_dm", cada)
-    dm_ok(conn, AHORA - timedelta(days=9))  # segunda semana: 250 al día en 20 h = 288 s
-    assert ritmo.pausa_media(conn, AHORA).total_seconds() == pytest.approx(media_s)
+    dm_ok(conn, AHORA - timedelta(days=dias))
+    assert ritmo_base.tope_dm(conn, AHORA, PERFIL) < config.leer(conn, "perfil_tope_diario_dm")
+    assert ritmo.pausa_media(conn, AHORA).total_seconds() == pytest.approx(cada)
 
 
 @pytest.mark.parametrize("dias,tope", [(0, 100), (6, 100), (8, 250), (13, 250), (15, 1000)])
@@ -60,7 +63,7 @@ def test_calentamiento_100_250_y_despues_el_elegido(conn, dias, tope):
 
 def test_sin_ningun_dm_es_la_primera_semana(conn):
     assert ritmo_base.tope_dm(conn, AHORA, PERFIL) == 100
-    assert ritmo.pausa_media(conn, AHORA).total_seconds() == pytest.approx(720)  # 5 por hora
+    assert ritmo.pausa_media(conn, AHORA).total_seconds() == pytest.approx(150)  # §21: la elegida
 
 
 def test_pausa_al_azar_media_mas_menos_50_y_nunca_menos_de_30_s(conn):

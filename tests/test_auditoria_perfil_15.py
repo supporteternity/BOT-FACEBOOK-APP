@@ -262,8 +262,12 @@ def test_los_chats_del_perfil_cuentan_para_el_tope_y_el_calentamiento(conn):
     assert ritmo.tope_dm(conn, AHORA, PERFIL) == 500
 
 
-def test_en_el_bucle_un_mensaje_por_paso_con_la_pausa(conn, vps):
+def test_en_el_bucle_un_mensaje_por_paso_con_la_pausa(conn, vps, monkeypatch):
     _, agente, reloj = vps
+    # La pausa fija de 15 min (su valor sale de «Cada cuánto escribe», CONTRATOS §21): aquí se mira que se use.
+    from bot.perfil import ritmo as ritmo_perfil
+
+    monkeypatch.setattr(ritmo_perfil, "pausa", lambda conn, ahora, rng: timedelta(minutes=15))
     c = cerebro(conn, agente, reloj)
     correr(c, agente, reloj, 30)
     with conn:  # gente que ya comentó: sus mensajes cuentan desde el primero (CONTRATOS §15.12)

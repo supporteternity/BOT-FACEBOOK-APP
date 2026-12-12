@@ -172,7 +172,36 @@ def abrir(ctx: Contexto, numero: str, aceptar: bool = False, alias: str = "") ->
         ctx.revisar()
         if not (_ruta_es_de(ctx, numero) and _cabecera_es_de(ctx, numero, alias)):
             raise ctx.error(f"No se pudo confirmar que el chat abierto es el de {numero}", ChatSinConfirmar)
+    if _pasar_al_cifrado(ctx, numero):
+        # Otra página: se vuelve a confirmar que es su chat antes de escribir nada.
+        if not ctx.aparece(ctx.loc(sel("chat_cargado")), ctx.carga_ms):
+            ctx.revisar()
+            raise ctx.error(f"No se abrió el chat cifrado con {numero}")
+        if not (_ruta_es_de(ctx, numero) and _cabecera_es_de(ctx, numero, alias)):
+            ctx.pagina.wait_for_timeout(1_500)
+            ctx.revisar()
+            if not (_ruta_es_de(ctx, numero) and _cabecera_es_de(ctx, numero, alias)):
+                raise ctx.error(f"No se pudo confirmar que el chat cifrado es el de {numero}", ChatSinConfirmar)
     return _estado(ctx, numero, aceptar)
+
+
+def _pasar_al_cifrado(ctx: Contexto, numero: str) -> bool:
+    """Chat viejo (de antes del cifrado) sin cuadro de escribir: pulsa «Continue», que lleva al chat cifrado de esa
+    persona (captura del 12 dic). True si lo pulsó."""
+    editor = ctx.loc(sel("chat_editor"))
+    if editor.count() and editor.first.is_visible():
+        return False
+    boton = ctx.loc(sel("chat_continuar_cifrado"))
+    if not (boton.count() == 1 and boton.first.is_visible()):
+        return False
+    antes = ctx.pagina.url
+    boton.first.click()
+    log.info("Chat de %s de antes del cifrado: se pasa al chat cifrado", numero)
+    try:
+        ctx.pagina.wait_for_url(lambda u: u != antes, timeout=ctx.carga_ms)
+    except Exception:  # noqa: BLE001 — si no cambia, lo dirá la comprobación de después
+        ctx.revisar()
+    return True
 
 
 def _numero_de_enlace(href: str) -> str | None:

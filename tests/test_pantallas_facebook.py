@@ -79,6 +79,7 @@ def personas() -> dict[str, Persona]:
         Persona("971", "Cifrada Alias", alias="cifrada.alias", cabecera_alias=True, hilo="5550971",
                 historial=[Msg(False, "hola, info")]),
         Persona("972", "Nueva Cifrada", hilo="5550972"),
+        Persona("973", "Antes Del Cifrado", hilo="5550973", antes_del_cifrado=True),
     ]
     return {p.numero: p for p in lista}
 
@@ -726,6 +727,14 @@ def test_dm_a_un_chat_cifrado_se_envia_y_confirma(fb, falso):
     assert envio.estado == "enviado"
     assert [e["numero"] for e in falso.enviados] == ["972"]
     assert fb.dm_ya_enviado("972", MARCA) is True
+
+
+def test_dm_a_un_chat_de_antes_del_cifrado_pulsa_continue_y_se_envia(fb, falso):
+    """Captura del 12 dic: /messages/t/<número> abría el chat viejo, sin cuadro de escribir, con «Continue»."""
+    envio = fb.enviar("973", TEXTO, MARCA, Pulsar())
+    assert envio.estado == "enviado"
+    assert [e["numero"] for e in falso.enviados] == ["973"]
+    assert any("/messages/e2ee/t/5550973" in v for v in falso.visitas)
 
 
 def test_bandeja_con_chats_cifrados_devuelve_el_numero_de_la_persona(fb, falso):

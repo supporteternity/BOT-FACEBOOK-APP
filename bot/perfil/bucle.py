@@ -432,6 +432,7 @@ def candado(carpeta: Path | None = None):
 
 def arrancar(conn: sqlite3.Connection, ahora: datetime) -> tuple[int, int]:
     """Al arrancar (regla 7): trabajos a medias cerrados y confirmaciones colgadas revisadas."""
+    bandeja.arreglo_chats_antiguos(conn, ahora)  # CONTRATOS §15.12, una sola vez
     cancelados, caducados = trabajos.recuperar_al_arrancar(conn, ahora)
     if cancelados or caducados:
         with db.junto(conn):

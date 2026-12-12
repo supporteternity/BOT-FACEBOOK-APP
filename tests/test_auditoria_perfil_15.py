@@ -266,6 +266,10 @@ def test_en_el_bucle_un_mensaje_por_paso_con_la_pausa(conn, vps):
     _, agente, reloj = vps
     c = cerebro(conn, agente, reloj)
     correr(c, agente, reloj, 30)
+    with conn:  # gente que ya comentó: sus mensajes cuentan desde el primero (CONTRATOS §15.12)
+        for n in ("801", "802"):
+            conn.execute("INSERT INTO contactos (user_id, usuario, plataforma) VALUES (?, 'x', 'facebook_perfil')",
+                         (f"perfil:{n}",))
     agente.escribe_la_persona("801", "mi número es 801 555 1234")
     agente.escribe_la_persona("802", "mi número es 801 555 9876")
     correr(c, agente, reloj, 4 * 60)  # la bandeja se lee cada 3–6 min

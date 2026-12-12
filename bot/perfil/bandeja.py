@@ -10,6 +10,10 @@ el resultado no llega, la siguiente lectura lo trae otra vez y el `mid` evita el
 Qué chats (respuesta del dueño, 1 dic): **todos** (`perfil_bandeja = 'todos'`). Un amigo que escriba un teléfono o
 «info» también cuenta. Con `conocidos`, solo personas que el bot ya conoce y solicitudes de desconocidos.
 Los mensajes propios (los del bot o los que el dueño escribe a mano) no se guardan como mensajes de la persona.
+
+Chats antiguos (CONTRATOS §15.12, 12 dic): la primera lectura del chat de alguien que el bot no conoce (y que no es
+una solicitud) es solo el punto de partida: se guarda con `procesado = 1` (sin leads, confirmación ni información).
+Lo que escriba después sí cuenta.
 """
 
 from __future__ import annotations
@@ -63,16 +67,19 @@ def guardar(conn: sqlite3.Connection, resultado: dict, ahora: datetime) -> int:
                          "'mensaje', ?)", (user_id, nombre, PERFIL.plataforma))
             if nombre:
                 conn.execute("UPDATE contactos SET usuario = ? WHERE user_id = ? AND usuario = ''", (nombre, user_id))
+            # Solo el punto de partida: historial de alguien que el bot no conocía (CONTRATOS §15.12).
+            de_antes = 1 if not conocido and chat.get("solicitud") is not True else 0
             for m in mensajes[:MAX_MENSAJES]:
                 if not isinstance(m, dict) or m.get("propio") is not False:
                     continue  # propio o sin saberlo: no es un mensaje de la persona
                 firma, texto = m.get("firma"), m.get("texto")
                 if not (isinstance(firma, str) and RE_FIRMA.fullmatch(firma)) or not isinstance(texto, str):
                     continue
-                nuevos += conn.execute(
+                guardado = conn.execute(
                     "INSERT OR IGNORE INTO mensajes (user_id, de, texto, creado_en, procesado, mid, plataforma) "
-                    "VALUES (?, 'persona', ?, ?, 0, ?, ?)", (user_id, texto[:MAX_TEXTO], iso(ahora),
+                    "VALUES (?, 'persona', ?, ?, ?, ?, ?)", (user_id, texto[:MAX_TEXTO], iso(ahora), de_antes,
                                                              f"perfil:{firma}", PERFIL.plataforma)).rowcount
+                nuevos += 0 if de_antes else guardado
             ultima = chat.get("firma_ultima")
             if isinstance(ultima, str) and RE_FIRMA.fullmatch(ultima):
                 # En la misma transacción que los mensajes: si algo falla, ni lo uno ni lo otro.
@@ -80,3 +87,24 @@ def guardar(conn: sqlite3.Connection, resultado: dict, ahora: datetime) -> int:
     if nuevos:
         log.info("Bandeja del perfil: %s mensaje(s) nuevo(s)", nuevos)
     return nuevos
+
+
+ARREGLO_CHATS_ANTIGUOS = "arreglo_chats_antiguos"  # clave en `telemetria`: el arreglo único ya se hizo
+
+
+def arreglo_chats_antiguos(conn: sqlite3.Connection, ahora: datetime) -> bool:
+    """Una sola vez (CONTRATOS §15.12, 12 dic): la primera lectura de la bandeja tomó chats antiguos como nuevos. Las
+    confirmaciones e información del perfil que seguían pendientes no se mandan. Solo datos, sin tocar el esquema.
+    True si lo hizo ahora."""
+    with db.junto(conn, inmediata=True):
+        if conn.execute("SELECT 1 FROM telemetria WHERE clave = ?", (ARREGLO_CHATS_ANTIGUOS,)).fetchone():
+            return False
+        leads = conn.execute("UPDATE leads SET confirmacion = 'fuera_de_plazo', confirmacion_en = ? "
+                             "WHERE plataforma = ? AND confirmacion = 'pendiente'",
+                             (iso(ahora), PERFIL.plataforma)).rowcount
+        info = conn.execute("UPDATE contactos SET resultado = 'info_omitida' WHERE plataforma = ? "
+                            "AND resultado = 'info_pendiente'", (PERFIL.plataforma,)).rowcount
+        conn.execute("INSERT INTO telemetria (clave, valor) VALUES (?, ?)", (ARREGLO_CHATS_ANTIGUOS, iso(ahora)))
+    if leads or info:
+        log.info("Chats antiguos: %s confirmación(es) y %s información(es) pendientes que no se mandan", leads, info)
+    return True

@@ -52,6 +52,9 @@ class Persona:
     # Chat cifrado (calibración 11 dic): la dirección lleva el número del CHAT (/messages/e2ee/t/<hilo>), no el de la
     # persona. /messages/t/<número> lleva ahí. None = chat normal (/messages/t/<número>).
     hilo: str | None = None
+    # Captura del 12 dic: /messages/t/<número> abre el chat VIEJO (de antes del cifrado), sin cuadro de escribir:
+    # «These messages were sent before this chat was secured…» y un botón «Continue» que lleva al cifrado.
+    antes_del_cifrado: bool = False
 
 
 @dataclass
@@ -152,7 +155,8 @@ class FalsoFacebook:
         if self.aviso == "checkpoint" and not u.path.startswith("/checkpoint"):
             return f"{BASE}/checkpoint/828281030927956/"
         m = re.fullmatch(r"/messages/t/(\d+)/?", u.path)
-        if m and m.group(1) in self.personas and self.personas[m.group(1)].hilo:
+        if m and m.group(1) in self.personas and self.personas[m.group(1)].hilo \
+                and not self.personas[m.group(1)].antes_del_cifrado:
             return f"{BASE}/messages/e2ee/t/{self.personas[m.group(1)].hilo}/"
         q = parse_qs(u.query)
         if self.alias_cuenta and u.path.rstrip("/") == "/profile.php" and q.get("id") == [self.cuenta] \
@@ -170,10 +174,12 @@ class FalsoFacebook:
         if camino.startswith("/checkpoint"):
             return self._pagina('<div role="main"><h2>Confirma tu identidad</h2><p>Introduce el código que te '
                                 'enviamos.</p></div>', avisos=False)
-        m = re.fullmatch(r"/messages/(?:e2ee/)?t/(\d+)", camino)
+        m = re.fullmatch(r"/messages/(e2ee/)?t/(\d+)", camino)
         if m:
-            por_hilo = next((p.numero for p in self.personas.values() if p.hilo == m.group(1)), None)
-            return self._chat(por_hilo or m.group(1))
+            por_hilo = next((p.numero for p in self.personas.values() if p.hilo == m.group(2)), None)
+            numero = por_hilo or m.group(2)
+            p = self.personas.get(numero)
+            return self._chat(numero, viejo=bool(p and p.antes_del_cifrado and not m.group(1)))
         if camino in ("/messages", "/messages/t"):
             return self._bandeja(False)
         if camino == "/messages/requests":
@@ -329,7 +335,7 @@ async function gql(op, vars) {
     def _bandeja(self, solicitudes: bool) -> str:
         return self._pagina(self._lista_chats(solicitudes) + '<div role="main"><p>Selecciona un chat</p></div>')
 
-    def _chat(self, numero: str) -> str:
+    def _chat(self, numero: str, viejo: bool = False) -> str:
         p = self.personas.get(numero)
         if p is None:
             p = Persona(numero, "Usuario de Facebook", modo="cerrados")
@@ -342,7 +348,12 @@ async function gql(op, vars) {
             href = f"/{p.alias}/" if p.cabecera_alias and p.alias else f"/{n}/"
             cabecera = f'<a href="{href}" role="link">{escape(p.nombre)}</a>'
         filas = "".join(self._fila(m, p.nombre, p.numero, i) for i, m in enumerate(p.historial))
-        if p.modo == "cerrados":
+        if viejo:
+            abajo = (f'<div><span dir="auto">These messages were sent before this chat was secured with end-to-end '
+                     f'encryption. You can\'t reply, react or forward.</span><div><div aria-label="Continue" '
+                     f'role="button" tabindex="0" onclick="location.href=\'{BASE}/messages/e2ee/t/{p.hilo}/\'">'
+                     f'<span dir="auto"><span>Continue</span></span></div></div></div>')
+        elif p.modo == "cerrados":
             abajo = "<div><span>No puedes enviar mensajes a esta cuenta.</span></div>"
         elif p.solicitud:
             abajo = ('<div id="sol"><p>Si respondes, podrá ver tu información.</p>'

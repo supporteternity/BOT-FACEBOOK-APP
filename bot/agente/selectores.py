@@ -134,6 +134,11 @@ _def("chat_mensaje_texto", 'div[dir="auto"]', "chat", CONFIRMADO, nota="dentro d
 _def("chat_marca_propio", "h5, h6", "chat", nota="plan B: texto oculto «Enviaste» / «You sent»")
 _def("chat_aviso_mensaje", '[role="note"]', "chat", nota="aviso rojo bajo un mensaje («No se envió»…)")
 _def("chat_editor", '[role="main"] [role="textbox"][contenteditable="true"]', "chat", CONFIRMADO)
+# Captura del 12 dic: /messages/t/<número> puede abrir el chat VIEJO (de antes del cifrado), sin cuadro de escribir,
+# con «These messages were sent before this chat was secured…» y este botón, que lleva al chat cifrado.
+_def("chat_continuar_cifrado", '[role="main"] [role="button"][aria-label="Continue"], '
+     '[role="main"] [role="button"][aria-label="Continuar"]', "chat", CONFIRMADO,
+     nota="«Continue» confirmado en inglés; «Continuar» sin ver")
 _def("chat_aceptar_solicitud", '[role="main"] [role="button"]', "chat", nota=f"solo con texto exacto {r'Aceptar|Accept'}")
 
 # Bandeja (§3.5)

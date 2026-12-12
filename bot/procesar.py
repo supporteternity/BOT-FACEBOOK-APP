@@ -1602,6 +1602,15 @@ def _nombre_conocido(conn: sqlite3.Connection, psid: str) -> str:
 
 def _mensaje(conn: sqlite3.Connection, graph: Graph | None, m: sqlite3.Row, ahora: datetime, canal: Canal) -> None:
     psid = m["user_id"]
+    if reglas.es_ofensivo(m["texto"], config.leer(conn, "palabras_ofensivas")):
+        # CONTRATOS §19: un mensaje con palabras ofensivas no hace nada (ni lead, ni información). Queda revisado.
+        with db.junto(conn, inmediata=True):
+            if conn.execute("UPDATE mensajes SET procesado = 1, clase = 'otro' WHERE id = ? AND procesado = 0",
+                            (m["id"],)).rowcount:
+                conn.execute("INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES (?, ?, ?, ?)",
+                             ("mensaje_ofensivo", "mensaje con palabras ofensivas: el bot no contesta", iso(ahora),
+                              canal.plataforma))
+        return
     telefono = conversacion.extraer_telefono(m["texto"])
     k = conn.execute("SELECT humano, telefono FROM contactos WHERE user_id = ?", (psid,)).fetchone()
     sera_lead = bool(telefono) and not (k and (k["humano"] or k["telefono"] == telefono))

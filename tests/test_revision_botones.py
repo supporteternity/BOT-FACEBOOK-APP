@@ -29,11 +29,12 @@ def test_conexion_a_medias_dice_lo_que_falta(dueno, conn):  # noqa: F811
     assert "Falta todavía" in r.text and "Page ID" in r.text and "token de la Página" in r.text
 
 
-# D3 — En el Perfil, «Escribe el enlace de tu página (landing)» llevaba a unos Ajustes sin ese campo.
+# D3 — En el Perfil, «Escribe el enlace de tu página (landing)» llevaba a unos Ajustes sin ese campo. Desde CONTRATOS
+# §19, Ajustes del perfil tiene el campo y el paso lleva allí.
 def test_paso_landing_del_perfil_lleva_a_los_ajustes_con_el_campo(dueno):  # noqa: F811
     html = perfil(dueno).get("/").text
-    assert 'href="/ajustes?vista=pagina#landing"' in html
-    ajustes = dueno.get("/ajustes?vista=pagina").text
+    assert 'href="/ajustes?vista=perfil#landing"' in html
+    ajustes = dueno.get("/ajustes?vista=perfil").text
     assert 'name="landing"' in ajustes and 'id="landing"' in ajustes
 
 

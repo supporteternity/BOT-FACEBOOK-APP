@@ -986,7 +986,7 @@ def crear_app() -> FastAPI:
                   "enlace": "/correo", "boton": "Configurar el correo", "opcional": False}]
         hay = bool(cfg["landing"])
         pasos.append({"hecho": hay, "texto": "Enlace de tu página (landing): listo" if hay else "Escribe el enlace de tu página (landing)",
-                      "enlace": "/ajustes?vista=pagina#landing", "boton": "Ir a Ajustes",
+                      "enlace": f"/ajustes?vista={canal.nombre}#landing", "boton": "Ir a Ajustes",
                       "opcional": False})
         for tipo in TEXTOS_NECESARIOS:
             hay = activos.get(tipo, 0) > 0
@@ -1611,6 +1611,41 @@ def crear_app() -> FastAPI:
         canal = CANALES_PANEL.get(request.query_params.get("vista", "")) or canal_de(request)
         return ver_ajustes_(request, conn, config.leer_todo(conn), canal=canal)
 
+    def compartidos_del_form(form, cfg: dict) -> dict:
+        """Ajustes compartidos por la Página y el perfil (CONTRATOS §19): enlace, UTM, palabras clave, quién se salta y
+        leads. Un campo que no viene en el formulario se queda como estaba."""
+        utm = dict(cfg.get("utm") or {})
+        utm["utm_source"] = str(form.get("utm_source", utm.get("utm_source", "facebook"))).strip() or "facebook"
+        utm["utm_campaign"] = str(form.get("utm_campaign", utm.get("utm_campaign", ""))).strip()
+        return {
+            "landing": str(form.get("landing", cfg["landing"])).strip(),
+            "utm": utm,
+            "palabras_ofensivas": _lineas(str(form.get("palabras_ofensivas", "\n".join(cfg["palabras_ofensivas"])))),
+            "cuentas_equipo": _lineas(str(form.get("cuentas_equipo", "\n".join(cfg["cuentas_equipo"])))),
+            "emails_leads": _lineas(str(form.get("emails_leads", "\n".join(cfg["emails_leads"])))),
+            "webhook_leads": str(form.get("webhook_leads", cfg["webhook_leads"])).strip(),
+            "palabras_clave": _lineas(str(form.get("palabras_clave", "\n".join(cfg["palabras_clave"])))),
+        }
+
+    def validar_compartidos(nuevos: dict) -> None:
+        """Lanza ValueError con el texto para la persona si un ajuste compartido no vale."""
+        if nuevos["landing"] and not re.match(r"^https?://[^\s/]+\.[^\s]+$", nuevos["landing"]):
+            raise ValueError("el enlace de tu página tiene que ser completo, por ejemplo https://academia.com/clase.")
+        for clave in ("utm_source", "utm_campaign"):
+            if not RE_UTM.fullmatch(nuevos["utm"][clave]):
+                raise ValueError(f"«{nuevos['utm'][clave]}» no vale para {clave}: solo letras, números, guion, guion "
+                                 "bajo y punto (sin espacios), hasta 60.")
+        for correo in nuevos["emails_leads"]:
+            if not RE_EMAIL.match(correo):
+                raise ValueError(f"«{correo}» no parece un correo válido (correos para los leads).")
+
+    def aviso_acortador(landing: str) -> str | None:
+        host = (urlsplit(landing).hostname or "").lower() if landing else ""
+        if host.removeprefix("www.") in ACORTADORES:
+            return (f"Tu enlace usa un acortador ({host}). Meta suele marcar estos enlaces como sospechosos y puede "
+                    "bloquear los mensajes: mejor pon el enlace completo de tu página.")
+        return None
+
     @app.post("/ajustes/perfil", response_class=HTMLResponse)
     async def guardar_ajustes_perfil(request: Request, conn=Depends(conexion)):
         """Ajustes propios del perfil (P5). `perfil_publicaciones` y `perfil_bandeja` no se enseñan: los fijó el dueño
@@ -1629,6 +1664,7 @@ def crear_app() -> FastAPI:
                                                            "\n".join(cfg["perfil_usuarios_prueba"])))),
             "perfil_descanso": f"{desde}-{hasta}" if desde or hasta else cfg["perfil_descanso"],
             "perfil_zona": str(form.get("perfil_zona", cfg["perfil_zona"])).strip(),
+            **compartidos_del_form(form, cfg),
         }
         riesgo = form.get("entiendo_riesgo") == "1"
         try:
@@ -1658,6 +1694,7 @@ def crear_app() -> FastAPI:
                 raise ValueError(f"«{escrito['perfil_zona']}» no es una zona horaria conocida. Escríbela como "
                                  "America/Denver o Europe/Madrid.")
             nuevos = {**escrito, "perfil_tope_diario_dm": tope, "perfil_tope_diario_desborde": desborde}
+            validar_compartidos(nuevos)
             for clave, valor in nuevos.items():
                 config.validar(clave, valor)
         except (ValueError, config.ErrorConfig) as e:
@@ -1668,33 +1705,25 @@ def crear_app() -> FastAPI:
             with conn:
                 _evento_canal(conn, PERFIL, "modo_prueba",
                               "modo de prueba del perfil " + ("puesto" if nuevos["perfil_modo_prueba"] else "quitado"))
-        return ver_ajustes_(request, conn, config.leer_todo(conn), canal=PERFIL, guardado=True)
+        return ver_ajustes_(request, conn, config.leer_todo(conn), canal=PERFIL, guardado=True,
+                            aviso=aviso_acortador(nuevos["landing"]))
 
     @app.post("/ajustes", response_class=HTMLResponse)
     async def guardar_ajustes(request: Request, conn=Depends(conexion)):
         form = await request.form()
         cfg = config.leer_todo(conn)
         # Lo que escribió la persona, tal cual: si algo no vale, se le vuelve a enseñar sin perder sus cambios.
-        utm = dict(cfg.get("utm") or {})
-        utm["utm_source"] = form.get("utm_source", utm.get("utm_source", "facebook")).strip() or "facebook"
-        utm["utm_campaign"] = form.get("utm_campaign", utm.get("utm_campaign", "")).strip()
         escrito = {
-            "landing": form.get("landing", cfg["landing"]).strip(),
-            "utm": utm,
+            **compartidos_del_form(form, cfg),
             "tope_diario_dm": form.get("tope_diario_dm", str(cfg["tope_diario_dm"])).strip(),
             "desborde": form.get("desborde") == "1",
             "tope_diario_desborde": form.get("tope_diario_desborde", str(cfg["tope_diario_desborde"])).strip(),
-            "palabras_ofensivas": _lineas(form.get("palabras_ofensivas", "\n".join(cfg["palabras_ofensivas"]))),
-            "cuentas_equipo": _lineas(form.get("cuentas_equipo", "\n".join(cfg["cuentas_equipo"]))),
             "emails_alerta": _lineas(form.get("emails_alerta", "\n".join(cfg["emails_alerta"]))),
             "modo_prueba": form.get("modo_prueba") == "1",
             "usuarios_prueba": _lineas(form.get("usuarios_prueba", "\n".join(cfg["usuarios_prueba"]))),
             "me_gusta": form.get("me_gusta") == "1",
             "responder_respuestas": form.get("responder_respuestas") == "1",
-            "emails_leads": _lineas(form.get("emails_leads", "\n".join(cfg["emails_leads"]))),
-            "webhook_leads": form.get("webhook_leads", cfg["webhook_leads"]).strip(),
-            # «Que el bot no se frene» (CONTRATOS §12): palabra(s) clave y descanso de noche de la Página.
-            "palabras_clave": _lineas(form.get("palabras_clave", "\n".join(cfg["palabras_clave"]))),
+            # «Que el bot no se frene» (CONTRATOS §12): descanso de noche de la Página.
             "descanso": cfg["descanso"],
         }
         if "descanso_desde" in form or "descanso_hasta" in form:
@@ -1718,15 +1747,7 @@ def crear_app() -> FastAPI:
                       "tope_diario_dm": numero("tope_diario_dm", "«Máximo de mensajes privados al día»"),
                       "tope_diario_desborde": numero("tope_diario_desborde",
                                                      "«Máximo de respuestas de desborde al día»")}
-            if nuevos["landing"] and not re.match(r"^https?://[^\s/]+\.[^\s]+$", nuevos["landing"]):
-                raise ValueError("el enlace de tu página tiene que ser completo, por ejemplo https://academia.com/clase.")
-            for clave in ("utm_source", "utm_campaign"):
-                if not RE_UTM.fullmatch(utm[clave]):
-                    raise ValueError(f"«{utm[clave]}» no vale para {clave}: solo letras, números, guion, guion bajo y "
-                                     "punto (sin espacios), hasta 60.")
-            for correo in nuevos["emails_leads"]:
-                if not RE_EMAIL.match(correo):
-                    raise ValueError(f"«{correo}» no parece un correo válido (correos para los leads).")
+            validar_compartidos(nuevos)
             if nuevos["descanso"] and not config._franja_valida(nuevos["descanso"]):
                 raise ValueError("el descanso de noche necesita las dos horas, «desde» y «hasta», y que no sean "
                                  "iguales (o las dos vacías: sin descanso).")
@@ -1741,12 +1762,8 @@ def crear_app() -> FastAPI:
             with conn:
                 conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('modo_prueba', ?, ?)",
                              ("modo de prueba " + ("puesto" if nuevos["modo_prueba"] else "quitado"), iso(ahora())))
-        aviso = None
-        host = (urlsplit(nuevos["landing"]).hostname or "").lower() if nuevos["landing"] else ""
-        if host.removeprefix("www.") in ACORTADORES:
-            aviso = (f"Tu enlace usa un acortador ({host}). Meta suele marcar estos enlaces como sospechosos y puede "
-                     "bloquear los mensajes: mejor pon el enlace completo de tu página.")
-        return ver_ajustes_(request, conn, config.leer_todo(conn), guardado=True, aviso=aviso)
+        return ver_ajustes_(request, conn, config.leer_todo(conn), guardado=True,
+                            aviso=aviso_acortador(nuevos["landing"]))
 
     # ------------------------------------------------------------ correo de alertas
 

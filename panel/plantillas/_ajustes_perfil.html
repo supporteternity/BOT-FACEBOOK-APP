@@ -1,5 +1,5 @@
 {#- Ajustes con el selector en «Perfil» (P5-A). Lo incluye ajustes.html. Solo las claves propias del perfil; lo
-    compartido (enlace, palabras, leads…) se cambia con «Página». perfil_publicaciones y perfil_bandeja no se enseñan:
+    compartido (enlace, palabras, leads…) va en _ajustes_compartidos.html (CONTRATOS §19). perfil_publicaciones y perfil_bandeja no se enseñan:
     los fijó el dueño («activadas» y «todos»). -#}
 {% import "_comun.html" as c with context %}
 {%- set franja = (cfg.perfil_descanso or '').split('-') + ['', ''] -%}
@@ -15,6 +15,9 @@
 {% endif %}
 {% if guardado %}
 <div class="aviso aviso-verde" role="status">{{ c.icono('check') }}<div><h2>Guardado</h2><p>El perfil lo usará en su siguiente vuelta.</p></div></div>
+{% endif %}
+{% if aviso %}
+<div class="aviso aviso-ambar" role="status">{{ c.icono('alerta') }}<div><h2>Ojo con el enlace</h2><p>{{ aviso }}</p></div></div>
 {% endif %}
 
 <form method="post" action="/ajustes/perfil" class="ajustes" data-vigilar>
@@ -78,7 +81,9 @@
     </div>
   </section>
 
-  <p class="nota-correo tenue">{{ c.icono('info') }}<span>El enlace de tu página, los textos, las palabras ofensivas y los correos de leads son los mismos para la Página y el perfil: se cambian eligiendo «Página» arriba.</span></p>
+{% include "_ajustes_compartidos.html" %}
+
+  <p class="nota-correo tenue">{{ c.icono('info') }}<span>El enlace, la palabra clave, las palabras ofensivas, las cuentas del equipo, los leads y los textos son los mismos para la Página y el perfil.</span></p>
 
   <div class="barra-guardar">
     <span class="estado-cambios" aria-live="polite"><span class="sin-cambios">Sin cambios pendientes</span><span class="hay-cambios">Tienes cambios sin guardar</span></span>

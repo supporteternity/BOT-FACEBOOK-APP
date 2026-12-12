@@ -51,6 +51,7 @@ EVENTOS: dict[str, tuple[str, str]] = {
     "webhook_suscrito": ("Conexión: Página suscrita al webhook", "info"),
     "conexion_guardada": ("Conexión: datos de la Página guardados", "info"),
     "falta_texto": ("Falta un texto", "aviso"),
+    "mensaje_ofensivo": ("Mensaje con palabras ofensivas (sin respuesta)", "info"),
     "pasado_a_persona": ("Pasado a una persona del equipo", "aviso"),
     "reanudar": ("Reanudado", "info"),
     "reintentar": ("Reintento pedido desde el panel", "info"),

@@ -1,0 +1,53 @@
+{#- Ajustes compartidos por la Página y el perfil, en la vista «Perfil» (CONTRATOS §19). Mismos nombres de campo que
+    en ajustes.html: se guardan en las mismas claves, y cambiarlos aquí los cambia también para la Página. -#}
+  <section class="tarjeta" aria-labelledby="t-compartido">
+    <h2 id="t-compartido">Enlace y palabra clave</h2>
+    <p class="ayuda">Compartidos con la Página: si los cambias aquí, cambian también allí.</p>
+    <div class="campo" id="landing">
+      <label for="landing-url">Enlace de tu página (landing)</label>
+      <input id="landing-url" type="url" name="landing" value="{{ cfg.landing }}" placeholder="https://academia.com/clase-gratis" inputmode="url">
+      <p class="ayuda">La página a la que el bot manda a cada persona. Va dentro del mensaje privado, en el lugar de <code>{landing}</code>. No uses acortadores de enlaces: Meta los marca rápido.</p>
+    </div>
+    <div class="campo">
+      <label for="utm-campaign">Campaña (para medir las visitas, opcional)</label>
+      <input id="utm-campaign" class="corto" name="utm_campaign" value="{{ (cfg.utm or {}).get('utm_campaign', '') }}" placeholder="bot" maxlength="60" autocomplete="off">
+      <p class="ayuda">Se añade al enlace como <code>utm_campaign</code>, junto a <code>utm_source</code> (abajo), <code>utm_medium=dm</code> y la publicación (<code>utm_content</code>), para ver en tus estadísticas cuántas visitas trae el bot. Ejemplo: <code class="pequena">{{ ejemplo_utm }}</code></p>
+    </div>
+    <div class="campo">
+      <label for="utm-source">Origen (utm_source)</label>
+      <input id="utm-source" class="corto" name="utm_source" value="{{ (cfg.utm or {}).get('utm_source', 'facebook') }}" placeholder="facebook" maxlength="60" autocomplete="off">
+    </div>
+    <div class="campo">
+      <label for="palabras-clave">Palabra clave para pedir la información</label>
+      <textarea id="palabras-clave" name="palabras_clave" rows="2" required>{{ cfg.palabras_clave | join('\n') }}</textarea>
+      <p class="ayuda">Una por línea. Quien la escribe por Messenger recibe la información (sin importar mayúsculas ni acentos). La primera es la que piden los textos con <code>{palabra}</code>.</p>
+    </div>
+  </section>
+
+  <section class="tarjeta" aria-labelledby="t-quien">
+    <h2 id="t-quien">A quién atiende</h2>
+    <div class="campo">
+      <label for="ofensivas">Palabras ofensivas</label>
+      <textarea id="ofensivas" name="palabras_ofensivas" rows="5">{{ cfg.palabras_ofensivas | join('\n') }}</textarea>
+      <p class="ayuda">Una por línea. A los comentarios y los mensajes de Messenger que las usen, el bot no les contesta (en la Página y en el perfil).</p>
+    </div>
+    <div class="campo">
+      <label for="equipo">Cuentas del equipo</label>
+      <textarea id="equipo" name="cuentas_equipo" rows="3" placeholder="Nombre Apellido">{{ cfg.cuentas_equipo | join('\n') }}</textarea>
+      <p class="ayuda">Una por línea: el nombre de Facebook o su número de usuario (en el perfil, también el alias con @ delante, por ejemplo @ana.lopez). Sus comentarios se saltan. Los de la propia Página, siempre.</p>
+    </div>
+  </section>
+
+  <section class="tarjeta" id="leads" aria-labelledby="t-leads">
+    <h2 id="t-leads">Leads (personas que dejan su número)</h2>
+    <div class="campo">
+      <label for="emails-leads">Correos que reciben cada lead</label>
+      <textarea id="emails-leads" name="emails_leads" rows="3" placeholder="ventas@academia.com">{{ cfg.emails_leads | join('\n') }}</textarea>
+      <p class="ayuda">Uno por línea. Vacío = a los correos de alertas (los de <a href="/correo">Correo</a>). Llega un correo por cada número, al momento.</p>
+    </div>
+    <div class="campo">
+      <label for="webhook">Enlace para mandar cada lead a tu sistema de ventas (webhook de GoHighLevel u otro) — opcional</label>
+      <input id="webhook" type="url" name="webhook_leads" value="{{ cfg.webhook_leads }}" placeholder="https://services.leadconnectorhq.com/hooks/…" inputmode="url">
+      <p class="ayuda">En GoHighLevel: Automatización → crea un flujo con el disparador «Inbound Webhook» y copia aquí su enlace. El bot le manda nombre, número, publicación y fecha.</p>
+    </div>
+  </section>

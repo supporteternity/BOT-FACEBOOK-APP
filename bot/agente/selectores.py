@@ -245,9 +245,10 @@ DIALOGOS_CONOCIDOS = (
     "menú", "menu", "permitir cookies", "allow the use of cookies",
 )
 DIALOGOS_CONOCIDOS_FIN = ("'s post", "’s post")
-# Por el nombre ENTERO (no el principio): el panel de chats de la portada (cliente, 11 dic). Otro nombre que empiece
-# por «Messenger» sigue siendo desconocido.
-DIALOGOS_CONOCIDOS_EXACTOS = ("messenger",)
+# Por el nombre ENTERO (no el principio): el panel de chats de la portada (cliente, 11 dic) y la tarjeta de una
+# persona al pasar el ratón por su nombre en los comentarios (cliente, 12 dic; «Vista previa…» en español sin ver).
+# Otro nombre que empiece igual sigue siendo desconocido.
+DIALOGOS_CONOCIDOS_EXACTOS = ("messenger", "link preview")
 CERRABLES: dict[str, str] = {
     # aria-label del diálogo (minúsculas, principio) → texto exacto del botón que lo cierra sin aceptar nada.
     "activar notificaciones": "Ahora no",

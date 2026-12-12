@@ -144,6 +144,20 @@ def test_el_panel_de_messenger_no_para():
     assert vigia.analizar(modal, f"{B}/", "100", "100") is None
 
 
+def test_la_tarjeta_al_pasar_por_un_nombre_no_para():
+    """Cliente, 12 dic: al leer comentarios de un reel, Facebook abre la tarjeta de la persona al pasar el ratón por
+    su nombre: aria-modal="true", aria-hidden="true", aria-label «Link preview». El bot se paraba en leer_comentarios.
+    Un aviso dentro sigue parando."""
+    tarjeta = ('<html><body><div aria-hidden="true" aria-label="Link preview" aria-modal="true">'
+               '<a aria-label="Ana" href="/ana">Ana</a><span>Vive en Monterrey</span></div></body></html>')
+    assert vigia.analizar(tarjeta, f"{B}/reel/1/", "100", "100") is None
+    aviso = ('<html><body><div aria-label="Link preview" aria-modal="true">'
+             '<p>Se ha bloqueado temporalmente tu cuenta</p></div></body></html>')
+    assert vigia.analizar(aviso, f"{B}/reel/1/", "100", "100")[0] == "restringido"
+    otra = '<html><body><div aria-modal="true" aria-label="Link preview: confirma">x</div></body></html>'
+    assert vigia.analizar(otra, f"{B}/reel/1/", "100", "100")[0] == "desconocido"
+
+
 def test_dentro_del_panel_de_messenger_se_sigue_parando():
     """Solo se conoce la ventana llamada exactamente «Messenger»: un PIN dentro, otro nombre o un aviso, paran."""
     pin = ('<html><body><div role="dialog" aria-label="Messenger">'

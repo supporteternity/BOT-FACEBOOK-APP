@@ -19,11 +19,11 @@ def test_opciones_del_contrato():
 
 def test_inicio_del_perfil_enseña_la_tarjeta_con_todos_los_botones(dueno):  # noqa: F811
     html = perfil(dueno).get("/").text
-    assert 'id="tope-dia"' in html and "Mensajes al día" in html
+    assert 'id="tope-dia"' in html and "Velocidad de respuesta" in html
     for v in PERFIL_OPCIONES:
         assert f'name="tope" value="{v}"' in html
     assert 'name="tope" value="500" checked' in html
-    assert html.count("velocidad-riesgo") == 2 and 'name="entiendo_riesgo"' in html
+    assert html.count("velocidad-riesgo") == 5 and 'name="entiendo_riesgo"' in html
     assert 'name="vista" value="perfil"' in html and "Escribe de media" in html
 
 

@@ -3,8 +3,9 @@ solo añade el tecleo humano.
 
 - Descanso diario `perfil_descanso` (por defecto 02:00–06:00) en la hora del dueño (`perfil_zona`): no sale nada.
   Los comentarios de la noche esperan a que acabe.
-- Pausa entre comentarios: media `3600 / DMs por hora`, ±50 %, nunca menos de 30 s. DMs por hora = tope efectivo
-  (con el calentamiento 100 → 250 → elegido, `bot.ritmo.tope_dm`) entre las horas activas (24 h − descanso).
+- Pausa entre comentarios: media = «Cada cuánto escribe» (`perfil_cada_dm`, CONTRATOS §14.1), ±50 %, nunca menos
+  de 30 s. Durante el calentamiento (100 → 250 → elegido, `bot.ritmo.tope_dm`) manda la más lenta de las dos: la
+  elegida o `3600 / DMs por hora` (tope del calentamiento entre las horas activas, 24 h − descanso).
 - Descanso largo de 5–15 min cada 12–20 acciones.
 - Desborde con el perfil frenado: 20–40 s entre respuestas (el mínimo de 20 s lo pone también `procesar`).
 - Lecturas de publicaciones y comentarios: 20 por hora como mucho. Bandeja: cada 3–6 min, 20 por hora como mucho.
@@ -64,10 +65,12 @@ def dm_por_hora(conn: sqlite3.Connection, ahora: datetime) -> float:
 
 
 def pausa_media(conn: sqlite3.Connection, ahora: datetime) -> timedelta:
+    elegida = float(config.leer(conn, "perfil_cada_dm"))
+    if ritmo_base.tope_dm(conn, ahora, PERFIL) >= config.leer(conn, "perfil_tope_diario_dm") and elegida > 0:
+        return timedelta(seconds=elegida)  # sin calentamiento: la elegida
     por_hora = dm_por_hora(conn, ahora)
-    if por_hora <= 0:
-        return timedelta(hours=1)
-    return timedelta(seconds=3600 / por_hora)
+    repartida = 3600 / por_hora if por_hora > 0 else 3600.0
+    return timedelta(seconds=max(elegida, repartida))
 
 
 def pausa(conn: sqlite3.Connection, ahora: datetime, rng: random.Random) -> timedelta:

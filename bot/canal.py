@@ -42,7 +42,7 @@ CANALES = (PAGINA, PERFIL)
 
 # Ajustes que cada canal tiene por separado (en el perfil, con el prefijo `perfil_`). Los demás son compartidos.
 CLAVES_DE_CANAL = ("tope_diario_dm", "desborde", "tope_diario_desborde", "modo_prueba", "usuarios_prueba",
-                   "orden_pausa", "apagado")
+                   "orden_pausa", "apagado", "cada_dm")
 # En el perfil no hay «me gusta» (el agente no tiene ese trabajo) y solo se atienden comentarios de primer nivel.
 FIJOS = {"perfil": {"me_gusta": False, "responder_respuestas": False}}
 

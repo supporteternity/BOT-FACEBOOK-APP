@@ -848,6 +848,9 @@ def _procesar(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime,
         # Se queda en la cola tal cual: no se pierde. Con el desborde encendido, los de detrás pueden ir por él.
         return c["estado"], "espera" if cfg["desborde"] else "sin_cupo"
 
+    if _antes_de_su_turno(conn, ahora, canal):
+        return c["estado"], "ritmo"  # «Cada cuánto escribe» de la Página: espera en su sitio (CONTRATOS §14.1)
+
     try:
         texto_id, texto = textos.preparar(conn, "dm", c["nombre"], c["post_id"], rng)
     except (textos.SinTextos, textos.SinLanding) as e:
@@ -863,6 +866,19 @@ def _procesar(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime,
         _cambiar(conn, cid, ahora, listo_desde=iso(ahora + ESPERA_SIN_TEXTOS))
         return c["estado"], "textos"
     return _dm(conn, graph, c, texto_id, texto, ahora, rng, cfg, canal), None
+
+
+def _antes_de_su_turno(conn: sqlite3.Connection, ahora: datetime, canal: Canal) -> bool:
+    """¿Es pronto para otro DM de la Página? (`cada_dm` > 0 y el último DM intentado, sin los simulados, fue hace
+    menos). El perfil lleva su propia pausa en el cerebro (`bot.perfil.ritmo`)."""
+    if canal.nombre == "perfil":
+        return False
+    cada = _leer(conn, "cada_dm", canal)
+    if not cada:
+        return False
+    ultimo = conn.execute("SELECT MAX(hecho_en) FROM acciones WHERE plataforma = ? AND tipo = 'dm' "
+                          "AND resultado != 'simulado'", (canal.plataforma,)).fetchone()[0]
+    return ultimo is not None and ahora - _fecha(ultimo) < timedelta(seconds=cada)
 
 
 def _marca_perfil(post_id: str) -> str:
@@ -1264,7 +1280,7 @@ def procesar_lote(conn: sqlite3.Connection, graph: Graph, ahora: datetime, rng: 
                 break
             atendidos += 1
             continue
-        if parar in ("modo", "sin_cupo", "textos"):
+        if parar in ("modo", "sin_cupo", "textos", "ritmo"):
             break
         if parar is None:
             atendidos += 1

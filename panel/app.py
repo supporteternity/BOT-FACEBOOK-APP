@@ -443,6 +443,9 @@ def _duracion_corta(segundos: float) -> str:
     s = max(0, int(round(segundos)))
     if s < 60:
         return f"{s} s"
+    if s < 600:  # medios minutos: «2,5 min» (las opciones de «Cada cuánto escribe», CONTRATOS §14.1)
+        medios = round(s / 30) / 2
+        return f"{medios:g} min".replace(".", ",")
     m = round(s / 60)
     if m < 60:
         return f"{m} min"
@@ -893,6 +896,21 @@ def crear_app() -> FastAPI:
         clave_tope = clave_canal(canal, "tope_diario_dm")
         opciones, recomendado = config.TOPES_DIA[clave_tope]
         datos.update(tope_elegido=cfg[clave_tope], topes_dia=opciones, tope_recomendado=recomendado)
+        clave_cada = clave_canal(canal, "cada_dm")
+        clave_extra = clave_canal(canal, "tope_diario_desborde")
+        cadas, cada_recomendada, cadas_rojas = config.CADAS[clave_cada]
+        extras, extra_recomendado = config.EXTRAS[clave_extra]
+        datos.update(cadas=cadas, cada_recomendada=cada_recomendada, cadas_rojas=cadas_rojas,
+                     cada_elegida=cfg[clave_cada], extras=extras, extra_recomendado=extra_recomendado,
+                     extra_elegido=cfg[clave_extra] if cfg[clave_canal(canal, "desborde")] else 0,
+                     cada_etiquetas={v: _duracion_corta(v) if v else "En cuanto comentan" for v in cadas})
+        if cfg[clave_cada]:
+            horas = 24.0
+            if canal is PERFIL:
+                from bot.perfil import ritmo as ritmo_perfil
+
+                horas = ritmo_perfil.horas_activas(conn)
+            datos.update(al_ritmo=int(horas * 3600 // cfg[clave_cada]))
         if canal is PERFIL:
             from bot.perfil import computadora
             from bot.perfil import ritmo as ritmo_perfil
@@ -1077,27 +1095,55 @@ def crear_app() -> FastAPI:
         return _a_inicio(k)
 
     @app.post("/tope")
-    def cambiar_tope(request: Request, vista: str = Form(""), tope: str = Form(""),
-                     entiendo_riesgo: str = Form("")):
-        """Máximo de mensajes privados al día desde Inicio, como en el bot de TikTok (CONTRATOS §14). Solo Dueño y
-        Soporte (no está en RUTAS_EQUIPO). Las opciones en rojo, solo con «Entiendo el riesgo» al subir a ellas."""
+    def cambiar_tope(request: Request, vista: str = Form(""), tope: str = Form(""), cada: str = Form(""),
+                     extra: str = Form(""), entiendo_riesgo: str = Form("")):
+        """«Velocidad de respuesta» desde Inicio, como en el bot de TikTok (CONTRATOS §14 y §14.1): máximo al día,
+        cada cuánto escribe y extra (desborde). `cada` y `extra` vacíos = no se tocan. Solo Dueño y Soporte (no está
+        en RUTAS_EQUIPO). Las opciones en rojo, solo con «Entiendo el riesgo» al pasar a ellas; si algo no vale o
+        falta la casilla, no se guarda nada."""
         k = canal_pedido(request, vista)
         clave_tope = clave_canal(k, "tope_diario_dm")
+        clave_cada = clave_canal(k, "cada_dm")
+        clave_extra = clave_canal(k, "tope_diario_desborde")
+        clave_desborde = clave_canal(k, "desborde")
         opciones, recomendado = config.TOPES_DIA[clave_tope]
+        cadas, _, cadas_rojas = config.CADAS[clave_cada]
+        extras, extra_recomendado = config.EXTRAS[clave_extra]
         volver = "/?tope={}#tope-dia"
-        try:
-            valor = int(tope.strip())
-        except ValueError:
-            valor = -1
-        if valor not in opciones:
+
+        def numero(texto: str, vacio: int | None = -1) -> int | None:
+            if not texto.strip():
+                return vacio
+            try:
+                return int(texto.strip())
+            except ValueError:
+                return -1
+
+        valor, v_cada, v_extra = numero(tope), numero(cada, None), numero(extra, None)
+        if valor not in opciones or (v_cada is not None and v_cada not in cadas) \
+                or (v_extra is not None and v_extra not in extras):
             return _a_inicio(k, volver.format("no_vale"))
         conn = db.conectar(hilos=True)
         try:
             antes = config.leer(conn, clave_tope)
-            if valor > recomendado and valor != antes and entiendo_riesgo != "1":
+            cada_antes = config.leer(conn, clave_cada)
+            extra_antes = config.leer(conn, clave_extra) if config.leer(conn, clave_desborde) else 0
+            nuevo_rojo = ((valor > recomendado and valor != antes)
+                          or (v_cada is not None and v_cada in cadas_rojas and v_cada != cada_antes)
+                          or (v_extra is not None and v_extra > extra_recomendado and v_extra != extra_antes))
+            if nuevo_rojo and entiendo_riesgo != "1":
                 return _a_inicio(k, volver.format("riesgo"))
+            # El middleware apunta «antes → después» en Administración.
             if valor != antes:
-                config.guardar(conn, clave_tope, valor)  # el middleware apunta «antes → después» en Administración
+                config.guardar(conn, clave_tope, valor)
+            if v_cada is not None and v_cada != cada_antes:
+                config.guardar(conn, clave_cada, v_cada)
+            if v_extra is not None and v_extra != extra_antes:
+                if v_extra == 0:
+                    config.guardar(conn, clave_desborde, False)  # apagado: su tope se queda como estaba
+                else:
+                    config.guardar(conn, clave_extra, v_extra)
+                    config.guardar(conn, clave_desborde, True)
         finally:
             conn.close()
         return _a_inicio(k, volver.format("ok"))

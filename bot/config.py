@@ -35,6 +35,7 @@ DEFAULTS: dict[str, Any] = {
     # pública que pide escribir por Messenger; a quien escribe se le manda la información.
     "desborde": True,
     "tope_diario_desborde": 1000,  # máximo de respuestas de desborde al día
+    "cada_dm": 0,  # segundos entre DM y DM de la Página; 0 = en cuanto comentan (CONTRATOS §14.1)
     # «Que el bot no se frene» (CONTRATOS §12, 1 dic). Palabra(s) que la persona escribe por Messenger para recibir la
     # información (sin distinguir mayúsculas ni acentos); la primera va en los textos con {palabra}.
     "palabras_clave": ["ACADEMIA"],
@@ -64,6 +65,7 @@ DEFAULTS: dict[str, Any] = {
     "perfil_tope_diario_dm": 500,  # botones de TOPES_DIA (500 recomendado); calentamiento en `ritmo.tope_dm`
     "perfil_desborde": True,
     "perfil_tope_diario_desborde": 300,
+    "perfil_cada_dm": 150,  # «Cada cuánto escribe» del perfil, en segundos (CADAS; CONTRATOS §14.1)
     "perfil_modo_prueba": True,
     "perfil_usuarios_prueba": [],  # números o alias de Facebook (con o sin «perfil:»)
     "perfil_orden_pausa": False,
@@ -240,6 +242,18 @@ RANGOS: dict[str, tuple[int, int]] = {
 TOPES_DIA: dict[str, tuple[tuple[int, ...], int]] = {
     "perfil_tope_diario_dm": ((100, 200, 300, 500, 750, 1000), 500),
     "tope_diario_dm": ((250, 500, 1000, 1300, 1500), 1000),
+}
+# «Velocidad de respuesta» completa (CONTRATOS §14.1, 11 dic). Cada cuánto escribe, en segundos:
+# clave → (opciones, recomendada, rojas). Las rojas piden «Entiendo el riesgo».
+CADAS: dict[str, tuple[tuple[int, ...], int, tuple[int, ...]]] = {
+    "perfil_cada_dm": ((450, 240, 150, 90, 60, 40), 150, (60, 40)),
+    "cada_dm": ((0, 30, 60, 150, 240), 0, ()),
+}
+# Extra cuando se llena el máximo (el desborde): clave del tope → (opciones, recomendada). 0 = apagado. Las de más
+# de la recomendada, en rojo.
+EXTRAS: dict[str, tuple[tuple[int, ...], int]] = {
+    "perfil_tope_diario_desborde": ((0, 100, 300, 500), 300),
+    "tope_diario_desborde": ((0, 250, 500, 1000, 1500), 1000),
 }
 # Ajustes que solo admiten unos valores (los botones del panel).
 OPCIONES: dict[str, tuple] = {

@@ -28,11 +28,26 @@ def test_horas_activas_restan_el_descanso(conn):
     assert ritmo.horas_activas(conn) == 18
 
 
-@pytest.mark.parametrize("tope,media_s", [(500, 144), (750, 96), (1000, 72)])
-def test_pausa_media_para_500_750_1000_tras_el_calentamiento(conn, tope, media_s):
+@pytest.mark.parametrize("tope", [500, 750, 1000])
+@pytest.mark.parametrize("cada", [450, 150, 40])
+def test_pausa_media_es_la_elegida_tras_el_calentamiento(conn, tope, cada):
+    """CONTRATOS §14.1: la pausa ya no sale del tope, sale de «Cada cuánto escribe»."""
     config.guardar(conn, "perfil_tope_diario_dm", tope)
+    config.guardar(conn, "perfil_cada_dm", cada)
     dm_ok(conn, AHORA - timedelta(days=20))  # el primer DM, hace 20 días: ya no hay calentamiento
     assert ritmo_base.tope_dm(conn, AHORA, PERFIL) == tope
+    assert ritmo.pausa_media(conn, AHORA).total_seconds() == pytest.approx(cada)
+
+
+def test_por_defecto_cada_2_minutos_y_medio(conn):
+    dm_ok(conn, AHORA - timedelta(days=20))
+    assert ritmo.pausa_media(conn, AHORA).total_seconds() == pytest.approx(150)
+
+
+@pytest.mark.parametrize("cada,media_s", [(40, 288), (150, 288), (450, 450)])
+def test_en_el_calentamiento_manda_la_mas_lenta(conn, cada, media_s):
+    config.guardar(conn, "perfil_cada_dm", cada)
+    dm_ok(conn, AHORA - timedelta(days=9))  # segunda semana: 250 al día en 20 h = 288 s
     assert ritmo.pausa_media(conn, AHORA).total_seconds() == pytest.approx(media_s)
 
 
@@ -50,10 +65,11 @@ def test_sin_ningun_dm_es_la_primera_semana(conn):
 
 def test_pausa_al_azar_media_mas_menos_50_y_nunca_menos_de_30_s(conn):
     config.guardar(conn, "perfil_tope_diario_dm", 1000)
+    config.guardar(conn, "perfil_cada_dm", 60)  # 1 min de media: entre 30 y 90 s
     dm_ok(conn, AHORA - timedelta(days=20))
     rng = random.Random(3)
     pausas = [ritmo.pausa(conn, AHORA, rng).total_seconds() for _ in range(500)]
-    assert min(pausas) >= 36 - 0.01 and max(pausas) <= 108 + 0.01
+    assert min(pausas) >= 30 - 0.01 and max(pausas) <= 90 + 0.01
     assert all(p >= 30 for p in pausas)
 
 

@@ -1,18 +1,22 @@
-{#- Máximo de mensajes al día, como «Velocidad de respuesta» del bot de TikTok (CONTRATOS §14). Va en Inicio de los dos
-    canales. Resumen para todos; los botones, solo Dueño y Soporte (POST /tope, en el canal de la vista). -#}
+{#- «Velocidad de respuesta», como la del bot de TikTok (CONTRATOS §14 y §14.1): cada cuánto escribe, máximo al día y
+    extra (desborde). Va en Inicio de los dos canales. Resumen para todos; los botones, solo Dueño y Soporte (POST /tope,
+    en el canal de la vista). -#}
 {% import "_comun.html" as c with context %}
 {%- set es_perfil = canal is defined and canal == 'perfil' -%}
+{%- set mil = '{:,}' -%}
+{%- set notas_cada = {450: 'La más segura', 240: 'Muy segura', 90: 'Rápida', 60: 'Riesgo alto', 40: 'Riesgo muy alto'} -%}
 <section class="tarjeta ritmo" id="tope-dia" aria-labelledby="t-tope-dia">
   <div class="ritmo-cabeza">
     <div>
-      <h2 id="t-tope-dia">Mensajes al día</h2>
-      <p class="tenue">Cuántos mensajes privados manda el bot como mucho en 24 h. Más mensajes = la gente recibe antes su información, pero hay más riesgo de que Facebook frene {{ 'el perfil' if es_perfil else 'la Página' }}.</p>
+      <h2 id="t-tope-dia">Velocidad de respuesta</h2>
+      <p class="tenue">Cuánto escribe el bot por privado. Más rápido = la gente recibe antes su información, pero hay más riesgo de que Facebook frene {{ 'el perfil' if es_perfil else 'la Página' }}.</p>
     </div>
     <ul class="ritmo-resumen" role="list" aria-label="Lo que usa ahora el bot">
-      <li><span>Últimas 24 h</span><strong>{{ '{:,}'.format(dms_24h).replace(',', '.') }} de {{ '{:,}'.format(tope_diario_dm).replace(',', '.') }}</strong></li>
-      <li><span>Máximo elegido</span><strong>{{ '{:,}'.format(tope_elegido).replace(',', '.') }} al día</strong>{% if es_perfil and tope_diario_dm < tope_elegido %}<span>hoy {{ '{:,}'.format(tope_diario_dm).replace(',', '.') }} por el calentamiento</span>{% endif %}</li>
       {% if es_perfil %}<li><span>Escribe de media</span><strong>cada {{ cada_media }}</strong><span>en {{ horas_activas }} h activas</span></li>
+      {% elif cada_elegida %}<li><span>Escribe</span><strong>cada {{ cada_etiquetas[cada_elegida] }}</strong>{% if al_ritmo %}<span>a este ritmo, como mucho {{ mil.format(al_ritmo).replace(',', '.') }} al día</span>{% endif %}</li>
       {% else %}<li><span>Escribe</span><strong>en cuanto comentan</strong><span>hasta llegar al máximo</span></li>{% endif %}
+      <li><span>Últimas 24 h</span><strong>{{ mil.format(dms_24h).replace(',', '.') }} de {{ mil.format(tope_diario_dm).replace(',', '.') }}</strong></li>
+      <li><span>Máximo al día</span><strong>{{ mil.format(tope_elegido).replace(',', '.') }}{% if extra_elegido %} + {{ mil.format(extra_elegido).replace(',', '.') }} extra{% endif %}</strong>{% if es_perfil and tope_diario_dm < tope_elegido %}<span>hoy {{ mil.format(tope_diario_dm).replace(',', '.') }} por el calentamiento</span>{% elif es_perfil and al_ritmo and al_ritmo < tope_elegido %}<span>a este ritmo, unos {{ mil.format(al_ritmo).replace(',', '.') }}</span>{% endif %}</li>
     </ul>
   </div>
   {% if aviso_tope == 'ok' %}<p class="texto-ok" role="status">{{ c.icono('check') }}<span>Guardado. El bot lo usa desde el próximo mensaje.</span></p>{% endif %}
@@ -21,28 +25,50 @@
   {% if usuario and usuario.es_admin %}
   <form method="post" action="/tope" class="velocidades">
     <input type="hidden" name="vista" value="{{ 'perfil' if es_perfil else 'pagina' }}">
-    <fieldset class="ritmo-grupo">
-      <legend>Máximo de mensajes al día</legend>
-      <p class="ayuda">Quien no entra hoy espera a mañana, en su sitio{{ ', o recibe la respuesta pública de desborde' if (cfg_desborde is defined and cfg_desborde) else '' }}.{% if es_perfil %} Durante el calentamiento el máximo real es más bajo: 100 al día la primera semana y 250 la segunda.{% endif %}</p>
-      <div class="ritmo-columnas">
-      {% for t in topes_dia %}
-      <label class="velocidad{% if t > tope_recomendado %} velocidad-riesgo{% elif t == tope_recomendado %} velocidad-recomendada{% endif %}">
-        <input type="radio" name="tope" value="{{ t }}" {% if t == tope_elegido %}checked{% endif %}>
-        <span class="velocidad-cada">{{ '{:,}'.format(t).replace(',', '.') }} al día</span>
-        {% if t == tope_recomendado %}<span class="velocidad-nota">Recomendado</span>{% elif t > tope_recomendado %}<span class="velocidad-nota">Riesgo alto</span>{% endif %}
-      </label>
-      {% endfor %}
-      </div>
-    </fieldset>
+    <div class="ritmo-columnas">
+      <fieldset class="ritmo-grupo">
+        <legend><span class="ritmo-num">1</span>Cada cuánto escribe</legend>
+        <p class="ayuda">{% if es_perfil %}Tiempo medio entre un mensaje y el siguiente. Además descansa unos minutos cada 12–20 mensajes y 4 horas cada noche.{% else %}Tiempo entre un mensaje privado y el siguiente. Quien comenta mientras tanto espera su turno, en su sitio.{% endif %}</p>
+        {% for v in cadas %}
+        <label class="velocidad{% if v in cadas_rojas %} velocidad-riesgo{% elif v == cada_recomendada %} velocidad-recomendada{% endif %}">
+          <input type="radio" name="cada" value="{{ v }}" {% if v == cada_elegida %}checked{% endif %}>
+          <span class="velocidad-cada">{{ ('Cada ' ~ cada_etiquetas[v]) if v else cada_etiquetas[v] }}</span>
+          {% if v == cada_recomendada %}<span class="velocidad-nota">Recomendada</span>{% elif es_perfil and v in notas_cada %}<span class="velocidad-nota">{{ notas_cada[v] }}</span>{% endif %}
+        </label>
+        {% endfor %}
+      </fieldset>
+      <fieldset class="ritmo-grupo">
+        <legend><span class="ritmo-num">2</span>Máximo de mensajes al día</legend>
+        <p class="ayuda">Quien no entra hoy espera a mañana, en su sitio, o recibe la respuesta pública del extra.{% if es_perfil %} Durante el calentamiento el máximo real es más bajo: 100 al día la primera semana y 250 la segunda.{% endif %}</p>
+        {% for t in topes_dia %}
+        <label class="velocidad{% if t > tope_recomendado %} velocidad-riesgo{% elif t == tope_recomendado %} velocidad-recomendada{% endif %}">
+          <input type="radio" name="tope" value="{{ t }}" {% if t == tope_elegido %}checked{% endif %}>
+          <span class="velocidad-cada">{{ mil.format(t).replace(',', '.') }} al día</span>
+          {% if t == tope_recomendado %}<span class="velocidad-nota">Recomendado</span>{% elif t > tope_recomendado %}<span class="velocidad-nota">Riesgo alto</span>{% endif %}
+        </label>
+        {% endfor %}
+      </fieldset>
+      <fieldset class="ritmo-grupo">
+        <legend><span class="ritmo-num">3</span>Extra cuando se llena el máximo</legend>
+        <p class="ayuda">Sin hueco para el mensaje privado, el bot responde en el comentario pidiendo que le escriban por Messenger; a quien escribe le manda la información. Tiene su propio cupo al día.</p>
+        {% for t in extras %}
+        <label class="velocidad{% if t > extra_recomendado %} velocidad-riesgo{% elif t == extra_recomendado %} velocidad-recomendada{% endif %}">
+          <input type="radio" name="extra" value="{{ t }}" {% if t == extra_elegido %}checked{% endif %}>
+          <span class="velocidad-cada">{{ 'Apagado' if t == 0 else '+' ~ mil.format(t).replace(',', '.') ~ ' al día' }}</span>
+          {% if t == extra_recomendado %}<span class="velocidad-nota">Recomendado</span>{% elif t > extra_recomendado %}<span class="velocidad-nota">Riesgo alto</span>{% endif %}
+        </label>
+        {% endfor %}
+      </fieldset>
+    </div>
     <div class="nota-riesgo" role="note">
       {{ c.icono('alerta') }}
       <div>
-        <p><strong>Las opciones en rojo pueden hacer que Facebook frene o bloquee {{ 'los mensajes del perfil' if es_perfil else 'los envíos de la Página' }}</strong> (normalmente 24–48 h sin poder enviar mensajes). Facebook no publica su límite: cuantos más mensajes, más riesgo.</p>
-        <label class="interruptor"><input type="checkbox" name="entiendo_riesgo" value="1"><span>Entiendo el riesgo y quiero esta opción</span></label>
+        <p><strong>Las opciones en rojo pueden hacer que Facebook frene o bloquee {{ 'los mensajes del perfil' if es_perfil else 'los envíos de la Página' }}</strong> (normalmente 24–48 h sin poder enviar mensajes). Facebook no publica su límite: cuantos más mensajes y más seguidos, más riesgo.</p>
+        <label class="interruptor"><input type="checkbox" name="entiendo_riesgo" value="1"><span>Entiendo el riesgo y quiero estas opciones</span></label>
       </div>
     </div>
     <div class="ritmo-pie">
-      <p class="tenue pequena">{{ c.icono('info') }}<span>Recomendado: <strong>{{ '{:,}'.format(tope_recomendado).replace(',', '.') }} al día</strong>, con 3 o más versiones del mensaje en Textos.</span></p>
+      <p class="tenue pequena">{{ c.icono('info') }}<span>Recomendado: <strong>{{ ('cada ' ~ cada_etiquetas[cada_recomendada]) if cada_recomendada else 'en cuanto comentan' }}</strong>, <strong>{{ mil.format(tope_recomendado).replace(',', '.') }} al día</strong> y <strong>+{{ mil.format(extra_recomendado).replace(',', '.') }}</strong> de extra, con 3 o más versiones del mensaje en Textos.</span></p>
       <button data-ocupado="Guardando…">{{ c.icono('check') }}<span>Guardar</span></button>
     </div>
   </form>

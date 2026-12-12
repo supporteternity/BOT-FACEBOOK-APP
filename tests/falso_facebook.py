@@ -72,6 +72,7 @@ class Publicacion:
     cerrada: bool = False  # comentarios desactivados
     reel: bool = False
     panel_cerrado: bool = False  # reel real (11 dic): los comentarios salen al pulsar «Comentar»
+    dueno: str | None = None  # número del dueño (None = la cuenta). Un reel ajeno lleva otro
 
 
 @dataclass
@@ -392,16 +393,24 @@ if (sol) {
             f'<div role="article" aria-label="Publicación"><a href="{BASE}/reel/{p.id}">Reel</a></div>' if reels else
             f'<div role="article" aria-label="Publicación"><a href="{BASE}/{self.cuenta}/posts/{p.id}">hace 1 h</a></div>'
             for p in pubs)
-        return self._pagina(f'<div role="main"><h1>{escape(self.nombre_cuenta)}</h1><div role="feed">{enlaces}</div></div>')
+        # Como el real (calibración 11 dic): el panel de Notificaciones va en TODAS las páginas, con enlaces a reels
+        # (también de OTRAS cuentas: «X subió un video»). No son publicaciones de la biografía.
+        panel = (f'<div role="banner"><div role="dialog" aria-label="Notifications"><a href="{BASE}/reel/777000/'
+                 '?s=notification_watch_follower_video&notif_id=3">Otra cuenta subió un video</a></div></div>')
+        return self._pagina(f'{panel}<div role="main"><h1>{escape(self.nombre_cuenta)}</h1><div role="feed">{enlaces}'
+                            '</div></div>')
 
     def _notificaciones(self) -> str:
         items = []
         for p in self.publicaciones.values():
             for c in p.comentarios[:1]:
-                items.append(f'<div role="row"><a href="{BASE}/{self.cuenta}/posts/{p.id}?comment_id={c.cid}">'
+                destino = f"reel/{p.id}/?" if p.reel else f"{self.cuenta}/posts/{p.id}?comment_id={c.cid}&"
+                items.append(f'<div role="listitem"><a href="{BASE}/{destino}notif_id=1&notif_t=feedback_comment">'
                              f'{escape(c.nombre)} y 3 personas más comentaron tu publicación.</a></div>')
-        items.append(f'<div role="row"><a href="{BASE}/{self.cuenta}/posts/1">A Ana le gusta tu publicación.</a></div>')
-        return self._pagina(f'<div role="main"><div role="grid">{"".join(items)}</div></div>')
+        items.append(f'<div role="listitem"><a href="{BASE}/{self.cuenta}/posts/1?notif_id=2&notif_t=like">'
+                     'A Ana le gusta tu publicación.</a></div>')
+        # Como el real (calibración 11 dic): sin role="main"; cada aviso es un enlace con notif_id.
+        return self._pagina(f'<div role="list">{"".join(items)}</div>')
 
     # --- publicación y comentarios
 
@@ -524,6 +533,10 @@ else iniciar();
                 "inicial_relevantes": json.dumps(self.inicial_relevantes),
                 "inicial": "null" if foco or not self.inicial_en_html else "JSON.parse(document.getElementById("
                 "'datos-iniciales').textContent)"}
+        if pub.reel:  # como el real (calibración 11 dic): el dueño del reel y, después, el del siguiente ya cargado
+            duenos = {"a": {"owner": {"__typename": "User", "id": pub.dueno or self.cuenta}},
+                      "b": {"owner": {"__typename": "User", "id": "61500000000000"}}}
+            script = f'<script type="application/json" data-sjs>{json.dumps(duenos)}</script>' + script
         if self.inicial_en_html and not foco:
             orden = "relevantes" if self.inicial_relevantes else "todos"
             datos = json.dumps(self._lista(post, orden, 0)).replace("</", "<\\/")

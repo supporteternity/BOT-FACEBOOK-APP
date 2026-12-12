@@ -95,6 +95,8 @@ def publicaciones() -> dict[str, Publicacion]:
         "11": Publicacion("11", [], reel=True),
         "12": Publicacion("12", [Comentario("9700", "1700", "Del Reel", "info reel")], reel=True,
                           panel_cerrado=True),
+        "13": Publicacion("13", [Comentario("9800", "1800", "En Reel Ajeno", "info")], reel=True,
+                          panel_cerrado=True, dueno="555000"),
     }
 
 
@@ -410,10 +412,11 @@ def test_publicacion_borrada_no_disponible(fb):
 
 def test_publicaciones_y_notificaciones(fb):
     pubs = fb.leer_publicaciones("100", reels=True)
-    assert {p["id"] for p in pubs} == {"5", "6", "7", "8", "9", "10", "11", "12"}
+    assert {p["id"] for p in pubs} == {"5", "6", "7", "8", "9", "10", "11", "12", "13"}
     assert next(p for p in pubs if p["id"] == "11")["tipo"] == "reel"
     notis = fb.leer_notificaciones()
     assert "5" in {n["id"] for n in notis} and "1" not in {n["id"] for n in notis}  # «le gusta» no cuenta
+    assert "12" in {n["id"] for n in notis}  # un reel comentado (enlace /reel/<id>/?notif_id=…)
 
 
 # ---------------------------------------------------------------- bandeja (§3.5)
@@ -700,3 +703,10 @@ def test_responde_en_un_reel_abriendo_su_panel(fb, falso):
     estado, nuevo = fb.responder(f"{B}/reel/12", "9700", "Ya te lo mandé, revisa tus mensajes", Pulsar())
     assert estado == "ok" and nuevo
     assert [p["padre"] for p in falso.publicados] == ["9700"]
+
+
+def test_no_lee_comentarios_de_un_reel_de_otra_cuenta(fb, falso):
+    """Calibración 11 dic: un reel de otra cuenta se colaba desde el panel de Notificaciones. Nunca se escribe a quien
+    comenta en un reel ajeno: no se devuelven sus comentarios."""
+    r = fb.leer_comentarios(f"{B}/reel/13", set(), completo=True)
+    assert r["comentarios"] == []

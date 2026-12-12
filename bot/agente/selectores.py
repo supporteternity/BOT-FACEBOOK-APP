@@ -96,6 +96,10 @@ RE_COMMENT_ID = re.compile(r"[?&]comment_id=(\d+)")
 RE_REPLY_ID = re.compile(r"[?&]reply_comment_id=(\d+)")
 # Número de una persona en el HTML de su perfil (POR_CALIBRAR con la fase 0).
 RE_USER_ID_PERFIL = re.compile(r'"userID"\s*:\s*"(\d+)"')
+# Dueño del reel en los datos de la página: el PRIMER «owner» es el del reel que se ve; luego viene el del siguiente
+# reel ya cargado (calibración 11 dic: {"owner":{"__typename":"User","id":"…"}).
+RE_DUENO_REEL = re.compile(r'"owner"\s*:\s*\{\s*"__typename"\s*:\s*"(?:User|Page)"\s*,(?:\s*"__isActor"\s*:\s*"\w+"\s*,)?'
+                           r'\s*"id"\s*:\s*"(\d+)"')
 
 # --------------------------------------------------------------------------------------------- API de la página
 
@@ -144,7 +148,8 @@ _def("reel_comentar", '[role="button"][aria-label^="Comment"], [role="button"][a
 # Biografía y notificaciones
 _def("publicacion_enlace", 'a[href*="/posts/"], a[href*="/reel/"], a[href*="/videos/"], a[href*="story_fbid="]',
      "biografia")
-_def("notificacion", '[role="main"] a[href]', "notificaciones")
+_def("notificacion", 'a[href*="notif_id="]', "notificaciones", CONFIRMADO,
+     nota="real (calibración 11 dic): la página no tiene role=main; cada aviso enlaza con notif_id")
 
 
 def sel(nombre: str) -> Selector:

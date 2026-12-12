@@ -35,6 +35,7 @@ from bot.agente.selectores import (
     NO_DISPONIBLE,
     OPERACIONES_COMENTARIOS,
     OPERACIONES_CREAR_COMENTARIO,
+    RE_DUENO_REEL,
     RE_ENLACE_NUMERO,
     RE_FILTRO_RECIENTES,
     RE_FILTRO_RELEVANTES,
@@ -345,6 +346,26 @@ def _poner_recientes(ctx: Contexto, recoger) -> bool:
     return False
 
 
+def dueno_reel(html: str) -> str | None:
+    """Número del dueño del reel que se ve (el primer «owner» de los datos de la página). None = no se sabe."""
+    m = RE_DUENO_REEL.search(html or "")
+    return m.group(1) if m else None
+
+
+def _reel_ajeno(ctx: Contexto, url: str) -> bool:
+    """¿Es un reel de OTRA cuenta? Solo cuando se sabe seguro: sin dato del dueño o sin cuenta, no."""
+    if "/reel/" not in (url or "") or not ctx.cuenta_id:
+        return False
+    try:
+        dueno = dueno_reel(ctx.pagina.content())
+    except Exception:  # noqa: BLE001
+        return False
+    if dueno is None or dueno == ctx.cuenta_id:
+        return False
+    log.warning("El reel %s es de otra cuenta (%s): no se leen sus comentarios", url, dueno)
+    return True
+
+
 def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False,
          max_paginas: int = MAX_PAGINAS) -> dict:
     """Comentarios de una publicación. Para al ver uno conocido (salvo `completo`: repaso de toda la publicación)."""
@@ -354,6 +375,9 @@ def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False,
         ctx.ir(url)
         if _no_disponible(ctx):
             raise NoDisponible("La publicación no está disponible")
+        if _reel_ajeno(ctx, url):
+            ctx.revisar()
+            return {"comentarios": [], "filtro": False, "fin": True, "conocido": False, "origen": "ajena"}
         _abrir_panel_reel(ctx, url)
         paginas, fin, conocido = 0, False, False
 

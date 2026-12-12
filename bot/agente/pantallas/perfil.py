@@ -32,6 +32,12 @@ DESPLAZAMIENTOS = 4  # veces que se baja por la biografía para que cargue más
 RE_COMENTO = re.compile(r"coment|comment", re.IGNORECASE)
 
 _ENLACES = """(s) => Array.from(document.querySelectorAll(s)).map(a => ({href: a.href, texto: a.innerText || ''}))"""
+# Solo los de la propia página: fuera los de paneles (Notificaciones, Messenger), cabecera y menús, y los que llevan
+# notif_id. Calibración del 11 dic: el panel de Notificaciones va en TODAS las páginas y trae reels de OTRAS cuentas.
+_ENLACES_PROPIOS = """(s) => Array.from(document.querySelectorAll(s))
+  .filter(a => !a.closest('[role="dialog"],[role="banner"],[role="navigation"],[role="complementary"]'))
+  .filter(a => !/[?&]notif_id=/.test(a.href))
+  .map(a => ({href: a.href, texto: a.innerText || ''}))"""
 
 
 def numero_de(ctx: Contexto, alias: str) -> str:
@@ -117,7 +123,7 @@ def publicaciones(ctx: Contexto, cuenta_id: str, reels: bool = True, maximo: int
             ctx.pagina.mouse.wheel(0, 2_000)
             ctx.pagina.wait_for_timeout(600)
             ctx.revisar()
-        for p in _ids(ctx.pagina.evaluate(_ENLACES, sel("publicacion_enlace").css)):
+        for p in _ids(ctx.pagina.evaluate(_ENLACES_PROPIOS, sel("publicacion_enlace").css)):
             if p["id"] not in vistos:
                 vistos.add(p["id"])
                 todas.append(p)

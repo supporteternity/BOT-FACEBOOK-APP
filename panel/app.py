@@ -1596,7 +1596,8 @@ def crear_app() -> FastAPI:
             ejemplo = textos.landing_con_utm(landing, cfg.get("utm") or {}, post_id="123456789_987654321", medio="dm")
         except (ValueError, TypeError):
             ejemplo = landing
-        datos = {"error": None, "guardado": False, "aviso": None, **extra}
+        datos = {"error": None, "guardado": False, "aviso": None,
+                 "ghl_clave": bool((config.cargar_secretos().get("GHL_TOKEN") or "").strip()), **extra}
         if canal is PERFIL:
             datos["calentamiento"] = calentamiento(conn, ahora())
         return pagina(request, "ajustes.html", conn, codigo=codigo, canal_forzado=canal, cfg=cfg, ejemplo_utm=ejemplo,
@@ -1624,6 +1625,7 @@ def crear_app() -> FastAPI:
             "cuentas_equipo": _lineas(str(form.get("cuentas_equipo", "\n".join(cfg["cuentas_equipo"])))),
             "emails_leads": _lineas(str(form.get("emails_leads", "\n".join(cfg["emails_leads"])))),
             "webhook_leads": str(form.get("webhook_leads", cfg["webhook_leads"])).strip(),
+            "ghl_location_id": str(form.get("ghl_location_id", cfg["ghl_location_id"])).strip(),
             "palabras_clave": _lineas(str(form.get("palabras_clave", "\n".join(cfg["palabras_clave"])))),
         }
 
@@ -1638,6 +1640,27 @@ def crear_app() -> FastAPI:
         for correo in nuevos["emails_leads"]:
             if not RE_EMAIL.match(correo):
                 raise ValueError(f"«{correo}» no parece un correo válido (correos para los leads).")
+
+    def clave_ghl_del_form(form, location: str) -> str | None:
+        """La clave de GoHighLevel escrita (CONTRATOS §20): None = se queda la que hay; "" = quitarla. Nunca se enseña
+        ni se devuelve en la página: si algo no vale, se pide otra vez. Lanza ValueError con el texto para la persona."""
+        if form.get("ghl_quitar") == "1":
+            return ""
+        clave = str(form.get("ghl_token", "")).strip()
+        if not clave:
+            return None
+        if clave.lower().startswith("bearer "):
+            clave = clave[7:].strip()
+        if not re.fullmatch(r"[A-Za-z0-9._\-]{10,500}", clave):
+            raise ValueError("la clave de GoHighLevel no parece buena: cópiala entera, sin espacios (empieza por "
+                             "«pit-»). Vuelve a pegarla.")
+        if not location:
+            raise ValueError("para conectar GoHighLevel pon también el Location ID. Vuelve a pegar la clave.")
+        return clave
+
+    def guardar_clave_ghl(clave: str | None) -> None:
+        if clave is not None:
+            config.guardar_secretos({"GHL_TOKEN": clave})
 
     def aviso_acortador(landing: str) -> str | None:
         host = (urlsplit(landing).hostname or "").lower() if landing else ""
@@ -1697,10 +1720,12 @@ def crear_app() -> FastAPI:
             validar_compartidos(nuevos)
             for clave, valor in nuevos.items():
                 config.validar(clave, valor)
+            clave_ghl = clave_ghl_del_form(form, nuevos["ghl_location_id"])
         except (ValueError, config.ErrorConfig) as e:
             return ver_ajustes_(request, conn, {**cfg, **escrito}, codigo=400, canal=PERFIL, error=str(e))
         for clave, valor in nuevos.items():
             config.guardar(conn, clave, valor)
+        guardar_clave_ghl(clave_ghl)
         if cfg["perfil_modo_prueba"] != nuevos["perfil_modo_prueba"]:
             with conn:
                 _evento_canal(conn, PERFIL, "modo_prueba",
@@ -1753,10 +1778,12 @@ def crear_app() -> FastAPI:
                                  "iguales (o las dos vacías: sin descanso).")
             for clave, valor in nuevos.items():
                 config.validar(clave, valor)
+            clave_ghl = clave_ghl_del_form(form, nuevos["ghl_location_id"])
         except (ValueError, config.ErrorConfig) as e:
             return ver_ajustes_(request, conn, {**cfg, **escrito}, codigo=400, error=str(e))
         for clave, valor in nuevos.items():
             config.guardar(conn, clave, valor)
+        guardar_clave_ghl(clave_ghl)
         if cfg["modo_prueba"] != nuevos["modo_prueba"]:
             # Qué pasa con lo simulado al quitar el modo de prueba lo decide la fase 2 (estado `simulado`, final).
             with conn:
@@ -1979,7 +2006,7 @@ def crear_app() -> FastAPI:
         return pagina(request, "leads.html", conn, filas=filas_leads(conn, filtro, canal=canal), filtro=filtro,
                       cuentas=cuentas,
                       personas=personas, etapas=etapas, NOMBRES_ETAPA=conversacion.ETAPAS,
-                      legible=leads.telefono_legible, webhook=bool(config.leer(conn, "webhook_leads")))
+                      legible=leads.telefono_legible, webhook=leads.hay_sistema(conn))
 
     @app.post("/leads/{lead_id}/hablado")
     def lead_hablado(lead_id: int, vendedor: str = Form(""), conn=Depends(conexion)):

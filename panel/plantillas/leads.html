@@ -98,7 +98,7 @@
         {% if l.confirmacion %}{%- set conf, tono_conf = c.CONFIRMACION.get(l.confirmacion, (l.confirmacion, 'gris')) -%}
         <p class="pequena"><span class="etiqueta tono-{{ tono_conf }}" title="Mensaje en Messenger confirmando su número">{{ conf }}</span>{% if l.confirmacion_en %} <span class="tenue">{{ l.confirmacion_en | local }}</span>{% endif %}</p>{% endif %}
         {% if not l.correo_en %}<p class="texto-error pequena">{{ c.icono('alerta') }}<span>El correo de este lead aún no salió (se reintenta solo).</span></p>{% endif %}
-        {% if webhook and not l.webhook_en %}<p class="texto-error pequena">{{ c.icono('alerta') }}<span>Aún no llegó a tu sistema de ventas (se reintenta solo).</span></p>{% endif %}
+        {% if webhook and not l.webhook_en %}<p class="texto-error pequena">{{ c.icono('alerta') }}<span>Aún no llegó a tu sistema de ventas (se reintenta solo){% if l.webhook_error %}: {{ l.webhook_error.split(' ', 1)[1] if ' ' in l.webhook_error else l.webhook_error }}{% endif %}.</span></p>{% endif %}
       </td>
     </tr>
     {% endfor %}

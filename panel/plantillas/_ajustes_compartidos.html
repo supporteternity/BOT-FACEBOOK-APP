@@ -45,8 +45,9 @@
       <textarea id="emails-leads" name="emails_leads" rows="3" placeholder="ventas@academia.com">{{ cfg.emails_leads | join('\n') }}</textarea>
       <p class="ayuda">Uno por línea. Vacío = a los correos de alertas (los de <a href="/correo">Correo</a>). Llega un correo por cada número, al momento.</p>
     </div>
+{% include "_ajustes_ghl.html" %}
     <div class="campo">
-      <label for="webhook">Enlace para mandar cada lead a tu sistema de ventas (webhook de GoHighLevel u otro) — opcional</label>
+      <label for="webhook">O un enlace para mandar cada lead a tu sistema de ventas (webhook de GoHighLevel u otro) — opcional</label>
       <input id="webhook" type="url" name="webhook_leads" value="{{ cfg.webhook_leads }}" placeholder="https://services.leadconnectorhq.com/hooks/…" inputmode="url">
       <p class="ayuda">En GoHighLevel: Automatización → crea un flujo con el disparador «Inbound Webhook» y copia aquí su enlace. El bot le manda nombre, número, publicación y fecha.</p>
     </div>

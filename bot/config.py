@@ -59,6 +59,8 @@ DEFAULTS: dict[str, Any] = {
     # Leads básicos por Messenger
     "emails_leads": [],  # vacío = a los correos de alertas
     "webhook_leads": "",  # enlace para mandar cada lead a GoHighLevel u otro sistema
+    # GoHighLevel por su API (CONTRATOS §20): el «Location ID» de la subcuenta; la clave va en el .env (GHL_TOKEN).
+    "ghl_location_id": "",
     # Canal «perfil» (DISENO-PERFIL.md §2.5 y respuestas del dueño, 1 dic; CONTRATOS §8.5). Los ajustes de
     # `canal.CLAVES_DE_CANAL` llevan el prefijo `perfil_`; los demás (landing, utm, textos…) son compartidos.
     "perfil_cuenta_id": "",  # número de la cuenta del perfil (lo pone el VPS al ver la sesión)
@@ -171,6 +173,9 @@ def validar(clave: str, valor: Any) -> Any:
         raise ErrorConfig(f"{clave!r}: se esperaba {type(defecto).__name__}, llegó {valor!r}")
     if clave == "webhook_leads" and valor and (motivo := motivo_webhook(valor)):
         raise ErrorConfig(motivo)
+    if clave == "ghl_location_id" and valor and not re.fullmatch(r"[A-Za-z0-9]{10,40}", valor):
+        raise ErrorConfig("El Location ID de GoHighLevel son solo letras y números (lo ves en GoHighLevel → "
+                          "Settings → Business Profile).")
     if clave in RANGOS and not RANGOS[clave][0] <= valor <= RANGOS[clave][1]:
         minimo, maximo = RANGOS[clave]
         raise ErrorConfig(f"{clave!r} tiene que estar entre {minimo} y {maximo}, llegó {valor!r}")
@@ -356,7 +361,9 @@ CLAVES_SECRETAS = ("SMTP_HOST", "SMTP_PUERTO", "SMTP_USUARIO", "SMTP_CONTRASENA"
                    # Sin VPS (decisión del usuario, 1 dic): la puerta pública y el túnel de Cloudflare (bot.tunel).
                    # META_APP_ID: para avisar a Meta de la dirección nueva del túnel. CLOUDFLARE_TUNEL_TOKEN: solo con
                    # un túnel fijo (dominio en Cloudflare); PUBLICO_DOMINIO es su nombre. PUBLICO_PUERTO: 8767.
-                   "META_APP_ID", "CLOUDFLARE_TUNEL_TOKEN", "PUBLICO_DOMINIO", "PUBLICO_PUERTO")
+                   "META_APP_ID", "CLOUDFLARE_TUNEL_TOKEN", "PUBLICO_DOMINIO", "PUBLICO_PUERTO",
+                   # GoHighLevel por su API (CONTRATOS §20): la clave de «Private Integration» (vacía = sin conectar).
+                   "GHL_TOKEN")
 GRAPH_VERSION_POR_DEFECTO = "v27.0"
 PANEL_HOST_POR_DEFECTO, PANEL_PUERTO_POR_DEFECTO = "127.0.0.1", 8766
 PUBLICO_PUERTO_POR_DEFECTO = 8767  # la puerta pública (webhook y páginas legales), solo para el túnel

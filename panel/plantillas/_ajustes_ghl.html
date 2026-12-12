@@ -1,0 +1,14 @@
+{# GoHighLevel por su API (CONTRATOS §20). La clave nunca se enseña: el campo sale vacío. #}
+    <div class="campo" id="ghl">
+      <label for="ghl-location">GoHighLevel: Location ID de tu subcuenta</label>
+      <input id="ghl-location" type="text" name="ghl_location_id" value="{{ cfg.ghl_location_id }}" placeholder="a1B2c3D4e5F6g7H8i9J0" autocomplete="off" spellcheck="false">
+      <p class="ayuda">En GoHighLevel: Settings → Business Profile (lo ves como «Location ID»).</p>
+    </div>
+    <div class="campo">
+      <label for="ghl-token">GoHighLevel: clave de «Private Integration»{% if ghl_clave %} — <strong>guardada</strong>{% endif %}</label>
+      <input id="ghl-token" type="password" name="ghl_token" value="" placeholder="{% if ghl_clave %}Déjalo vacío para no cambiarla{% else %}pit-…{% endif %}" autocomplete="new-password" spellcheck="false">
+      <p class="ayuda">En GoHighLevel: Settings → Private Integrations → «Create new Integration», con el permiso de escribir contactos (contacts.write). Copia la clave y pégala aquí. Con la clave y el Location ID, el bot crea cada lead como contacto en tu GoHighLevel (nombre y número, con la etiqueta «bot facebook»), sin el «Inbound Webhook» de pago, y el enlace de abajo ya no se usa.</p>
+      {% if ghl_clave %}
+      <label><input type="checkbox" name="ghl_quitar" value="1"> Quitar la clave (desconectar GoHighLevel)</label>
+      {% endif %}
+    </div>

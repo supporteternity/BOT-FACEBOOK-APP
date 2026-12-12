@@ -2,7 +2,8 @@
 
 - `registrar`: guarda el lead (nombre, número, publicación de origen, fecha), pone la etapa C y avisa al momento:
   correo a `emails_leads` (o a los de alertas) y, si hay enlace, envío a GoHighLevel u otro sistema
-  (`webhook_leads`, JSON por POST).
+  (`webhook_leads`, JSON por POST). Con la clave de GoHighLevel (CONTRATOS §20), el contacto se crea directamente
+  por su API y el enlace no se usa.
 - `reintentar`: lo que no se pudo mandar (sin internet, sistema caído, correo roto) se reintenta como mucho 1 vez
   cada 10 min (el webhook, por lead; el correo, para todos a la vez: si falla, es el correo y no el lead).
 - `avisar_equipo`: la persona necesita que le conteste alguien del equipo → correo al equipo.
@@ -214,15 +215,68 @@ def _webhook(conn: sqlite3.Connection, lead_id: int, url: str) -> str | None:
         return f"no se pudo conectar ({getattr(e, 'reason', e)})"
 
 
+GHL_URL = "https://services.leadconnectorhq.com/contacts/upsert"
+GHL_VERSION = "2021-07-28"
+GHL_ORIGEN = "Bot Facebook"
+_GHL_ETIQUETA = {PAGINA.plataforma: "facebook pagina", PERFIL.plataforma: "facebook perfil"}
+
+
+def ghl(conn: sqlite3.Connection) -> tuple[str, str] | None:
+    """(clave, Location ID) si GoHighLevel está conectado por su API (CONTRATOS §20); si falta algo, None."""
+    clave = (config.cargar_secretos().get("GHL_TOKEN") or "").strip()
+    location = config.leer(conn, "ghl_location_id").strip()
+    return (clave, location) if clave and location else None
+
+
+def hay_sistema(conn: sqlite3.Connection) -> bool:
+    """¿Hay adónde pasar los leads aparte del correo? (GoHighLevel por su API o un enlace de webhook)."""
+    return bool(ghl(conn) or config.leer(conn, "webhook_leads"))
+
+
+def _ghl(conn: sqlite3.Connection, lead_id: int, clave: str, location: str) -> str | None:
+    """Crea o actualiza el contacto en GoHighLevel. None si lo aceptó; si no, el motivo (sin la clave ni el número)."""
+    d = datos(conn, lead_id)
+    contacto = {"locationId": location, "phone": d["telefono"], "source": GHL_ORIGEN,
+                "tags": ["bot facebook", _GHL_ETIQUETA.get(d["plataforma"], "facebook pagina")]}
+    if d["nombre"]:
+        contacto["name"] = d["nombre"]
+    peticion = urllib.request.Request(
+        GHL_URL, data=json.dumps(contacto, ensure_ascii=False).encode(), method="POST",
+        headers={"Authorization": f"Bearer {clave}", "Version": GHL_VERSION, "Content-Type": "application/json",
+                 "Accept": "application/json", "User-Agent": "bot-facebook"})
+    try:
+        with _ABRIR(peticion, timeout=TIEMPO_WEBHOOK) as r:
+            return None if 200 <= r.status < 300 else f"GoHighLevel respondió {r.status}"
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            return "la clave de GoHighLevel no vale (401): pon en Ajustes una clave nueva"
+        if e.code == 403:
+            return ("a la clave de GoHighLevel le faltan permisos (contacts.write) o el Location ID no es de esa "
+                    "clave (403)")
+        if e.code in (400, 422):
+            return f"GoHighLevel no aceptó el contacto ({e.code}): revisa el Location ID y el número"
+        return f"GoHighLevel respondió {e.code}"
+    except (urllib.error.URLError, OSError) as e:
+        return f"no se pudo conectar con GoHighLevel ({getattr(e, 'reason', e)})"
+
+
+def _al_sistema(conn: sqlite3.Connection, lead_id: int) -> str | None:
+    """Pasa el lead al sistema de ventas: GoHighLevel por su API si está conectado (entonces el enlace de webhook no
+    se usa: un solo destino, sin contactos repetidos); si no, el enlace de webhook. None si llegó."""
+    if conectado := ghl(conn):
+        return _ghl(conn, lead_id, *conectado)
+    return _webhook(conn, lead_id, config.leer(conn, "webhook_leads"))
+
+
 def enviar(conn: sqlite3.Connection, lead_id: int, ahora: datetime, correo: bool = True, webhook: bool = True) -> None:
-    """Correo y envío al sistema del equipo, lo que falte de los dos (`correo`/`webhook`: cuáles toca intentar)."""
+    """Correo y envío al sistema del equipo, lo que falte de los dos (`correo`/`webhook`: cuáles toca intentar;
+    `webhook` es el sistema de ventas: GoHighLevel por su API o el enlace de webhook)."""
     lead = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
     if correo and lead["correo_en"] is None and not _correo_en_pausa(conn, ahora) and _correo(conn, lead_id, ahora):
         with conn:
             conn.execute("UPDATE leads SET correo_en = ? WHERE id = ?", (iso(ahora), lead_id))
-    url = config.leer(conn, "webhook_leads")
-    if webhook and url and lead["webhook_en"] is None:
-        error = _webhook(conn, lead_id, url)
+    if webhook and lead["webhook_en"] is None and hay_sistema(conn):
+        error = _al_sistema(conn, lead_id)
         with conn:
             if error:
                 conn.execute("UPDATE leads SET webhook_error = ? WHERE id = ?", (f"{iso(ahora)} {error}", lead_id))
@@ -233,17 +287,17 @@ def enviar(conn: sqlite3.Connection, lead_id: int, ahora: datetime, correo: bool
 
 
 def reintentar(conn: sqlite3.Connection, ahora: datetime) -> None:
-    """Lo pendiente de pasar al equipo (de las últimas 48 h). Cada parte con su espera de 10 min: el webhook por
-    lead (`webhook_error`) y el correo para todos a la vez (si falla, es el correo y no el lead)."""
-    url = config.leer(conn, "webhook_leads")
+    """Lo pendiente de pasar al equipo (de las últimas 48 h). Cada parte con su espera de 10 min: el sistema de
+    ventas por lead (`webhook_error`) y el correo para todos a la vez (si falla, es el correo y no el lead)."""
+    sistema = hay_sistema(conn)
     desde = iso(ahora - timedelta(hours=48))
     for lead in conn.execute(
-            "SELECT * FROM leads WHERE creado_en >= ? AND (correo_en IS NULL OR (? != '' AND webhook_en IS NULL))",
-            (desde, url)).fetchall():
+            "SELECT * FROM leads WHERE creado_en >= ? AND (correo_en IS NULL OR (? AND webhook_en IS NULL))",
+            (desde, int(sistema))).fetchall():
         falta_correo = (lead["correo_en"] is None and alertas.correo_configurado()
                         and not _correo_en_pausa(conn, ahora))
         ultimo = (lead["webhook_error"] or "").split(" ")[0]
-        falta_webhook = bool(url) and lead["webhook_en"] is None and not (ultimo and ahora - _fecha(ultimo) < REINTENTO)
+        falta_webhook = sistema and lead["webhook_en"] is None and not (ultimo and ahora - _fecha(ultimo) < REINTENTO)
         if falta_correo or falta_webhook:
             enviar(conn, lead["id"], ahora, correo=falta_correo, webhook=falta_webhook)
 

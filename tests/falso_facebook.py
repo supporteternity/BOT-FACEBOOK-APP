@@ -49,6 +49,9 @@ class Persona:
     otra: str = "999999"  # número de la cabecera con chat_de_otra
     sin_eco: bool = False  # al enviar no se pinta nada en pantalla (Facebook no lo enseña)
     cabecera_alias: bool = False  # la cabecera del chat enlaza a su alias (facebook.com/<alias>), no a su número
+    # Chat cifrado (calibración 11 dic): la dirección lleva el número del CHAT (/messages/e2ee/t/<hilo>), no el de la
+    # persona. /messages/t/<número> lleva ahí. None = chat normal (/messages/t/<número>).
+    hilo: str | None = None
 
 
 @dataclass
@@ -148,6 +151,9 @@ class FalsoFacebook:
             return f"{BASE}/login/?next={u.path}"
         if self.aviso == "checkpoint" and not u.path.startswith("/checkpoint"):
             return f"{BASE}/checkpoint/828281030927956/"
+        m = re.fullmatch(r"/messages/t/(\d+)/?", u.path)
+        if m and m.group(1) in self.personas and self.personas[m.group(1)].hilo:
+            return f"{BASE}/messages/e2ee/t/{self.personas[m.group(1)].hilo}/"
         q = parse_qs(u.query)
         if self.alias_cuenta and u.path.rstrip("/") == "/profile.php" and q.get("id") == [self.cuenta] \
                 and "sk" not in q:
@@ -166,7 +172,8 @@ class FalsoFacebook:
                                 'enviamos.</p></div>', avisos=False)
         m = re.fullmatch(r"/messages/(?:e2ee/)?t/(\d+)", camino)
         if m:
-            return self._chat(m.group(1))
+            por_hilo = next((p.numero for p in self.personas.values() if p.hilo == m.group(1)), None)
+            return self._chat(por_hilo or m.group(1))
         if camino in ("/messages", "/messages/t"):
             return self._bandeja(False)
         if camino == "/messages/requests":
@@ -293,10 +300,17 @@ async function gql(op, vars) {
 
     # --- Messenger
 
-    def _fila(self, m: Msg, nombre: str) -> str:
-        quien = "Enviaste" if m.propio else escape(nombre)
+    def _fila(self, m: Msg, nombre: str, numero: str, i: int) -> str:
+        """Como el real (calibración 11 dic): aria-roledescription=message, aria-label «At <hora>, You: <texto>» (o el
+        nombre de la persona), data-message-id «<número de la persona>@msgr.<id>», el texto en div[dir=auto] y un
+        span oculto «Enter, Message sent…»."""
+        quien = "You" if m.propio else nombre.split()[0]
+        nombre_h4 = "" if m.propio else f'<h4 dir="auto"><span>{escape(nombre.split()[0])}</span></h4>'
         aviso = f'<div role="note">{escape(m.aviso)}</div>' if m.aviso else ""
-        return f'<div role="row"><h5>{quien}</h5><div dir="auto">{escape(m.texto)}</div>{aviso}</div>'
+        return (f'<div aria-roledescription="message" data-message-id="{numero}@msgr.{7000 + i}" '
+                f'aria-label="At 9:07 AM, {escape(quien)}: {escape(m.texto)}">{nombre_h4}'
+                f'<span dir="auto"><div dir="auto">{escape(m.texto)}</div></span>'
+                f'<span dir="auto">Enter, Message sent 9:07 AM by {escape(quien)}: {escape(m.texto)}</span>{aviso}</div>')
 
     def _vista(self, p: Persona) -> str:
         if not p.historial:
@@ -306,7 +320,8 @@ async function gql(op, vars) {
 
     def _lista_chats(self, solicitudes: bool) -> str:
         filas = "".join(
-            f'<div role="row"><a href="{BASE}/messages/t/{p.numero}" aria-label="{escape(p.nombre)}">'
+            f'<div role="row"><a href="{BASE}/messages/{f"e2ee/t/{p.hilo}" if p.hilo else f"t/{p.numero}"}/" '
+            f'aria-label="{escape(p.nombre)}">'
             f'<span>{escape(p.nombre)}</span> <span>{escape(self._vista(p))}</span></a></div>'
             for p in self.personas.values() if p.solicitud == solicitudes and (p.historial or p.grupo))
         return f'<div role="navigation" aria-label="Chats"><div role="grid" aria-label="Lista de chats">{filas}</div></div>'
@@ -318,13 +333,15 @@ async function gql(op, vars) {
         p = self.personas.get(numero)
         if p is None:
             p = Persona(numero, "Usuario de Facebook", modo="cerrados")
+        # Como el real (calibración 11 dic): la cabecera va dentro de main (no hay role=banner en el chat) y enlaza
+        # al perfil con una dirección relativa «/<número>/»; un grupo no enlaza a nadie.
         if p.grupo:
-            cabecera = f'<a href="{BASE}/messages/t/{p.numero}" aria-label="{escape(p.nombre)}">{escape(p.nombre)}</a>'
+            cabecera = f'<span>{escape(p.nombre)}</span>'
         else:
             n = p.otra if p.modo == "chat_de_otra" else p.numero
-            href = f"{BASE}/{p.alias}" if p.cabecera_alias and p.alias else f"{BASE}/profile.php?id={n}"
-            cabecera = f'<a href="{href}" aria-label="{escape(p.nombre)}">{escape(p.nombre)}</a>'
-        filas = "".join(self._fila(m, p.nombre) for m in p.historial)
+            href = f"/{p.alias}/" if p.cabecera_alias and p.alias else f"/{n}/"
+            cabecera = f'<a href="{href}" role="link">{escape(p.nombre)}</a>'
+        filas = "".join(self._fila(m, p.nombre, p.numero, i) for i, m in enumerate(p.historial))
         if p.modo == "cerrados":
             abajo = "<div><span>No puedes enviar mensajes a esta cuenta.</span></div>"
         elif p.solicitud:
@@ -332,17 +349,19 @@ async function gql(op, vars) {
                      '<div role="button" id="bloquear">Bloquear</div><div role="button" id="eliminar">Eliminar</div>'
                      '<div role="button" id="aceptar">Aceptar</div></div>')
         else:
-            abajo = '<div role="textbox" contenteditable="true" aria-label="Mensaje"></div>'
+            abajo = (f'<div role="region" aria-label="Thread composer"><div role="textbox" contenteditable="true" style="min-height:20px" '
+                     f'aria-label="Write to {escape(p.nombre)}"></div></div>')
         pin = ('<div role="dialog" aria-modal="true" aria-label="Introduce tu PIN para restaurar tus chats">'
                '<input type="password"></div>' if p.modo == "pin" else "")
         lento = ""
         if p.lento_ms and filas:
-            lento = (f"setTimeout(() => {{ document.querySelector('[role=main] [role=grid]').innerHTML = "
+            lento = (f"setTimeout(() => {{ document.querySelector('[role=main] [role=log]').innerHTML = "
                      f"{json.dumps(filas)}; }}, {p.lento_ms});")
             filas = ""
         cuerpo = (self._lista_chats(False) +
-                  f'<div role="main" aria-label="Conversación con {escape(p.nombre)}"><div role="banner">{cabecera}</div>'
-                  f'<div role="grid" aria-label="Mensajes en la conversación">{filas}</div>{abajo}</div>{pin}')
+                  f'<div role="main"><div role="region"><div>{cabecera}</div>'
+                  f'<div role="log" style="min-height:40px" aria-label="Messages in conversation with {escape(p.nombre)}">{filas}</div>{abajo}'
+                  f'</div></div>{pin}')
         script = """<script>%(gql)s
 const NUMERO = %(numero)s;
 %(lento)s
@@ -356,12 +375,14 @@ function activarEditor() {
     ed.innerHTML = '';
     const r = await gql('EnviarMensaje', {numero: NUMERO, texto});
     if (!r.data.mensaje.eco) return;
-    const fila = document.createElement('div'); fila.setAttribute('role', 'row');
-    fila.innerHTML = '<h5>Enviaste</h5><div dir="auto"></div>';
-    fila.querySelector('[dir=auto]').textContent = texto;
+    const fila = document.createElement('div'); fila.setAttribute('aria-roledescription', 'message');
+    fila.setAttribute('data-message-id', NUMERO + '@msgr.' + Date.now());
+    fila.setAttribute('aria-label', 'At 9:08 AM, You: ' + texto);
+    fila.innerHTML = '<span dir="auto"><div dir="auto"></div></span>';
+    fila.querySelector('div[dir=auto]').textContent = texto;
     if (r.data.mensaje.aviso) { const n = document.createElement('div'); n.setAttribute('role', 'note');
       n.textContent = r.data.mensaje.aviso; fila.appendChild(n); }
-    document.querySelector('[role=main] [role=grid]').appendChild(fila);
+    document.querySelector('[role=main] [role=log]').appendChild(fila);
   });
 }
 activarEditor();
@@ -371,7 +392,7 @@ if (sol) {
   document.getElementById('eliminar').onclick = () => gql('MalSolicitud', {que: 'eliminar'});
   document.getElementById('aceptar').onclick = async () => {
     await gql('AceptarSolicitud', {numero: NUMERO});
-    sol.outerHTML = '<div role="textbox" contenteditable="true" aria-label="Mensaje"></div>';
+    sol.outerHTML = '<div role="textbox" contenteditable="true" style="min-height:20px" aria-label="Write"></div>';
     activarEditor();
   };
 }

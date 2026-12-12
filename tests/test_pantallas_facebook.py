@@ -74,6 +74,11 @@ def personas() -> dict[str, Persona]:
         Persona("903", "Vanidosa", alias="vani.dosa", cabecera_alias=True),
         Persona("950", "Grupo Familia", grupo=True, historial=[Msg(False, "¿comemos el domingo?")]),
         Persona("960", "Amiga", historial=[Msg(False, "mi número es 801 555 0101")]),
+        # Chats cifrados (calibración 11 dic): la dirección lleva el número del CHAT, no el de la persona.
+        Persona("970", "Cifrada", hilo="5550970", historial=[Msg(False, "mi número es 801 555 0199")]),
+        Persona("971", "Cifrada Alias", alias="cifrada.alias", cabecera_alias=True, hilo="5550971",
+                historial=[Msg(False, "hola, info")]),
+        Persona("972", "Nueva Cifrada", hilo="5550972"),
     ]
     return {p.numero: p for p in lista}
 
@@ -710,3 +715,39 @@ def test_no_lee_comentarios_de_un_reel_de_otra_cuenta(fb, falso):
     comenta en un reel ajeno: no se devuelven sus comentarios."""
     r = fb.leer_comentarios(f"{B}/reel/13", set(), completo=True)
     assert r["comentarios"] == []
+
+
+# ---------------------------------------------------------------- chats cifrados (calibración 11 dic)
+
+
+def test_dm_a_un_chat_cifrado_se_envia_y_confirma(fb, falso):
+    """/messages/t/972 lleva a /messages/e2ee/t/5550972: la dirección no es la suya, pero la cabecera sí."""
+    envio = fb.enviar("972", TEXTO, MARCA, Pulsar())
+    assert envio.estado == "enviado"
+    assert [e["numero"] for e in falso.enviados] == ["972"]
+    assert fb.dm_ya_enviado("972", MARCA) is True
+
+
+def test_bandeja_con_chats_cifrados_devuelve_el_numero_de_la_persona(fb, falso):
+    recuerdo: dict = {}
+    r = fb.leer_bandeja({}, recuerdo, 30)
+    chats = _chats(r)
+    assert chats["970"]["mensajes"][0]["texto"] == "mi número es 801 555 0199"
+    assert chats["971"]["mensajes"][0]["texto"] == "hola, info"  # cabecera con alias: el número sale del mensaje
+    assert "5550970" not in chats and "5550971" not in chats
+    assert recuerdo["5550970"]["numero"] == "970"
+    # Con las firmas al día no se vuelve a abrir: el recuerdo sabe de quién es cada chat cifrado.
+    firmas = {n: c["firma_ultima"] for n, c in chats.items()}
+    falso.visitas.clear()
+    r2 = fb.leer_bandeja(firmas, recuerdo, 30)
+    assert r2["chats"] == [] and [v for v in falso.visitas if "5550970" in v] == []
+
+
+def test_mensajes_propios_por_la_etiqueta_real():
+    from bot.agente.pantallas.chat import es_propio, numero_de_mensaje
+
+    assert es_propio("At November 26, 2026, 7:34 PM, You: Listo")
+    assert not es_propio("At 9:07 AM, Mario: Buenos días")
+    assert not es_propio("At Wednesday 7:41am, Mario: a las 10:30, You: ojo")  # «You:» dentro del texto no cuenta
+    assert es_propio("", ["you sent"])  # plan B
+    assert numero_de_mensaje("100000000000123@msgr.7000000000000000001") == "100000000000123"

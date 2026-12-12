@@ -2,8 +2,9 @@
 
 Pasos de un envío (los números son los de §3.3):
 2. Abre `facebook.com/messages/t/<número>` (Facebook puede llevar a `/messages/e2ee/t/<número>`).
-3. Confirma que el chat es de esa persona: la dirección sigue siendo la suya Y la cabecera enlaza a su número.
-   Si no → no escribe nada → ChatSinConfirmar.
+3. Confirma que el chat es de esa persona: la dirección es la de su chat (la suya o, en un chat cifrado,
+   /messages/e2ee/t/<número del chat>) Y la cabecera enlaza a su número. Si no → no escribe nada → ChatSinConfirmar.
+   Calibración del 11 dic: en un chat cifrado el número de la dirección es el del CHAT, no el de la persona.
 4. Si ya hay un mensaje nuestro con la marca de ESTA publicación (`utm_content=perfil-<post>`), no escribe:
    `ya_estaba`. Protege I1 si la base del VPS vuelve de una copia.
 5. Sin cuadro de escribir y con «No puedes enviar mensajes…» → `cerrado`.
@@ -42,7 +43,10 @@ from bot.agente.selectores import (
     NO_ENVIADO,
     RE_BOTON_ACEPTAR,
     RE_ENLACE_ALIAS,
+    QUIEN_PROPIO,
     RE_ENLACE_NUMERO,
+    RE_ID_MENSAJE,
+    RE_MENSAJE_QUIEN,
     RE_RUTA_CHAT,
     sel,
     url_chat,
@@ -73,19 +77,39 @@ class Envio:
     detalle: str = ""
 
 
-_LEER_MENSAJES = """([fila, texto, marca, aviso, propias]) => Array.from(document.querySelectorAll(fila)).map(r => {
+_LEER_MENSAJES = """([fila, texto, marca, aviso]) => Array.from(document.querySelectorAll(fila)).map(r => {
   const m = Array.from(r.querySelectorAll(marca)).map(e => (e.textContent || '').trim().toLowerCase());
-  const t = r.querySelector(texto), a = r.querySelector(aviso);
-  return {propio: m.some(x => propias.includes(x)), texto: t ? (t.innerText || t.textContent || '') : '',
+  const t = Array.from(r.querySelectorAll(texto)).filter(e => !e.parentElement.closest('[dir="auto"] [dir="auto"]'));
+  const a = r.querySelector(aviso);
+  return {etiqueta: r.getAttribute('aria-label') || '', id: r.getAttribute('data-message-id') || '', marcas: m,
+          texto: t.map(e => e.innerText || e.textContent || '').join('\\n'),
           aviso: a ? (a.innerText || a.textContent || '') : ''};
 })"""
 
 
+def es_propio(etiqueta: str, marcas: list[str] | None = None) -> bool:
+    """¿Lo escribió la cuenta? Por el aria-label del mensaje («At 9:07 AM, You: …»); si no lo hay, por el texto
+    oculto «Enviaste» / «You sent» (plan B)."""
+    m = re.match(RE_MENSAJE_QUIEN, etiqueta or "")
+    if m:
+        return m.group(1).strip().casefold() in QUIEN_PROPIO
+    return any((x or "").strip().casefold() in MARCAS_PROPIO for x in marcas or [])
+
+
+def numero_de_mensaje(id_mensaje: str) -> str | None:
+    """Número de la persona del chat según el data-message-id («<número>@msgr.<id>»)."""
+    m = re.match(RE_ID_MENSAJE, id_mensaje or "")
+    return m.group(1) if m else None
+
+
+def _crudos(ctx: Contexto) -> list[dict]:
+    return ctx.pagina.evaluate(_LEER_MENSAJES, [sel("chat_mensaje").css, sel("chat_mensaje_texto").css,
+                                                sel("chat_marca_propio").css, sel("chat_aviso_mensaje").css])
+
+
 def leer_mensajes(ctx: Contexto) -> list[Mensaje]:
-    crudo = ctx.pagina.evaluate(_LEER_MENSAJES, [sel("chat_mensaje").css, sel("chat_mensaje_texto").css,
-                                                 sel("chat_marca_propio").css, sel("chat_aviso_mensaje").css,
-                                                 list(MARCAS_PROPIO)])
-    return [Mensaje(bool(m["propio"]), normalizar(m["texto"]), normalizar(m["aviso"])) for m in crudo]
+    return [Mensaje(es_propio(m["etiqueta"], m["marcas"]), normalizar(m["texto"]), normalizar(m["aviso"]))
+            for m in _crudos(ctx)]
 
 
 def firmas(numero: str, mensajes: list[Mensaje]) -> list[str]:
@@ -99,9 +123,17 @@ def firmas(numero: str, mensajes: list[Mensaje]) -> list[str]:
     return salida
 
 
+_ENLACES_CABECERA = """els => els.filter(e => !e.closest('[role="log"]')).map(e => e.href)"""
+
+
+def _enlaces_cabecera(ctx: Contexto) -> list[str]:
+    """Enlaces del chat que NO están dentro de los mensajes (cabecera y panel de la persona)."""
+    return ctx.loc(sel("chat_cabecera_enlace")).evaluate_all(_ENLACES_CABECERA)
+
+
 def _cabecera_es_de(ctx: Contexto, numero: str, alias: str = "") -> bool:
     """La cabecera enlaza al perfil de esa persona: por su número o, si el VPS lo sabe, por su alias."""
-    hrefs = ctx.loc(sel("chat_cabecera_enlace")).evaluate_all("els => els.map(e => e.href)")
+    hrefs = _enlaces_cabecera(ctx)
     patrones = [re.compile(RE_ENLACE_NUMERO.format(numero=re.escape(numero)))]
     if alias:
         patrones.append(re.compile(RE_ENLACE_ALIAS.format(alias=re.escape(alias)), re.IGNORECASE))
@@ -109,8 +141,11 @@ def _cabecera_es_de(ctx: Contexto, numero: str, alias: str = "") -> bool:
 
 
 def _ruta_es_de(ctx: Contexto, numero: str) -> bool:
-    m = RE_RUTA_CHAT.search(urlparse(ctx.pagina.url or "").path)
-    return bool(m and m.group(1) == numero)
+    """La dirección es la del chat con esa persona: /messages/t/<su número> o un chat cifrado (/messages/e2ee/t/<n.º
+    del chat>, que no es el suyo: entonces lo confirma la cabecera)."""
+    ruta = urlparse(ctx.pagina.url or "").path
+    m = RE_RUTA_CHAT.search(ruta)
+    return bool(m and (m.group(1) == numero or "/e2ee/" in ruta))
 
 
 def _texto_principal(ctx: Contexto) -> str:
@@ -129,7 +164,7 @@ def abrir(ctx: Contexto, numero: str, aceptar: bool = False, alias: str = "") ->
     (no se le puede escribir) o «solicitud» (escribió primero y no se ha aceptado; solo si `aceptar` es False).
     ChatSinConfirmar si no se puede confirmar que es su chat; ErrorPantalla si no carga."""
     ctx.ir(url_chat(numero))
-    if not ctx.aparece(ctx.loc(sel("chat_cabecera_enlace")), ctx.carga_ms):
+    if not ctx.aparece(ctx.loc(sel("chat_cargado")), ctx.carga_ms):
         ctx.revisar()
         raise ctx.error(f"No se abrió el chat con {numero}")
     if not (_ruta_es_de(ctx, numero) and _cabecera_es_de(ctx, numero, alias)):
@@ -137,6 +172,59 @@ def abrir(ctx: Contexto, numero: str, aceptar: bool = False, alias: str = "") ->
         ctx.revisar()
         if not (_ruta_es_de(ctx, numero) and _cabecera_es_de(ctx, numero, alias)):
             raise ctx.error(f"No se pudo confirmar que el chat abierto es el de {numero}", ChatSinConfirmar)
+    return _estado(ctx, numero, aceptar)
+
+
+def _numero_de_enlace(href: str) -> str | None:
+    """Número del perfil de un enlace: profile.php?id=<n>, facebook.com/<n> o /people/<nombre>/<n>."""
+    for patron in (r"profile\.php\?(?:[^#]*&)?id=(\d{1,30})(?:[&#]|$)", r"facebook\.com/(\d{1,30})/?(?:[?#]|$)",
+                   r"facebook\.com/people/[^/?#]+/(\d{1,30})/?(?:[?#]|$)"):
+        m = re.search(patron, href or "")
+        if m:
+            return m.group(1)
+    return None
+
+
+def _es_alias(href: str) -> bool:
+    from bot.agente.pantallas.perfil import alias_de_url
+
+    return bool(alias_de_url(href, ""))
+
+
+def persona_del_chat(ctx: Contexto) -> str | None:
+    """Número de la persona del chat abierto (para la bandeja, que solo sabe el número del CHAT): el de la cabecera
+    y, si hay mensajes, el mismo que su data-message-id. Si la cabecera solo enlaza a un alias, vale el de los
+    mensajes. None = no es el chat de UNA persona (grupo) o no se sabe."""
+    hrefs = _enlaces_cabecera(ctx)
+    en_cabecera = {n for n in (_numero_de_enlace(h) for h in hrefs) if n}
+    en_mensajes = {n for n in (numero_de_mensaje(m["id"]) for m in _crudos(ctx)) if n}
+    if len(en_cabecera) == 1:
+        persona = next(iter(en_cabecera))
+        return persona if not en_mensajes or en_mensajes == {persona} else None
+    if not en_cabecera and len(en_mensajes) == 1 and any(_es_alias(h) for h in hrefs):
+        return next(iter(en_mensajes))
+    return None
+
+
+def abrir_hilo(ctx: Contexto, hilo: str) -> tuple[str, str]:
+    """Bandeja: abre un chat por el número de su dirección y dice de quién es. (número de la persona, estado como en
+    `abrir`). ChatSinConfirmar si no es el chat de UNA persona; ErrorPantalla si no carga. Nunca acepta solicitudes."""
+    ctx.ir(url_chat(hilo))
+    if not ctx.aparece(ctx.loc(sel("chat_cargado")), ctx.carga_ms):
+        ctx.revisar()
+        raise ctx.error(f"No se abrió el chat {hilo}")
+    persona = persona_del_chat(ctx)
+    if persona is None:
+        ctx.pagina.wait_for_timeout(1_500)  # la cabecera puede tardar en rellenarse
+        ctx.revisar()
+        persona = persona_del_chat(ctx)
+        if persona is None:
+            raise ctx.error(f"El chat {hilo} no es de una sola persona", ChatSinConfirmar)
+    return persona, _estado(ctx, persona, False)
+
+
+def _estado(ctx: Contexto, numero: str, aceptar: bool) -> str:
+    """«editor», «cerrado» o «solicitud» del chat ya confirmado."""
     fin = time.monotonic() + ctx.elemento_ms / 1000
     while True:
         editor = ctx.loc(sel("chat_editor"))

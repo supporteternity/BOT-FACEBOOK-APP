@@ -9,6 +9,9 @@ salir como nuevo. Por eso:
   previa de cada chat y qué firma tenía el último mensaje al abrirlo. Si la vista no cambió Y el VPS ya tiene esa
   firma, no hay nada nuevo y no se abre. Si el resultado se perdió, la firma del VPS no coincide y se abre otra vez.
 - Chats que no se pueden confirmar como de UNA persona (grupos) no se leen: se devuelven en `saltados`.
+- Calibración del 11 dic: en un chat cifrado la dirección (/messages/e2ee/t/<n>) lleva el número del CHAT, no el de la
+  persona. Se abre el chat por esa dirección y el número de la persona se lee en el chat (cabecera y mensajes). El
+  recuerdo local guarda qué persona es cada chat, para mirar la firma del VPS sin abrirlo.
 - Las solicitudes nunca se aceptan al leer.
 """
 
@@ -80,9 +83,9 @@ def leer(ctx: Contexto, firmas_vps: dict[str, str], recuerdo: dict[str, dict], m
 
     chats, saltados, pendientes = [], [], 0
     for item in candidatos:
-        numero = item["numero"]
-        fv = firmas_vps.get(numero)
-        antes = recuerdo.get(numero) or {}
+        hilo = item["numero"]  # número de la dirección del chat (en un chat cifrado, NO es el de la persona)
+        antes = recuerdo.get(hilo) or {}
+        fv = firmas_vps.get(antes.get("numero") or hilo)
         if fv and antes.get("vista") == item["vista"] and antes.get("firma") == fv:
             continue  # nada nuevo: misma vista previa y el VPS ya tiene el último mensaje
         if antes.get("saltado") and antes.get("vista") == item["vista"]:
@@ -91,16 +94,16 @@ def leer(ctx: Contexto, firmas_vps: dict[str, str], recuerdo: dict[str, dict], m
             pendientes += 1
             continue
         try:
-            chat.abrir(ctx, numero)
+            numero, _estado = chat.abrir_hilo(ctx, hilo)
         except AvisoFacebook:
             raise
         except ChatSinConfirmar:
-            saltados.append({"numero": numero, "motivo": "sin_confirmar"})  # grupos, chats raros: no se leen
-            recuerdo[numero] = {"vista": item["vista"], "saltado": True}
+            saltados.append({"numero": hilo, "motivo": "sin_confirmar"})  # grupos, chats raros: no se leen
+            recuerdo[hilo] = {"vista": item["vista"], "saltado": True}
             continue
         except ErrorPantalla as e:
-            saltados.append({"numero": numero, "motivo": "no_abre"})
-            log.warning("No se pudo abrir el chat %s de la bandeja: %s", numero, e.detalle)
+            saltados.append({"numero": hilo, "motivo": "no_abre"})
+            log.warning("No se pudo abrir el chat %s de la bandeja: %s", hilo, e.detalle)
             continue
         ctx.aparece(ctx.loc(sel("chat_mensaje")), chat.ESPERA_LISTA_MS)
         mensajes = chat.leer_mensajes(ctx)
@@ -112,7 +115,7 @@ def leer(ctx: Contexto, firmas_vps: dict[str, str], recuerdo: dict[str, dict], m
         ultima = fs[-1] if fs else None
         chats.append({"numero": numero, "nombre": item["nombre"], "solicitud": item["solicitud"],
                       "mensajes": nuevos, "firma_ultima": ultima, "firma_encontrada": encontrada})
-        recuerdo[numero] = {"vista": item["vista"], "firma": ultima}
+        recuerdo[hilo] = {"vista": item["vista"], "firma": ultima, "numero": numero}
     return {"chats": chats, "saltados": saltados, "pendientes": pendientes}
 
 

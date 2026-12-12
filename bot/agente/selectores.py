@@ -117,16 +117,23 @@ def _def(nombre: str, css: str, pantalla: str, estado: Estado = POR_CALIBRAR, no
     _S[nombre] = Selector(nombre, css, pantalla, estado, nota)
 
 
-# Chat (Messenger web, §3.3)
-_def("chat_principal", '[role="main"]', "chat")
-_def("chat_cabecera", '[role="main"] [role="banner"]', "chat", nota="cabecera del chat: enlaza al perfil de la persona")
-_def("chat_cabecera_enlace", '[role="main"] [role="banner"] a[href]', "chat")
-_def("chat_lista_mensajes", '[role="main"] [role="grid"]', "chat")
-_def("chat_mensaje", '[role="main"] [role="grid"] [role="row"]', "chat")
-_def("chat_mensaje_texto", '[dir="auto"]', "chat", nota="dentro de un mensaje")
-_def("chat_marca_propio", "h5, h6", "chat", nota="texto oculto «Enviaste» / «You sent» dentro de nuestro mensaje")
+# Chat (Messenger web, §3.3). Calibración del 11 dic con chats reales del cliente (Messenger en inglés):
+# - No hay role=banner en el chat (el banner es la barra de Facebook): la cabecera va dentro de main y enlaza al perfil
+#   con «/<número>/» (role=link). En main también hay enlaces dentro de los mensajes: esos no cuentan.
+# - Los mensajes van en role=log («Messages in conversation with …»), cada uno con aria-roledescription=message,
+#   aria-label «At <hora>, You: <texto>» (o el nombre de la persona) y data-message-id «<número de la persona>@msgr.…».
+# - El texto está en div[dir=auto] (hay un span[dir=auto] oculto «Enter, Message sent…» que no es el texto).
+_def("chat_principal", '[role="main"]', "chat", CONFIRMADO)
+_def("chat_cargado", '[role="main"] [role="log"], [role="main"] [role="textbox"][contenteditable="true"]', "chat",
+     CONFIRMADO, nota="el chat ya cargó (un grupo no tiene enlace en la cabecera, pero sí esto)")
+_def("chat_cabecera_enlace", '[role="main"] a[href]', "chat", CONFIRMADO,
+     nota="se descartan los que están dentro de role=log (enlaces dentro de los mensajes)")
+_def("chat_lista_mensajes", '[role="main"] [role="log"]', "chat", CONFIRMADO)
+_def("chat_mensaje", '[role="main"] [role="log"] [aria-roledescription="message"]', "chat", CONFIRMADO)
+_def("chat_mensaje_texto", 'div[dir="auto"]', "chat", CONFIRMADO, nota="dentro de un mensaje; puede haber varios")
+_def("chat_marca_propio", "h5, h6", "chat", nota="plan B: texto oculto «Enviaste» / «You sent»")
 _def("chat_aviso_mensaje", '[role="note"]', "chat", nota="aviso rojo bajo un mensaje («No se envió»…)")
-_def("chat_editor", '[role="main"] [role="textbox"][contenteditable="true"]', "chat")
+_def("chat_editor", '[role="main"] [role="textbox"][contenteditable="true"]', "chat", CONFIRMADO)
 _def("chat_aceptar_solicitud", '[role="main"] [role="button"]', "chat", nota=f"solo con texto exacto {r'Aceptar|Accept'}")
 
 # Bandeja (§3.5)
@@ -173,6 +180,12 @@ RE_RESPONDER = r"^\s*(responder|reply)\s*$"
 RE_VER_RESPUESTAS = r"(ver( las)? \d+ respuestas?|ver 1 respuesta|view (all )?\d+ repl(y|ies)|respuestas|replies)"
 RE_BOTON_ACEPTAR = r"^\s*(aceptar|accept)\s*$"  # nunca «Bloquear» / «Eliminar»
 MARCAS_PROPIO = ("enviaste", "you sent", "tú enviaste")
+# aria-label de un mensaje: «At <hora>, <quién>: <texto>». Propio si <quién> es «You» / «Tú». La parte antes de la hora
+# no puede llevar «:» (así un «10:30, You:» dentro del texto de otro no cuenta). Calibración del 11 dic.
+RE_MENSAJE_QUIEN = r"^[^:]*?\d{1,2}:\d{2}(?:\s?[AaPp]\.?\s?[Mm]\.?)?, ([^:,]+): "
+QUIEN_PROPIO = ("you", "tú", "tu")
+# data-message-id de un mensaje: «<número de la persona del chat>@msgr.<id>».
+RE_ID_MENSAJE = r"^(\d{1,30})@"
 
 # Comentario o publicación que ya no está (§3.4).
 NO_DISPONIBLE = (

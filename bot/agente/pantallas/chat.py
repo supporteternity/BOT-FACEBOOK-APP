@@ -160,12 +160,25 @@ def _boton_aceptar(ctx: Contexto):
     return ctx.loc(sel("chat_aceptar_solicitud")).filter(has_text=re.compile(RE_BOTON_ACEPTAR, re.IGNORECASE))
 
 
+def _cargado(ctx: Contexto) -> bool:
+    """El chat cargó: su lista de mensajes o el cuadro de escribir, y sin la rueda «Loading...» en la lista (capturas
+    del 13 dic: mientras carga, la cabecera aún no enlaza al perfil). False si no sale nada en `carga_ms`; si sigue
+    cargando, True y deciden las comprobaciones de después (CONTRATOS §25)."""
+    if not ctx.aparece(ctx.loc(sel("chat_cargado")), ctx.carga_ms):
+        return False
+    cargando = ctx.loc(sel("chat_cargando"))
+    fin = time.monotonic() + ctx.carga_ms / 1000
+    while cargando.count() and time.monotonic() < fin:
+        ctx.pagina.wait_for_timeout(PASO_MS)
+    return True
+
+
 def abrir(ctx: Contexto, numero: str, aceptar: bool = False, alias: str = "") -> str:
     """Abre el chat con la persona y confirma que es el suyo. Devuelve «editor» (se puede escribir), «cerrado»
     (no se le puede escribir) o «solicitud» (escribió primero y no se ha aceptado; solo si `aceptar` es False).
     ChatSinConfirmar si no se puede confirmar que es su chat; ErrorPantalla si no carga."""
     ctx.ir(url_chat(numero))
-    if not ctx.aparece(ctx.loc(sel("chat_cargado")), ctx.carga_ms):
+    if not _cargado(ctx):
         ctx.revisar()
         raise ctx.error(f"No se abrió el chat con {numero}")
     if not (_ruta_es_de(ctx, numero) and _cabecera_es_de(ctx, numero, alias)):
@@ -176,7 +189,7 @@ def abrir(ctx: Contexto, numero: str, aceptar: bool = False, alias: str = "") ->
     nombre = _nombre_cabecera(ctx, numero, alias)  # el de SU chat, ya confirmado por su número
     if _pasar_al_cifrado(ctx, numero):
         # Otra página: se vuelve a confirmar que es su chat antes de escribir nada.
-        if not ctx.aparece(ctx.loc(sel("chat_cargado")), ctx.carga_ms):
+        if not _cargado(ctx):
             ctx.revisar()
             raise ctx.error(f"No se abrió el chat cifrado con {numero}")
         if _es_mensaje_nuevo(ctx):
@@ -292,7 +305,7 @@ def abrir_hilo(ctx: Contexto, hilo: str) -> tuple[str, str]:
     """Bandeja: abre un chat por el número de su dirección y dice de quién es. (número de la persona, estado como en
     `abrir`). ChatSinConfirmar si no es el chat de UNA persona; ErrorPantalla si no carga. Nunca acepta solicitudes."""
     ctx.ir(url_chat(hilo))
-    if not ctx.aparece(ctx.loc(sel("chat_cargado")), ctx.carga_ms):
+    if not _cargado(ctx):
         ctx.revisar()
         raise ctx.error(f"No se abrió el chat {hilo}")
     persona = persona_del_chat(ctx)
@@ -463,7 +476,7 @@ def _reabrir_cifrado(ctx: Contexto, donde: str, numero: str, alias: str = "") ->
     if not (es_de_facebook(donde) and "/e2ee/" in ruta and RE_RUTA_CHAT.search(ruta)):
         return False
     ctx.ir(donde)
-    if not ctx.aparece(ctx.loc(sel("chat_cargado")), ctx.carga_ms):
+    if not _cargado(ctx):
         ctx.revisar()
         raise ctx.error(f"No se abrió otra vez el chat cifrado con {numero}")
     if not (_ruta_es_de(ctx, numero) and _cabecera_es_de(ctx, numero, alias)):

@@ -816,6 +816,31 @@ def test_bandeja_con_chats_cifrados_devuelve_el_numero_de_la_persona(fb, falso):
     assert r2["chats"] == [] and [v for v in falso.visitas if "5550970" in v] == []
 
 
+def test_bandeja_espera_a_que_cargue_un_chat_cifrado(fb, falso):
+    """Capturas del 13 dic (23:01): el chat cifrado aún enseñaba «Loading...» y la cabecera sin enlace a su perfil.
+    El bot miraba 1,5 s y lo saltaba: «El chat N no es de una sola persona» (y su mensaje no se leía nunca)."""
+    falso.personas["979"] = Persona("979", "Carga Lenta", hilo="5550979", cargando_ms=2_500,
+                                    historial=[Msg(False, "mi número es 801 555 0179")])
+    r = fb.leer_bandeja({}, {}, 30)
+    assert _chats(r)["979"]["mensajes"][0]["texto"] == "mi número es 801 555 0179"
+    assert all(s["numero"] != "5550979" for s in r["saltados"])
+
+
+def test_dm_a_un_chat_que_tarda_en_cargar_se_envia_y_se_confirma(fb, falso):
+    """Misma causa al escribir: con la cabecera aún sin enlace, «No se pudo confirmar que el chat abierto es el de N»
+    antes de escribir, o DM dudoso al confirmarlo después de enviar."""
+    falso.personas["980"] = Persona("980", "Carga Lenta Dos", cargando_ms=2_500)
+    envio = fb.enviar("980", TEXTO, MARCA, Pulsar())
+    assert envio.estado == "enviado"
+    assert [e["numero"] for e in falso.enviados] == ["980"]
+
+
+def test_dm_ya_enviado_espera_a_que_cargue_el_chat(fb, falso):
+    falso.personas["981"] = Persona("981", "Carga Lenta Tres", cargando_ms=2_500,
+                                    historial=[Msg(True, "Hola de antes " + MARCA)])
+    assert fb.dm_ya_enviado("981", MARCA) is True
+
+
 def test_mensajes_propios_por_la_etiqueta_real():
     from bot.agente.pantallas.chat import es_propio, numero_de_mensaje
 

@@ -126,7 +126,10 @@ def _def(nombre: str, css: str, pantalla: str, estado: Estado = POR_CALIBRAR, no
 _def("chat_principal", '[role="main"]', "chat", CONFIRMADO)
 _def("chat_cargado", '[role="main"] [role="log"], [role="main"] [role="textbox"][contenteditable="true"]', "chat",
      CONFIRMADO, nota="el chat ya cargó (un grupo no tiene enlace en la cabecera, pero sí esto)")
-_def("chat_cabecera_enlace", '[role="main"] a[href]', "chat", CONFIRMADO,
+# Capturas del 13 dic (23:01): mientras el chat carga, la lista de mensajes solo tiene «Loading...» con esta marca y la
+# cabecera aún no enlaza al perfil. No sale en los chats ya cargados (CONTRATOS §25).
+_def("chat_cargando", '[role="main"] [role="log"] [data-visualcompletion="loading-state"]', "chat", CONFIRMADO)
+_def("chat_cabecera_enlace",'[role="main"] a[href]', "chat", CONFIRMADO,
      nota="se descartan los que están dentro de role=log (enlaces dentro de los mensajes)")
 _def("chat_lista_mensajes", '[role="main"] [role="log"]', "chat", CONFIRMADO)
 _def("chat_mensaje", '[role="main"] [role="log"] [aria-roledescription="message"]', "chat", CONFIRMADO)

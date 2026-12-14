@@ -65,6 +65,9 @@ class Persona:
     # ningún sitio (se queda en el chat viejo).
     continue_una_vez: bool = False
     continues: int = 0
+    # Capturas del 13 dic (23:01, bandeja): el chat cifrado tarda en cargar. Mientras, la lista de mensajes solo
+    # enseña «Loading...» (data-visualcompletion="loading-state") y la cabecera aún no enlaza a su perfil.
+    cargando_ms: int = 0
 
 
 @dataclass
@@ -400,9 +403,16 @@ async function gql(op, vars) {
             lento = (f"setTimeout(() => {{ document.querySelector('[role=main] [role=log]').innerHTML = "
                      f"{json.dumps(filas)}; }}, {p.lento_ms});")
             filas = ""
+        if p.cargando_ms and not nuevo:  # como el real mientras carga: sin enlace en la cabecera y «Loading...»
+            lento += (f"setTimeout(() => {{ document.getElementById('cabecera').innerHTML = {json.dumps(cabecera)}; "
+                      f"document.querySelector('[role=main] [role=log]').innerHTML = {json.dumps(filas)}; }}, "
+                      f"{p.cargando_ms});")
+            cabecera = f"<span>{escape(p.nombre)}</span>"
+            filas = ('<div role="none"><div>Loading...</div><div aria-hidden="true" '
+                     'data-visualcompletion="loading-state" tabindex="-1"><img alt="" height="24" width="24"></div></div>')
         etiqueta_main = ' aria-label="New message"' if nuevo else ""
         cuerpo = (self._lista_chats(False) +
-                  f'<div role="main"{etiqueta_main}><div role="region"><div>{cabecera}</div>'
+                  f'<div role="main"{etiqueta_main}><div role="region"><div id="cabecera">{cabecera}</div>'
                   f'<div role="log" style="min-height:40px" aria-label="Messages in conversation with {escape(p.nombre)}">{filas}</div>{abajo}'
                   f'</div></div>{pin}')
         script = """<script>%(gql)s

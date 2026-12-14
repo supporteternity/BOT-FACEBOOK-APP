@@ -91,13 +91,14 @@ def es_ofensivo(texto: str | None, palabras: list[str]) -> bool:
 def ya_atendido(conn: sqlite3.Connection, user_id: str | None, post_id: str, sin: str | None = None) -> bool:
     """¿Esa persona ya recibió un DM en esa publicación? `sin`: el comentario que se está mirando (no cuenta).
     También cuenta un comentario con `dm_en` aunque después quedara `fallido` (la pública falló: el DM sí llegó) y uno
-    con el DM «en el aire» (`motivo = 'dm_incierto'`): puede que le llegara. Nunca se arriesga un segundo DM."""
+    con el DM «en el aire» (`motivo = 'dm_incierto'`): puede que le llegara. Y uno con `dm_texto_id` (se le escribió,
+    aunque saliera un aviso después, CONTRATOS §29). Nunca se arriesga un segundo DM."""
     if not user_id:
         return False
     marcas = ",".join("?" * len(CON_DM))
     return conn.execute(
         f"SELECT 1 FROM comentarios WHERE user_id = ? AND post_id = ? AND (estado IN ({marcas}) OR dm_en IS NOT NULL "
-        "OR motivo = 'dm_incierto') AND id != ? LIMIT 1", (user_id, post_id, *CON_DM, sin or "")).fetchone() is not None
+        "OR dm_texto_id IS NOT NULL OR motivo = 'dm_incierto') AND id != ? LIMIT 1", (user_id, post_id, *CON_DM, sin or "")).fetchone() is not None
 
 
 def duracion_pausa(nivel: int) -> timedelta:

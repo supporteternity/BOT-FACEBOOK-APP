@@ -219,7 +219,10 @@ CHAT_CERRADO = (
 
 # Avisos bajo NUESTRO mensaje (§3.3, como AVISOS_CHAT de TikTok). Clase → frases (minúsculas).
 AVISOS_CHAT: dict[str, tuple[str, ...]] = {
-    "cerrado": ("no puede recibir", "can't receive", "no está disponible", "isn't available",
+    # CONTRATOS §29 (auditoría H4): frases de «esta persona no puede recibir», no un «isn't available» suelto
+    # («Link preview isn't available» es una nota cualquiera: un aviso que no se conoce para el perfil, D67).
+    "cerrado": ("no puede recibir", "can't receive", "cannot receive",
+                "no está disponible en messenger", "isn't available on messenger", "is unavailable on messenger",
                 "no acepta mensajes", "not accepting messages"),
     "demasiado_rapido": ("vas demasiado rápido", "estás yendo demasiado rápido", "going too fast",
                          "limitamos la frecuencia", "we limit how often"),

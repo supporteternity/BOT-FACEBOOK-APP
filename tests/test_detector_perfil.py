@@ -69,6 +69,21 @@ def test_repetido_o_tardio_no_duplica(vinculado):
     assert vinculado.execute("SELECT COUNT(*) FROM comentarios").fetchone()[0] == 1
 
 
+def test_el_mismo_comentario_en_otra_publicacion_no_se_guarda_dos_veces(vinculado):
+    """CONTRATOS §29 (auditoría H5): la misma publicación con dos ids (foto y story…). El comentario (su número de
+    Facebook es único) se guarda una sola vez: antes, dos filas → dos DMs y dos respuestas a la misma persona."""
+    lista = [comentario("77", "777", AHORA - timedelta(minutes=1))]
+    assert detector.guardar_comentarios(vinculado, "perfil:1111", lista, AHORA) == 1
+    assert detector.guardar_comentarios(vinculado, "perfil:3333", lista, AHORA) == 0
+    ids = [f[0] for f in vinculado.execute("SELECT id FROM comentarios")]
+    assert ids == ["perfil:1111_77"]
+
+
+def test_un_numero_que_solo_acaba_igual_no_cuenta_como_el_mismo(vinculado):
+    assert detector.guardar_comentarios(vinculado, "perfil:1111", [comentario("177", "777", AHORA)], AHORA) == 1
+    assert detector.guardar_comentarios(vinculado, "perfil:3333", [comentario("77", "778", AHORA)], AHORA) == 1
+
+
 def test_sin_id_numerico_no_se_guarda_nunca_se_inventa(vinculado):
     lista = [{"id": None, "autor_id": "7"}, {"id": "abc", "autor_id": "7"}, {"autor_id": "7"}]
     assert detector.guardar_comentarios(vinculado, POST, lista, AHORA) == 0

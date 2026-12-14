@@ -21,7 +21,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
-from bot.canal import ErrorPerfil, ParadaCanal
+from bot.canal import CODIGO_CERRADO_TRAS_PULSAR, ErrorPerfil, ParadaCanal
 from bot.graph import ErrorRed
 from bot.perfil import trabajos
 
@@ -188,6 +188,8 @@ def pudo_salir(resultado) -> bool:
         return True
     if r["error"] == "parada":
         return not r["sin_enviar"]
+    if r["error"] == "cerrado" and r.get("detalle") == trabajos.CERRADO_TRAS_PULSAR:
+        return True  # §29: se pulsó Intro (el aviso salió después)
     return r["error"] not in NO_SALIO
 
 
@@ -206,6 +208,8 @@ def interpretar(tipo: str, resultado) -> dict:
         raise e
     if error in ("tras_enviar", "ya_empezado"):
         raise ErrorRed(f"{tipo}: {error} {detalle}".strip(), quiza_enviado=escribe)
+    if error == "cerrado" and detalle == trabajos.CERRADO_TRAS_PULSAR:
+        raise ErrorPerfil("destinatario_restringido", CODIGO_CERRADO_TRAS_PULSAR, detalle)  # §29: ya se le escribió
     if error in ("cerrado", "chat_sin_confirmar"):
         raise ErrorPerfil("destinatario_restringido", f"perfil/{error}", detalle)
     if error == "no_disponible":

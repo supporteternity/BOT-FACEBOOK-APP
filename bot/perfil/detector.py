@@ -73,6 +73,14 @@ def _fecha(valor) -> datetime | None:
     return datetime.fromtimestamp(valor, UTC)
 
 
+def _en_otra_publicacion(conn: sqlite3.Connection, cid: str, numero: str) -> bool:
+    """¿Ese comentario (por su número de Facebook, único) ya está guardado bajo OTRA publicación? Una misma publicación
+    puede salir con dos ids (foto y story, vídeo y post): guardarlo dos veces daba dos DMs y dos respuestas a la misma
+    persona (CONTRATOS §29, auditoría H5)."""
+    return conn.execute("SELECT 1 FROM comentarios WHERE plataforma = ? AND id LIKE ? ESCAPE '\\' AND id != ? LIMIT 1",
+                        (PERFIL.plataforma, f"perfil:%\\_{numero}", cid)).fetchone() is not None
+
+
 def guardar_comentarios(conn: sqlite3.Connection, post_id: str, lista, ahora: datetime) -> int:
     """Comentarios de una publicación (`post_id` = `perfil:<id>`). Devuelve cuántos son nuevos y quedan pendientes."""
     if not isinstance(lista, list) or not post_id.startswith("perfil:"):
@@ -80,6 +88,7 @@ def guardar_comentarios(conn: sqlite3.Connection, post_id: str, lista, ahora: da
     vinculado = vinculo.vinculado_en(conn)
     pendientes = 0
     sin_id = 0
+    repetidos = 0
     with db.junto(conn, inmediata=True):
         conn.execute("INSERT OR IGNORE INTO publicaciones (id, primera_vez, activa, plataforma) VALUES (?, ?, ?, ?)",
                      (post_id, iso(ahora), 0 if config.leer(conn, "perfil_publicaciones") == "activadas" else 1,
@@ -91,6 +100,9 @@ def guardar_comentarios(conn: sqlite3.Connection, post_id: str, lista, ahora: da
                 sin_id += 1
                 continue
             cid = f"{post_id}_{c['id']}"
+            if _en_otra_publicacion(conn, cid, c["id"]):
+                repetidos += 1
+                continue
             autor = str(c.get("autor_id") or "")
             alias = str(c.get("autor_alias") or "").lstrip("@")
             if RE_ID.fullmatch(autor):
@@ -113,6 +125,9 @@ def guardar_comentarios(conn: sqlite3.Connection, post_id: str, lista, ahora: da
                  PERFIL.plataforma, iso(fecha) if fecha else None, iso(ahora), estado, motivo, int(respuesta),
                  iso(ahora))).rowcount
             pendientes += n if estado == "pendiente" else 0
+        if repetidos:
+            log.info("Publicación %s: %s comentario(s) ya guardados en otra publicación (la misma con otro id): no se "
+                     "guardan otra vez", post_id, repetidos)
         if sin_id:
             _evento(conn, "perfil_sin_id", f"{post_id}: {sin_id} comentario(s) sin id numérico: no se guardan", ahora)
     if pendientes:

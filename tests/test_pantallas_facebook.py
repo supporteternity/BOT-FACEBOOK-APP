@@ -779,7 +779,7 @@ def test_respuesta_sin_padre_en_el_servidor_pero_bien_colgada_vale(fb, falso):
     assert [p["padre"] for p in falso.publicados] == ["9990"]
 
 
-# ---------------------------------------------------------------- auditoría del 14 dic (CONTRATOS §28)
+# ---------------------------------------------------------------- auditoría del 14 dic (CONTRATOS §28 y §29)
 
 
 def test_sin_su_caja_de_respuesta_no_escribe_en_la_de_la_publicacion(fb, falso):
@@ -857,6 +857,25 @@ def test_comentario_sin_articulo_propio_no_responde_en_el_de_otra(fb, falso):
     with pytest.raises(ErrorPantalla):
         fb.responder(f"{B}/24", "9950", "Ya te lo mandé, revisa tus mensajes", pulsar)
     assert pulsar.veces == 0 and falso.publicados == []
+
+
+def test_nota_bajo_el_mensaje_no_es_cerrado(fb, falso):
+    """H4: «Link preview isn't available» se leía como «no puede recibir» (cerrado → DM no entregado). Ahora es un
+    aviso que no se conoce: se para el perfil (D67), nunca se da por no entregado."""
+    falso.personas["982"] = Persona("982", "Con Nota", modo="aviso", aviso_texto="Link preview isn't available")
+    with pytest.raises(AvisoFacebook) as e:
+        fb.enviar("982", TEXTO, MARCA, Pulsar())
+    assert e.value.clase == "desconocido"
+    assert len(falso.enviados) == 1
+
+
+def test_no_escribe_otra_vez_donde_ya_salio_cerrado(fb, falso):
+    """H4: ya hay un mensaje nuestro con la marca de esta publicación y el aviso de «no puede recibir». Antes se
+    escribía otro; ahora vuelve «cerrado» sin teclear ni pulsar Intro."""
+    assert fb.enviar("333", TEXTO, MARCA, Pulsar()).estado == "cerrado"
+    pulsar = Pulsar()
+    assert fb.enviar("333", TEXTO, MARCA, pulsar).estado == "cerrado"
+    assert pulsar.veces == 0 and len(falso.enviados) == 1
 
 
 def test_no_lee_comentarios_de_un_reel_de_otra_cuenta(fb, falso):

@@ -44,6 +44,7 @@ from bot.agente.pantallas import (
     NoDisponible,
 )
 from bot.agente.trabajos import (
+    CERRADO_TRAS_PULSAR,
     ESCRITURA,
     TIPOS,
     Plazo,
@@ -230,6 +231,10 @@ class Agente:
             elif resultado.get("ok") is not True and resultado.get("error") not in ("cerrado", "tras_enviar") \
                     and pulsado:
                 resultado = error("tras_enviar", resultado.get("detalle") or resultado.get("error"))
+            elif resultado.get("error") == "cerrado" and pulsado:
+                # CONTRATOS §29: se escribió y se pulsó Intro; el aviso de «no puede recibir» salió después. El VPS
+                # cuenta a esa persona como atendida en esa publicación (nunca un segundo DM).
+                resultado = error("cerrado", CERRADO_TRAS_PULSAR)
         except AvisoFacebook as e:
             captura = e.captura
             resultado = parada(e.clase, sin_enviar=not pulsado, detalle=e.detalle)

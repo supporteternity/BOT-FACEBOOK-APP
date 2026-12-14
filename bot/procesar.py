@@ -57,7 +57,14 @@ from bot import (
     ritmo,
     textos,
 )
-from bot.canal import PAGINA, Canal, ParadaCanal, ajustes, de_plataforma
+from bot.canal import (
+    CODIGO_CERRADO_TRAS_PULSAR,
+    PAGINA,
+    Canal,
+    ParadaCanal,
+    ajustes,
+    de_plataforma,
+)
 from bot.canal import clave as clave_canal
 from bot.freno import Alerta, Freno
 from bot.graph import ErrorRed, Graph, GraphError
@@ -1015,8 +1022,11 @@ def _error_dm(conn: sqlite3.Connection, graph: Graph, cid: str, e: Exception, te
                                    f"ahora Meta dice {e.codigo}): no se publica nada", ahora, canal)
             _atencion(conn, cid, c["nombre"], "no se sabe si le llegó el mensaje privado", ahora, canal)
             return "fallido"
+        # §29: si el aviso salió después de pulsar Intro, ya se le escribió: `dm_texto_id` lo deja apuntado y
+        # `ya_atendido` la cuenta como atendida en esta publicación (nunca un segundo DM).
+        escrito = {"dm_texto_id": texto_id} if e.codigo == CODIGO_CERRADO_TRAS_PULSAR else {}
         _cambiar(conn, cid, ahora, estado="reintentar", motivo=PENDIENTE_ALT, intentos=0, listo_desde=None,
-                 codigo_error=e.codigo, ultimo_error=e.detalle[:500])
+                 codigo_error=e.codigo, ultimo_error=e.detalle[:500], **escrito)
         return _alternativa(conn, graph, cid, ahora, rng, cfg, canal)
     if isinstance(e, GraphError) and e.code == 100 and e.subcode == 33:
         return _cien_treinta_y_tres(conn, graph, cid, e, ahora, "dm", claro, "mensaje privado", canal)

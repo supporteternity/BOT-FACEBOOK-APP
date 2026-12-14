@@ -87,7 +87,7 @@ Uno de:
 
 Decisiones:
 
-- **Cualquier fallo después de pulsar Intro es `tras_enviar`**, aunque la pantalla dijera otra cosa (`no_disponible`, `chat_sin_confirmar`, `antes_de_enviar`). Excepciones: `cerrado` (Facebook puso «no puede recibir» bajo nuestro mensaje: no le llegó) y `parada` con `sin_enviar: false`.
+- **Cualquier fallo después de pulsar Intro es `tras_enviar`**, aunque la pantalla dijera otra cosa (`no_disponible`, `chat_sin_confirmar`, `antes_de_enviar`). Excepciones: `cerrado` (Facebook puso «no puede recibir» bajo nuestro mensaje: no le llegó; tras pulsar Intro va con `"detalle": "tras_pulsar"`, y el VPS cuenta a esa persona como ya atendida en esa publicación, CONTRATOS §29) y `parada` con `sin_enviar: false`.
 - `contenido` (enlace denunciado) es una clase de parada nueva: §3.3 la manda a `parado_revision`. El VPS la trata como `desconocido` si no la conoce.
 - `no_empezado` también sale si: el tipo es desconocido, el diario no se puede escribir, la ventana de inicio de sesión está abierta o `actualizar` no existe aún.
 - **`detalle` puede llevar el número de la persona** (para soporte). Nunca textos de mensajes.

@@ -335,6 +335,32 @@ def test_respuesta_en_el_aire_que_no_se_ve_tras_publicarla_una_vez(base, canal):
     assert fila(base, cid)["estado"] == "fallido" and fila(base, cid)["motivo"] == "publica_incierta"
 
 
+def test_cerrado_tras_pulsar_cuenta_como_atendida_en_esa_publicacion(base, canal):
+    """CONTRATOS §29 (auditoría H4): el aviso de «no puede recibir» salió DESPUÉS de pulsar Intro. Esa persona ya
+    recibió un mensaje nuestro por esta publicación: si vuelve a comentar en ella, no se le escribe otra vez."""
+    c1 = meter_perfil(base, 1, persona="777")
+    c2 = meter_perfil(base, 2, persona="777", recibido_en="2026-11-24T17:55:00+00:00")
+    canal.poner("enviar_dm_comentario", ErrorPerfil("destinatario_restringido", "perfil/cerrado_tras_pulsar", ""))
+    assert uno(base, canal, c1) == "completado_alt"
+    assert fila(base, c1)["dm_texto_id"] is not None
+    assert uno(base, canal, c2, AHORA + timedelta(minutes=5)) == "saltado"
+    assert fila(base, c2)["motivo"] == "ya_atendido"
+    assert len(canal.de("enviar_dm_comentario")) == 1
+
+
+def test_cerrado_antes_de_escribir_no_cuenta_como_atendida(base, canal):
+    """El chat ya estaba cerrado antes de escribir (no se pulsó Intro): no se le escribió nada. Su otro comentario
+    en la misma publicación sí se intenta (como hasta ahora)."""
+    c1 = meter_perfil(base, 1, persona="777")
+    c2 = meter_perfil(base, 2, persona="777", recibido_en="2026-11-24T17:55:00+00:00")
+    canal.poner("enviar_dm_comentario", ErrorPerfil("destinatario_restringido", "perfil/cerrado", ""),
+                {"message_id": "x"})
+    assert uno(base, canal, c1) == "completado_alt"
+    assert fila(base, c1)["dm_texto_id"] is None
+    uno(base, canal, c2, AHORA + timedelta(minutes=5))
+    assert len(canal.de("enviar_dm_comentario")) == 2
+
+
 def test_sin_saber_si_se_publico_no_se_publica(base, canal):
     cid = meter_perfil(base, 1, estado="dm_enviado", motivo="publica_incierta")
     canal.poner("pagina_ya_respondio", ErrorRed("sin computadora", quiza_enviado=False))

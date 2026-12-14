@@ -372,6 +372,11 @@ def clasificar_aviso(texto: str) -> str:
     return "desconocido"
 
 
+def _no_salio(aviso: str) -> bool:
+    """¿El aviso dice solo «no se envió» (sin ninguna clase conocida)? Entonces el mensaje no salió."""
+    return clasificar_aviso(aviso) == "desconocido" and any(n in aviso.casefold() for n in NO_ENVIADO)
+
+
 def _por_aviso(ctx: Contexto, numero: str, mensaje: Mensaje) -> str | None:
     """None = sin aviso (le llegó). «cerrado» = la persona no puede recibir. Lo demás → AvisoFacebook (parar)."""
     if not mensaje.aviso:
@@ -431,10 +436,19 @@ def enviar(ctx: Contexto, numero: str, texto: str, marca: str = "", alias: str =
     _esperar_mensajes(ctx, ESPERA_LISTA_MS)
     mensajes = leer_mensajes(ctx)
     if marca:
-        ya = [i for i in _con_marca(mensajes, marca) if not mensajes[i].aviso]
+        con_marca = _con_marca(mensajes, marca)
+        ya = [i for i in con_marca if not mensajes[i].aviso]
         if ya:
             log.info("Ya hay un mensaje nuestro con la marca de esta publicación para %s: no se escribe", numero)
             return Envio("ya_estaba", firmas(numero, mensajes)[ya[-1]])
+        if con_marca and not _no_salio(mensajes[con_marca[-1]].aviso):
+            # CONTRATOS §29 (auditoría H4): ya se le escribió por esta publicación y salió un aviso debajo que no es
+            # «no se envió». Nunca se escribe otro: «cerrado» vuelve como cerrado (sin teclear) y cualquier otro
+            # aviso para el perfil. Con «No se pudo enviar» no le llegó: se escribe otra vez (como hasta ahora).
+            log.info("Ya hay un mensaje nuestro con la marca de esta publicación para %s, con aviso: no se escribe",
+                     numero)
+            if _por_aviso(ctx, numero, mensajes[con_marca[-1]]) == "cerrado":
+                return Envio("cerrado")
     prefijo = normalizar(texto)[:PREFIJO_VERIFICAR]
     antes = len(_con_prefijo(mensajes, prefijo))
     editor = ctx.loc(sel("chat_editor")).first

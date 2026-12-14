@@ -91,6 +91,11 @@ class ParadaCanal(ErrorRed):
 CLASES_ERROR_PERFIL = ("no_respondible", "destinatario_restringido")
 
 
+# Código de un «cerrado» que salió DESPUÉS de pulsar Intro en el perfil (CONTRATOS §29): a esa persona ya se le
+# escribió por esa publicación, así que cuenta como atendida (`dm_texto_id` puesto) y nunca recibe otro DM.
+CODIGO_CERRADO_TRAS_PULSAR = "perfil/cerrado_tras_pulsar"
+
+
 class ErrorPerfil(GraphError):
     """El perfil no pudo hacerlo y se sabe por qué: `destinatario_restringido` (chat cerrado, chat sin confirmar) o
     `no_respondible` (publicación o comentario ya no disponibles)."""

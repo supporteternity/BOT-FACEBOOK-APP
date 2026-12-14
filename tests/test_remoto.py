@@ -168,6 +168,16 @@ def test_interpretar_errores_del_perfil(error, clase, codigo):
     assert e.value.clase == clase and e.value.codigo == codigo
 
 
+def test_cerrado_tras_pulsar_lleva_su_codigo():
+    """CONTRATOS §29: el VPS distingue el «cerrado» que salió después de pulsar Intro (ya se le escribió)."""
+    from bot.perfil.remoto import pudo_salir
+    with pytest.raises(ErrorPerfil) as e:
+        interpretar("enviar_dm", {"error": "cerrado", "detalle": "tras_pulsar"})
+    assert e.value.clase == "destinatario_restringido" and e.value.codigo == "perfil/cerrado_tras_pulsar"
+    assert pudo_salir({"error": "cerrado", "detalle": "tras_pulsar"}) is True
+    assert pudo_salir({"error": "cerrado"}) is False
+
+
 def test_parada_contenido_es_una_parada_con_su_clase():
     with pytest.raises(ParadaCanal) as e:
         interpretar("enviar_dm", {"error": "parada", "clase": "contenido", "sin_enviar": False})

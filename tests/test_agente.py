@@ -371,6 +371,14 @@ def test_cerrado_tras_pulsar_se_respeta(vps, carpeta):
     ag, _ = hacer_agente(vps, carpeta, {"enviar_dm": cerrado})
     vps.encargar(1, "enviar_dm", DM)
     assert ag.vuelta() == "cerrado"
+    assert vps.resultados[1]["detalle"] == "tras_pulsar"  # §29: el VPS sabe que ya se le escribió
+
+
+def test_cerrado_sin_pulsar_no_dice_tras_pulsar(vps, carpeta):
+    ag, _ = hacer_agente(vps, carpeta, {"enviar_dm": lambda t, pulsar: {"error": "cerrado"}})
+    vps.encargar(1, "enviar_dm", DM)
+    assert ag.vuelta() == "cerrado"
+    assert "detalle" not in vps.resultados[1]
 
 
 def test_navegador_cerrado(vps, carpeta):

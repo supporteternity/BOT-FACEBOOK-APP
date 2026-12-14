@@ -8,8 +8,9 @@ Orden de cada vuelta:
    ventana de inicio de sesión abierta y computadora con problemas (§15, punto 3).
 4. Leads: `procesar_mensajes` siempre (sin computadora o sin poder escribir, solo se registran).
 5. Con el perfil `activo` o `frenado`, la computadora conectada, sin «Pausa» y sin la ventana de inicio de sesión
-   abierta: sesión → una lectura de comentarios → bandeja → mensajes (como mucho uno por paso) → un paso de la cola
-   (un comentario). Con `frenado`, solo el desborde.
+   abierta: sesión → notificaciones (cada 1–2 min, §30) → una lectura de comentarios (primero la que pidió un aviso
+   nuevo) → bandeja → mensajes (como mucho uno por paso) → un paso de la cola (un comentario). Con `frenado`, solo el
+   desborde.
 6. Una `ParadaCanal` en cualquier punto → `freno.aplicar` y la vuelta se corta.
 """
 
@@ -49,6 +50,12 @@ REPASO_COMPLETO = timedelta(hours=12)
 MOVIMIENTO_POST = timedelta(hours=3)
 MOVIMIENTO_COMENTARIO = timedelta(minutes=30)
 TRAS_FALLO_LECTURA = timedelta(minutes=10)
+TRAS_FALLO_NOTIFICACIONES = timedelta(minutes=3)
+# §30: leer las notificaciones tarda segundos. Con un plazo corto, una computadora que se apaga se nota igual de rápido
+# que antes (el bucle espera el resultado de cada trabajo).
+PLAZO_NOTIFICACIONES = timedelta(seconds=90)
+PUBLICACIONES_POR_AVISO = timedelta(minutes=5)  # §30: una publicación propia que aún no conocemos, como mucho así
+MAX_AVISOS = 50
 CADA_COLGADAS = timedelta(minutes=1)
 # §15, punto 3: si `comprobar_sesion` no da una respuesta válida 15 min seguidos, `computadora_con_problemas`; mientras
 # falle, se prueba otra vez como mucho una vez por minuto y el correo sale como mucho una vez al día.
@@ -88,6 +95,12 @@ class Cerebro:
         self.proximas_publicaciones: datetime | None = None
         self.proxima_lectura: dict[str, datetime] = {}
         self.completo_en: dict[str, datetime] = {}
+        # §30: firma de cada aviso «comentó tu publicación» ya visto (None hasta la primera lectura) y publicaciones
+        # que un aviso nuevo pide leer ya, por orden de llegada.
+        self.proximas_notificaciones: datetime | None = None
+        self.firmas: dict[str, str] | None = None
+        self.urgentes: list[str] = []
+        self.publicaciones_por_aviso: datetime | None = None
         self.sesion_en: datetime | None = None
         self.sesion_falla_desde: datetime | None = None  # primera comprobación de sesión fallida seguida (§15.3)
         self.proxima_sesion: datetime | None = None  # mientras falla, no antes de esto
@@ -253,8 +266,67 @@ class Cerebro:
         return self.conn.execute("SELECT 1 FROM comentarios WHERE post_id = ? AND recibido_en > ? LIMIT 1",
                                  (post["id"], iso(ahora - MOVIMIENTO_COMENTARIO))).fetchone() is not None
 
+    def _notificaciones(self, ahora: datetime) -> bool:
+        """§30: cada 1–2 min, los avisos «X comentó tu publicación». True si leyó algo."""
+        if self.proximas_notificaciones is not None and ahora < self.proximas_notificaciones:
+            return False
+        if not ritmo_perfil.cupo_notificaciones(self.conn, ahora):
+            return False
+        try:
+            leido = self.remoto().encargar("leer_notificaciones", {}, PLAZO_NOTIFICACIONES)
+        except ParadaCanal:
+            raise
+        except ErrorRed as e:
+            log.warning("No se pudieron leer las notificaciones del perfil: %s", e)
+            self.proximas_notificaciones = ahora + TRAS_FALLO_NOTIFICACIONES
+            return True
+        self._avisos(leido.get("publicaciones"), ahora)
+        self.proximas_notificaciones = ahora + ritmo_perfil.cada_notificaciones(self.rng)
+        return True
+
+    def _avisos(self, lista, ahora: datetime) -> None:
+        """Un aviso cuya firma cambió desde la última lectura = comentario nuevo en esa publicación: se lee la
+        primera. En la primera lectura solo se apuntan (lo de antes lo trae la vuelta lenta). Solo publicaciones que
+        ya conocemos y están activas; si el aviso es de una publicación propia que no conocemos, se vuelve a leer la
+        biografía (como mucho cada 5 min). Nunca se guarda nada de un aviso: solo dice qué leer."""
+        if not isinstance(lista, list):
+            return
+        primera = self.firmas is None
+        vistas = self.firmas or {}
+        activas = {p["id"] for p in self._posts(ahora)}
+        desconocida = False
+        for a in lista[:MAX_AVISOS]:
+            if not isinstance(a, dict) or not detector.RE_ID.fullmatch(str(a.get("id") or "")):
+                continue
+            firma = str(a.get("firma") or "")[:40]
+            if not firma:
+                continue
+            pid = f"perfil:{a['id']}"
+            antes = vistas.get(pid)
+            vistas[pid] = firma
+            if primera or antes == firma:
+                continue
+            if pid in activas:
+                if pid not in self.urgentes:
+                    self.urgentes.append(pid)
+                    log.info("Aviso nuevo en %s: se lee ya", pid)
+            elif a.get("tuya") is True and self.conn.execute("SELECT 1 FROM publicaciones WHERE id = ?",
+                                                             (pid,)).fetchone() is None:
+                desconocida = True
+        self.firmas = vistas
+        if desconocida and (self.publicaciones_por_aviso is None
+                            or ahora - self.publicaciones_por_aviso >= PUBLICACIONES_POR_AVISO):
+            self.publicaciones_por_aviso = ahora
+            self.proximas_publicaciones = ahora
+
     def _lectura(self, ahora: datetime) -> bool:
-        """Como mucho una lectura de contenido por vuelta. True si leyó algo."""
+        """Como mucho una lectura de contenido por vuelta, primero la que pidió un aviso nuevo (§30). True si leyó
+        algo."""
+        while self.urgentes and ritmo_perfil.cupo_lecturas(self.conn, ahora, por_aviso=True):
+            pid = self.urgentes.pop(0)
+            post = next((p for p in self._posts(ahora) if p["id"] == pid), None)
+            if post is not None:
+                return self._leer_post(post, ahora)
         if not ritmo_perfil.cupo_lecturas(self.conn, ahora):
             return False
         r = self.remoto()
@@ -273,6 +345,10 @@ class Cerebro:
         if not posts:
             return False
         post = min(posts, key=lambda p: self.proxima_lectura.get(p["id"], datetime.min.replace(tzinfo=ahora.tzinfo)))
+        return self._leer_post(post, ahora)
+
+    def _leer_post(self, post: sqlite3.Row, ahora: datetime) -> bool:
+        r = self.remoto()
         pid = post["id"]
         completo = pid not in self.completo_en or ahora - self.completo_en[pid] >= REPASO_COMPLETO
         datos = {"post_id": pid.removeprefix("perfil:"), "conocidos": detector.conocidos(self.conn, pid),
@@ -416,10 +492,14 @@ class Cerebro:
                 return ESPERA_LARGA
             if modo == "computadora_con_problemas":
                 modo = self._modo(ahora, pc)  # la sesión respondió: vuelve a `activo`
-            hizo |= self._lectura(self.reloj())
-            hizo |= self._bandeja(self.reloj())
-            hizo |= bool(self._mensajes(self.reloj(), puede=True))
-            hizo |= self._paso(self.reloj(), freno_perfil.revisar(self.conn, self.reloj()))
+            # §30: si la computadora deja de dar señales a mitad de vuelta, no se encarga nada más (cada trabajo sin
+            # entregar hacía esperar su plazo entero: con las notificaciones, hasta 13 min sin ver que se apagó).
+            for paso in (self._notificaciones, self._lectura, self._bandeja,
+                         lambda t: bool(self._mensajes(t, puede=True)),
+                         lambda t: self._paso(t, freno_perfil.revisar(self.conn, t))):
+                if computadora.estado(self.conn, self.reloj()) != "conectada":
+                    return ESPERA_CORTA
+                hizo |= paso(self.reloj())
         except ParadaCanal as p:
             if self.conn.in_transaction:
                 self.conn.rollback()

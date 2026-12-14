@@ -2,7 +2,8 @@
 
 - `numero_de(alias)`: de un alias (`/ana.lopez`) al número de la persona, leyendo su perfil. Solo mira.
 - `publicaciones(cuenta_id)`: ids de las publicaciones y reels de la biografía del perfil.
-- `notificaciones()`: publicaciones que salen en «X comentó tu publicación». Solo sirven de señal (se agrupan).
+- `notificaciones()`: publicaciones que salen en «X comentó tu publicación», con la firma del aviso. Solo sirven de
+  señal (se agrupan): dicen qué publicación leer ya (CONTRATOS §30).
 - `alias_de_cuenta(numero)`: el alias de la propia cuenta (facebook.com/<alias>), por la dirección a la que lleva
   Facebook al abrir `profile.php?id=<número>` (CONTRATOS §15.1). Solo mira.
 """
@@ -30,6 +31,8 @@ log = logging.getLogger("bot.agente.pantallas.perfil")
 
 DESPLAZAMIENTOS = 4  # veces que se baja por la biografía para que cargue más
 RE_COMENTO = re.compile(r"coment|comment", re.IGNORECASE)
+RE_NOTIF_ID = re.compile(r"[?&]notif_id=(\d{1,30})")
+RE_TUYA = re.compile(r"\b(?:your|tu|tus)\b", re.IGNORECASE)
 
 _ENLACES = """(s) => Array.from(document.querySelectorAll(s)).map(a => ({href: a.href, texto: a.innerText || ''}))"""
 # Solo los de la propia página: fuera los de paneles (Notificaciones, Messenger), cabecera y menús, y los que llevan
@@ -152,9 +155,28 @@ def publicaciones(ctx: Contexto, cuenta_id: str, reels: bool = True, maximo: int
     return todas[:maximo]
 
 
+def _antes_de_la_cita(texto: str) -> str:
+    """Lo que dice el aviso, sin el texto citado de la publicación («…reacted to your reel: "Comenta VENTAS"»): una
+    leyenda que diga «comenta» no convierte un «me gusta» en un comentario (CONTRATOS §30)."""
+    return re.split(r'[:"“«]', texto or "", maxsplit=1)[0]
+
+
 def notificaciones(ctx: Contexto, maximo: int = 50) -> list[dict]:
+    """Avisos «X comentó tu publicación», en el orden de la página. `firma` = su `notif_id` (Facebook lo cambia cuando
+    llega algo nuevo al aviso agrupado; calibración 11 dic); `tuya` = el aviso habla de una publicación propia."""
     ctx.ir(URL_NOTIFICACIONES)
     ctx.aparece(ctx.loc(sel("notificacion")), ctx.elemento_ms)
     ctx.revisar()
-    enlaces = [e for e in ctx.pagina.evaluate(_ENLACES, sel("notificacion").css) if RE_COMENTO.search(e["texto"])]
-    return [{"id": p["id"], "url": p["url"]} for p in _ids(enlaces)][:maximo]
+    salida, vistos = [], set()
+    for e in ctx.pagina.evaluate(_ENLACES, sel("notificacion").css):
+        aviso = _antes_de_la_cita(e.get("texto") or "")
+        if not RE_COMENTO.search(aviso):
+            continue
+        ids = _ids([e])
+        if not ids or ids[0]["id"] in vistos:
+            continue
+        vistos.add(ids[0]["id"])
+        firma = RE_NOTIF_ID.search(e.get("href") or "")
+        salida.append({"id": ids[0]["id"], "url": ids[0]["url"], "firma": firma.group(1) if firma else "",
+                       "tuya": bool(RE_TUYA.search(aviso))})
+    return salida[:maximo]

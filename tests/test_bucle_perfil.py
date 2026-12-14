@@ -12,6 +12,7 @@ from agente_falso import CUENTA, comentario, montar
 from bot import alertas, config, procesar, textos
 from bot.canal import PERFIL
 from bot.perfil import bucle, computadora, trabajos
+from bot.perfil import ritmo as ritmo_perfil
 from bot.ritmo import iso
 
 INICIO = datetime(2026, 12, 1, 18, 0, tzinfo=UTC)  # 11:00 en Utah
@@ -106,11 +107,13 @@ def test_sin_latido_3_min_sin_computadora_15_min_correo_y_vuelve(conn, vps, corr
     c = cerebro(conn, agente, reloj)
     correr(c, agente, reloj, 30)
     agente.conectado = False
-    correr(c, agente, reloj, 3 * 60 + 30)
+    # 3 min sin latido, más lo que tarde en vencer el trabajo que el bucle estaba esperando (las notificaciones, cada
+    # 1–2 min con 90 s de plazo; tras él no se encarga nada más: CONTRATOS §30).
+    correr(c, agente, reloj, 3 * 60 + 30 + 90)
     assert modo(conn) == "computadora_desconectada"
     assert computadora.etiqueta(conn, reloj()) == "Sin computadora (no da señales)"
     assert correos == []
-    correr(c, agente, reloj, 12 * 60)
+    correr(c, agente, reloj, 12 * 60 - 90)
     assert len(correos) == 1 and correos[0].asunto.endswith(computadora.ASUNTO_CAIDA)
     correr(c, agente, reloj, 90 * 60)
     assert len(correos) == 1  # uno por caída (decisión del usuario, 11 dic)
@@ -352,3 +355,89 @@ def test_la_publica_que_no_encuentra_el_comentario_no_frena_los_dm(conn, vps, mo
     assert dm == {f"perfil:{POST}_1": 1, f"perfil:{POST}_2": 1}
     assert agente.mensajes_con("702", "") == 1
     assert agente.respuestas == {}  # nada se publicó
+
+
+# ---------------------------------------------------------------- notificaciones (CONTRATOS §30)
+
+
+def _muchas_publicaciones(conn, agente, n):
+    """`n` publicaciones activas y sin comentarios: la vuelta lenta (20 lecturas por hora) tarda horas en pasar por
+    todas."""
+    with conn:
+        for i in range(n):
+            pid = str(600 + i)
+            agente.posts[pid] = []
+            conn.execute("INSERT OR IGNORE INTO publicaciones (id, enlace, primera_vez, activa, plataforma) "
+                         "VALUES (?, ?, ?, 1, ?)", (f"perfil:{pid}", f"https://www.facebook.com/{CUENTA}/posts/{pid}",
+                                                     iso(INICIO - timedelta(days=2)), PERFIL.plataforma))
+    agente.publicaciones = []
+
+
+def _aviso(pid, firma, tuya=True):
+    return {"id": pid, "url": f"https://www.facebook.com/{CUENTA}/posts/{pid}", "firma": firma, "tuya": tuya}
+
+
+def test_un_aviso_nuevo_lleva_al_dm_en_pocos_minutos(conn, vps):
+    """Cliente 14 dic: con 35 publicaciones, un comentario esperaba hasta 1 h a la vuelta lenta. Con el aviso de
+    Facebook, la publicación se lee enseguida y el DM sale en pocos minutos."""
+    _, agente, reloj = vps
+    _muchas_publicaciones(conn, agente, 35)
+    agente.notificaciones = [_aviso("620", "1000"), _aviso("610", "900")]
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 30 * 60)  # la vuelta lenta ya gastó sus 20 lecturas de esta hora
+    assert not ritmo_perfil.cupo_lecturas(conn, reloj())
+    comentado = reloj()
+    agente.posts["620"] = [comentario("1", "777", comentado)]
+    agente.notificaciones = [_aviso("620", "1001"), _aviso("610", "900")]
+    correr(c, agente, reloj, 5 * 60)
+    dm = conn.execute("SELECT creado_en FROM trabajos_perfil WHERE tipo = 'enviar_dm'").fetchone()
+    assert dm is not None and datetime.fromisoformat(dm[0]) - comentado <= timedelta(minutes=4)
+    assert conn.execute("SELECT estado FROM comentarios WHERE id = 'perfil:620_1'").fetchone()[0] == "completado"
+    # Solo se leyó la publicación del aviso que cambió.
+    leidas = [f[0] for f in conn.execute("SELECT datos FROM trabajos_perfil WHERE tipo = 'leer_comentarios' "
+                                         "AND creado_en >= ?", (iso(comentado),))]
+    assert leidas and all('"610"' not in d for d in leidas)
+
+
+def test_notificaciones_cada_1_a_2_min(conn, vps):
+    _, agente, reloj = vps
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 30 * 60)
+    horas = [datetime.fromisoformat(f[0]) for f in conn.execute(
+        "SELECT creado_en FROM trabajos_perfil WHERE tipo = 'leer_notificaciones' ORDER BY id")]
+    assert 14 <= len(horas) <= 31
+    assert all(60 <= (b - a).total_seconds() <= 150 for a, b in itertools.pairwise(horas))
+
+
+def test_avisos_solo_dicen_que_leer(conn, vps):
+    _, agente, reloj = vps
+    activar_post(conn)
+    with conn:
+        conn.execute("INSERT INTO publicaciones (id, primera_vez, activa, plataforma) VALUES ('perfil:501', ?, 0, ?)",
+                     (iso(INICIO), PERFIL.plataforma))
+    c = cerebro(conn, agente, reloj)
+    ahora = reloj()
+    c.proximas_publicaciones = ahora + timedelta(hours=1)
+    # Primera lectura: solo se apuntan las firmas (lo anterior lo trae la vuelta lenta).
+    c._avisos([_aviso(POST, "1"), _aviso("501", "1"), _aviso("999", "1")], ahora)
+    assert c.urgentes == [] and c.proximas_publicaciones > ahora
+    # Igual firma: nada.
+    c._avisos([_aviso(POST, "1")], ahora)
+    assert c.urgentes == []
+    # Firma nueva en una activa: se lee ya. En una desactivada: nada. Basura: se ignora.
+    c._avisos([_aviso(POST, "2"), _aviso("501", "2"), {"id": "x"}, "nada", _aviso("700", "")], ahora)
+    assert c.urgentes == [f"perfil:{POST}"]
+    assert c.proximas_publicaciones > ahora
+    # De otra cuenta (no dice «tu publicación»): no se lee la biografía.
+    c._avisos([_aviso("998", "1", tuya=False)], ahora)
+    c._avisos([_aviso("998", "2", tuya=False)], ahora)
+    assert c.proximas_publicaciones > ahora
+    # Propia y aún desconocida: se vuelve a leer la biografía, como mucho cada 5 min.
+    c._avisos([_aviso("999", "2")], ahora)
+    assert c.proximas_publicaciones == ahora
+    c.proximas_publicaciones = ahora + timedelta(hours=1)
+    c._avisos([_aviso("999", "3")], ahora + timedelta(minutes=2))
+    assert c.proximas_publicaciones == ahora + timedelta(hours=1)
+    c._avisos([_aviso("999", "4")], ahora + timedelta(minutes=6))
+    assert c.proximas_publicaciones == ahora + timedelta(minutes=6)
+    assert conn.execute("SELECT COUNT(*) FROM comentarios").fetchone()[0] == 0  # un aviso nunca guarda nada

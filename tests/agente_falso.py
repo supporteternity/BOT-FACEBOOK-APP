@@ -48,6 +48,7 @@ class AgenteFalso:
         self.respuestas: dict[str, list[str]] = {}
         self.posts: dict[str, list[dict]] = {}
         self.publicaciones: list[dict] = []
+        self.notificaciones: list[dict] = []  # avisos «comentó tu publicación» (CONTRATOS §30)
         self.cerrados: set[str] = set()
         self.empezados: set[int] = set()  # el diario: un id ya visto → ya_empezado
         self.hechos: list[tuple[int, str, dict]] = []  # (id, tipo, resultado) de lo que devolvió
@@ -188,6 +189,9 @@ class AgenteFalso:
 
     def _leer_publicaciones(self, d: dict) -> dict:
         return {"ok": True, "publicaciones": list(self.publicaciones)}
+
+    def _leer_notificaciones(self, d: dict) -> dict:
+        return {"ok": True, "publicaciones": [dict(n) for n in self.notificaciones]}
 
     def _leer_comentarios(self, d: dict) -> dict:
         return {"ok": True, "post_id": d["post_id"], "comentarios": list(self.posts.get(d["post_id"], [])),

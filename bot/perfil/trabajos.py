@@ -26,8 +26,8 @@ LECTURA = frozenset({"dm_ya_enviado", "ya_respondido", "leer_publicaciones", "le
                      "leer_notificaciones", "leer_bandeja", "comprobar_sesion", "autoprueba"})
 CONTROL = frozenset({"abrir_sesion", "cerrar_sesion", "actualizar"})
 TIPOS = ESCRITURA | LECTURA | CONTROL
-# Lecturas que cuentan para el tope de lecturas por hora (la bandeja va aparte).
-LECTURAS_CONTENIDO = ("leer_publicaciones", "leer_comentarios", "leer_notificaciones")
+# Lecturas que cuentan para el tope de lecturas por hora. La bandeja y las notificaciones van aparte (CONTRATOS §30).
+LECTURAS_CONTENIDO = ("leer_publicaciones", "leer_comentarios")
 
 MARGEN_ENTREGA = timedelta(seconds=25)
 # §15.11: el agente no empieza un mensaje con menos de 80 s (60 antes de Intro + 20) ni una respuesta con menos de 65.

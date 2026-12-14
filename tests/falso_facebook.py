@@ -503,7 +503,7 @@ if (sol) {
                 items.append(f'<div role="listitem"><a href="{BASE}/{destino}notif_id=1&notif_t=feedback_comment">'
                              f'{escape(c.nombre)} y 3 personas más comentaron tu publicación.</a></div>')
         items.append(f'<div role="listitem"><a href="{BASE}/{self.cuenta}/posts/1?notif_id=2&notif_t=like">'
-                     'A Ana le gusta tu publicación.</a></div>')
+                     'A Ana le gusta tu publicación: «Comenta VENTAS y te mando la info».</a></div>')
         # Como el real (calibración 11 dic): sin role="main"; cada aviso es un enlace con notif_id.
         return self._pagina(f'<div role="list">{"".join(items)}</div>')
 

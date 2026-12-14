@@ -9,7 +9,10 @@ solo añade el tecleo humano.
 - Descanso largo de 5–15 min cada 12–20 acciones.
 - Tras un intento que no sacó nada (CONTRATOS §22): 30–60 s, sin gastar el turno ni contar para el descanso largo.
 - Desborde con el perfil frenado: 20–40 s entre respuestas (el mínimo de 20 s lo pone también `procesar`).
-- Lecturas de publicaciones y comentarios: 20 por hora como mucho. Bandeja: cada 3–6 min, 20 por hora como mucho.
+- Lecturas de publicaciones y comentarios en la vuelta lenta: 20 por hora como mucho. Las que pide un aviso nuevo
+  (CONTRATOS §30) pueden llegar a 40 por hora entre todas. Bandeja: cada 3–6 min, 20 por hora como mucho.
+- Notificaciones (CONTRATOS §30, decisión del usuario del 14 dic): cada 1–2 min, 45 por hora como mucho. Dicen qué
+  publicación tiene un comentario nuevo, para escribirle en pocos minutos y no en la siguiente vuelta lenta.
 """
 
 from __future__ import annotations
@@ -28,6 +31,9 @@ LARGO_DURA = (5 * 60, 15 * 60)
 PAUSA_DESBORDE = (20.0, 40.0)
 PAUSA_SIN_SALIDA = (30.0, 60.0)  # tras un intento que no sacó nada (CONTRATOS §22)
 LECTURAS_HORA = 20
+LECTURAS_HORA_AVISO = 40  # §30: con las que pide un aviso nuevo
+NOTIFICACIONES_HORA = 45
+NOTIFICACIONES_CADA = (60, 120)
 BANDEJA_HORA = 20
 BANDEJA_CADA = (3 * 60, 6 * 60)
 
@@ -97,9 +103,19 @@ class Contador:
         return timedelta(seconds=self.rng.uniform(*LARGO_DURA))
 
 
-def cupo_lecturas(conn: sqlite3.Connection, ahora: datetime) -> bool:
-    """¿Quedan lecturas de publicaciones y comentarios esta hora? (20 como mucho)."""
-    return trabajos.contar_desde(conn, trabajos.LECTURAS_CONTENIDO, ahora - timedelta(hours=1)) < LECTURAS_HORA
+def cupo_lecturas(conn: sqlite3.Connection, ahora: datetime, por_aviso: bool = False) -> bool:
+    """¿Quedan lecturas de publicaciones y comentarios esta hora? 20 como mucho; 40 si la pide un aviso nuevo (§30)."""
+    tope = LECTURAS_HORA_AVISO if por_aviso else LECTURAS_HORA
+    return trabajos.contar_desde(conn, trabajos.LECTURAS_CONTENIDO, ahora - timedelta(hours=1)) < tope
+
+
+def cupo_notificaciones(conn: sqlite3.Connection, ahora: datetime) -> bool:
+    return trabajos.contar_desde(conn, ("leer_notificaciones",), ahora - timedelta(hours=1)) < NOTIFICACIONES_HORA
+
+
+def cada_notificaciones(rng: random.Random) -> timedelta:
+    """Cada 1–2 min, al azar (§30)."""
+    return timedelta(seconds=rng.uniform(*NOTIFICACIONES_CADA))
 
 
 def cupo_bandeja(conn: sqlite3.Connection, ahora: datetime) -> bool:

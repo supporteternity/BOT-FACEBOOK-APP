@@ -132,3 +132,24 @@ def test_lecturas_con_movimiento_mas_seguidas():
     rng = random.Random(1)
     assert all(180 <= ritmo.cada_comentarios(True, rng).total_seconds() <= 300 for _ in range(50))
     assert all(360 <= ritmo.cada_comentarios(False, rng).total_seconds() <= 720 for _ in range(50))
+
+
+def test_notificaciones_aparte_y_lecturas_por_aviso_hasta_40(conn):
+    """CONTRATOS §30: las notificaciones (cada 1–2 min, 45 por hora) no gastan las 20 lecturas de la vuelta lenta, y
+    una lectura que pide un aviso nuevo puede llegar a 40."""
+    for i in range(44):
+        trabajos.crear(conn, "leer_notificaciones", {}, AHORA - timedelta(minutes=50, seconds=-i),
+                       trabajos.PLAZO_LECTURA)
+    assert ritmo.cupo_notificaciones(conn, AHORA)
+    assert ritmo.cupo_lecturas(conn, AHORA)
+    trabajos.crear(conn, "leer_notificaciones", {}, AHORA - timedelta(minutes=1), trabajos.PLAZO_LECTURA)
+    assert not ritmo.cupo_notificaciones(conn, AHORA)
+    for i in range(20):
+        trabajos.crear(conn, "leer_comentarios", {}, AHORA - timedelta(minutes=40 - i), trabajos.PLAZO_LECTURA)
+    assert not ritmo.cupo_lecturas(conn, AHORA)
+    assert ritmo.cupo_lecturas(conn, AHORA, por_aviso=True)
+    for i in range(20):
+        trabajos.crear(conn, "leer_comentarios", {}, AHORA - timedelta(minutes=20 - i), trabajos.PLAZO_LECTURA)
+    assert not ritmo.cupo_lecturas(conn, AHORA, por_aviso=True)
+    rng = random.Random(3)
+    assert all(60 <= ritmo.cada_notificaciones(rng).total_seconds() <= 120 for _ in range(50))

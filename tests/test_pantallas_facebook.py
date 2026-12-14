@@ -434,6 +434,9 @@ def test_publicaciones_y_notificaciones(fb):
     notis = fb.leer_notificaciones()
     assert "5" in {n["id"] for n in notis} and "1" not in {n["id"] for n in notis}  # «le gusta» no cuenta
     assert "12" in {n["id"] for n in notis}  # un reel comentado (enlace /reel/<id>/?notif_id=…)
+    # CONTRATOS §30: la firma es el notif_id del aviso; «tu publicación» → propia. La leyenda citada («Comenta
+    # VENTAS») de un «le gusta» no lo convierte en comentario (lo de arriba: "1" no sale).
+    assert all(n["firma"] == "1" and n["tuya"] is True for n in notis)
 
 
 # ---------------------------------------------------------------- bandeja (§3.5)

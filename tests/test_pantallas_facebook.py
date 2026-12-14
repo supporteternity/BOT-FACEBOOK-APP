@@ -736,6 +736,48 @@ def test_responde_en_un_reel_que_ignora_el_primer_clic(fb, falso):
     assert [p["padre"] for p in falso.publicados] == ["9950"]
 
 
+# ---------------------------------------------------------------- respuesta en el comentario equivocado (§27)
+
+
+def test_responde_a_su_comentario_aunque_llegue_otro_arriba(fb, falso):
+    """El comentario se buscaba por su id y después se usaba su POSICIÓN en la lista. Si llega otro arriba mientras
+    sale «Responder», la posición ya es la de otra persona y la respuesta pública caía en su comentario."""
+    falso.publicaciones["16"] = Publicacion("16", [Comentario("9960", "1960", "Del Enlace", "info"),
+                                                   Comentario("9961", "1961", "Llega Despues", "hola")],
+                                            nuevo_arriba_ms=400, responder_tarde_ms=1_000)
+    estado, nuevo = fb.responder(f"{B}/16", "9960", "Ya te lo mandé, revisa tus mensajes", Pulsar())
+    assert estado == "ok" and nuevo
+    assert [p["padre"] for p in falso.publicados] == ["9960"]
+
+
+def test_respuesta_colgada_de_otro_comentario_para_el_perfil(fb, falso):
+    """Si aun así Facebook dice que la respuesta quedó en otro comentario, se para (con captura): seguir publicaría
+    otra en el suyo y la equivocada se quedaría a la vista."""
+    falso.publicaciones["17"] = Publicacion("17", [Comentario("9970", "1970", "Del Enlace", "info")],
+                                            padre_falso="9971")
+    with pytest.raises(AvisoFacebook) as e:
+        fb.responder(f"{B}/17", "9970", "Ya te lo mandé, revisa tus mensajes", Pulsar())
+    assert e.value.clase == "desconocido" and "9971" in e.value.detalle and e.value.captura
+    assert len(falso.publicados) == 1
+
+
+def test_respuesta_colgada_de_otro_comentario_se_ve_tambien_en_la_pagina(fb, falso):
+    """La respuesta del servidor no dice de qué comentario cuelga: se mira el enlace de la respuesta en la página."""
+    falso.publicaciones["18"] = Publicacion("18", [Comentario("9980", "1980", "Del Enlace", "info")],
+                                            padre_falso="9981", sin_padre_en_respuesta=True)
+    with pytest.raises(AvisoFacebook) as e:
+        fb.responder(f"{B}/18", "9980", "Ya te lo mandé, revisa tus mensajes", Pulsar())
+    assert e.value.clase == "desconocido" and "9981" in e.value.detalle
+
+
+def test_respuesta_sin_padre_en_el_servidor_pero_bien_colgada_vale(fb, falso):
+    falso.publicaciones["19"] = Publicacion("19", [Comentario("9990", "1990", "Del Enlace", "info")],
+                                            sin_padre_en_respuesta=True)
+    estado, nuevo = fb.responder(f"{B}/19", "9990", "Ya te lo mandé, revisa tus mensajes", Pulsar())
+    assert estado == "ok" and nuevo
+    assert [p["padre"] for p in falso.publicados] == ["9990"]
+
+
 def test_no_lee_comentarios_de_un_reel_de_otra_cuenta(fb, falso):
     """Calibración 11 dic: un reel de otra cuenta se colaba desde el panel de Notificaciones. Nunca se escribe a quien
     comenta en un reel ajeno: no se devuelven sus comentarios."""

@@ -21,7 +21,7 @@ import time
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from bot.agente.pantallas import ErrorPantalla, NoDisponible
+from bot.agente.pantallas import AvisoFacebook, ErrorPantalla, NoDisponible
 from bot.agente.pantallas.comun import (
     Contexto,
     Escucha,
@@ -147,12 +147,11 @@ def json_inicial(ctx: Contexto) -> list[Any]:
     return salida
 
 
-def _id_creado(datos: Any) -> str | None:
-    """Id del comentario nuevo en la respuesta de «crear comentario»."""
-    if not isinstance(datos, dict):
-        return None
-    if datos.get("errors"):
-        return None
+def _creado(datos: Any) -> tuple[str | None, str | None]:
+    """(id del comentario nuevo, id del comentario del que cuelga) en la respuesta de «crear comentario». El segundo
+    es None si no lo dice (CONTRATOS §27: entonces se mira en la página)."""
+    if not isinstance(datos, dict) or datos.get("errors"):
+        return None, None
     pila = [datos]
     while pila:
         x = pila.pop()
@@ -161,11 +160,12 @@ def _id_creado(datos: Any) -> str | None:
                 for n in nodos_comentario(x["comment_create"]) or [x["comment_create"].get("comment") or {}]:
                     cid = _digitos((n or {}).get("legacy_fbid"))
                     if cid:
-                        return cid
+                        padre = n.get("comment_parent") or n.get("parent_comment")
+                        return cid, _digitos(padre.get("legacy_fbid")) if isinstance(padre, dict) else None
             pila.extend(x.values())
         elif isinstance(x, list):
             pila.extend(x)
-    return None
+    return None, None
 
 
 # ---------------------------------------------------------------- DOM
@@ -195,12 +195,22 @@ def _id_de_articulo(art: dict) -> tuple[str | None, str | None]:
     return None, None
 
 
-def _indice(ctx: Contexto, cid: str) -> int | None:
-    for art in articulos(ctx):
-        c, r = _id_de_articulo(art)
-        if c == cid and r is None:
-            return art["i"]
-    return None
+def _css_articulo(cid: str) -> str:
+    """CSS del artículo de ESE comentario (CONTRATOS §27): el más interior que lleva su enlace permanente
+    (`comment_id=<cid>` exacto y sin `reply_comment_id`). Sus respuestas van dentro de él y él puede ir dentro del de la
+    publicación: los dos de fuera también «tienen» el enlace, pero no son el más interior."""
+    if not _digitos(cid):
+        raise ValueError(f"id de comentario no válido: {cid!r}")
+    art = sel("comentario").css
+    propios = [f'a[href*="comment_id={cid}{fin}"]:not([href*="reply_comment_id"])' for fin in ("&", "#")]
+    propios.append(f'a[href$="comment_id={cid}"]:not([href*="reply_comment_id"])')
+    return f'{art}:has({", ".join(propios)}):not(:has({", ".join(f"{art} {p}" for p in propios)}))'
+
+
+def _articulo_por_id(ctx: Contexto, cid: str):
+    """El artículo del comentario. Playwright lo vuelve a buscar en cada paso: si la lista cambia (llega otro arriba,
+    se reordena), sigue siendo ESE comentario; si desaparece, falla. Nunca es el de otra persona (antes, `nth(i)`)."""
+    return ctx.pagina.locator(_css_articulo(cid)).first
 
 
 def _no_disponible(ctx: Contexto) -> bool:
@@ -472,14 +482,14 @@ def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False,
 def _abrir_comentario(ctx: Contexto, url: str, cid: str):
     """Abre el enlace del comentario y devuelve su artículo. NoDisponible si ya no está."""
     ctx.ir(url_comentario(url, cid))
-    if _indice(ctx, cid) is None and not _no_disponible(ctx):
+    articulo = _articulo_por_id(ctx, cid)
+    if not articulo.count() and not _no_disponible(ctx):
         _abrir_panel_reel(ctx, url)
     fin = time.monotonic() + ctx.carga_ms / 1000
     while True:
-        i = _indice(ctx, cid)
-        if i is not None:
+        if articulo.count():
             ctx.revisar()
-            return ctx.loc(sel("comentario")).nth(i)
+            return articulo
         if _no_disponible(ctx):
             ctx.revisar()
             raise NoDisponible(f"El comentario {cid} no está disponible")
@@ -531,8 +541,9 @@ def responder(ctx: Contexto, url: str, cid: str, texto: str, cuenta_alias: str |
             for op, datos in escucha.nuevos():
                 if op and op not in OPERACIONES_CREAR_COMENTARIO and "comment_create" not in str(datos)[:5000]:
                     continue
-                nuevo = _id_creado(datos)
+                nuevo, padre = _creado(datos)
                 if nuevo:
+                    _comprobar_padre(ctx, cid, nuevo, padre)
                     ctx.revisar()
                     return "ok", nuevo
             ctx.revisar()  # «Estás comentando demasiado rápido», spam… → AvisoFacebook (parada)
@@ -544,6 +555,37 @@ def responder(ctx: Contexto, url: str, cid: str, texto: str, cuenta_alias: str |
     if hecho:
         return "ok", hecho if hecho != "?" else None
     return "no_confirmado", None
+
+
+def _padre_en_pagina(ctx: Contexto, nuevo: str) -> str | None:
+    """De qué comentario cuelga la respuesta `nuevo`, por su enlace permanente en la página
+    (`comment_id=<padre>&reply_comment_id=<nuevo>`). None si no sale en `ESPERA_CARGA_MS`."""
+    fin = time.monotonic() + ESPERA_CARGA_MS / 1000
+    while True:
+        for art in articulos(ctx):
+            c, r = _id_de_articulo(art)
+            if r == nuevo:
+                return c
+        if time.monotonic() >= fin:
+            return None
+        ctx.pagina.wait_for_timeout(PASO_MS)
+
+
+def _comprobar_padre(ctx: Contexto, cid: str, nuevo: str, padre: str | None) -> None:
+    """CONTRATOS §27: la respuesta nueva tiene que colgar de SU comentario. Si cuelga de otro, se para (con captura):
+    reintentar publicaría otra en el suyo y la equivocada se quedaría a la vista. Si no se puede saber, vale."""
+    if padre is None:
+        padre = _padre_en_pagina(ctx, nuevo)
+    if padre is None or padre == cid:
+        return
+    detalle = f"La respuesta {nuevo} se publicó en el comentario {padre}, no en {cid}: hay que borrarla a mano"
+    log.error(detalle)
+    captura = None
+    try:
+        captura = str(ctx.nav.captura("respuesta-en-otro-comentario")[0])
+    except Exception as e:  # noqa: BLE001 — sin captura también hay que parar
+        log.warning("No se pudo guardar la captura: %s", e)
+    raise AvisoFacebook("desconocido", detalle, captura)
 
 
 def _desplegar(ctx: Contexto, articulo) -> bool:
@@ -561,16 +603,11 @@ def _desplegar(ctx: Contexto, articulo) -> bool:
     return not _boton(ctx, articulo, RE_VER_RESPUESTAS).count()
 
 
-def _articulo_de(ctx: Contexto, cid: str):
-    return ctx.loc(sel("comentario")).nth(_indice(ctx, cid))
-
-
 def _buscar_propia(ctx: Contexto, url: str, cid: str, cuenta_alias: str | None = "",
                    prefijo: str = "") -> tuple[str | None, bool]:
     """(id de una respuesta NUESTRA bajo el comentario —«?» si la hay pero sin id legible— o None, dudoso).
     `dudoso`: hay respuestas con alias que podrían ser nuestras, pero no se sabe el alias de la cuenta."""
-    _abrir_comentario(ctx, url, cid)
-    articulo = _articulo_de(ctx, cid)
+    articulo = _abrir_comentario(ctx, url, cid)
     if not _desplegar(ctx, articulo):
         raise ctx.error(f"No se pudieron desplegar las respuestas del comentario {cid}")
     fin = time.monotonic() + ESPERA_CARGA_MS / 1000

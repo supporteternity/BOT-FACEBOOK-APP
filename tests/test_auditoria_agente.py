@@ -108,7 +108,6 @@ def respuestas(monkeypatch):
 
 
 def test_ya_respondido_con_alias_conocido_desconocido_y_sin_respuestas(respuestas, monkeypatch):
-    monkeypatch.setattr(com, "_articulo_de", lambda ctx, cid: None)
     ctx = respuestas([_art(f"{B}/salvaje.oficial", "9201")])
     assert com.ya_respondido(ctx, f"{B}/5", "9200", "salvaje.oficial") is True
     assert com.ya_respondido(ctx, f"{B}/5", "9200", None) is None  # sin saber el alias, nunca False
@@ -120,7 +119,6 @@ def test_ya_respondido_con_alias_conocido_desconocido_y_sin_respuestas(respuesta
 
 
 def test_responder_plan_b_no_confirma_con_alias_desconocido(respuestas, monkeypatch):
-    monkeypatch.setattr(com, "_articulo_de", lambda ctx, cid: None)
     ctx = respuestas([_art(f"{B}/salvaje.oficial", "9201", "Ya te lo mandé")])
     assert com._buscar_propia(ctx, f"{B}/5", "9200", None, "Ya te lo mandé") == (None, True)
     assert com._buscar_propia(ctx, f"{B}/5", "9200", "salvaje.oficial", "Ya te lo mandé") == ("9201", False)

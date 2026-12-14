@@ -96,6 +96,14 @@ class Publicacion:
     # tardan estos ms en cargar, y «Comment» abre y CIERRA el panel (no desaparece). None = como el 11 dic.
     carga_foco_ms: int | None = None
     ignora_primer_clic: bool = False  # el primer clic en «Comment» no hace nada (página aún sin terminar de cargar)
+    # Respuesta en el comentario equivocado (revisión del 14 dic, CONTRATOS §27). `nuevo_arriba_ms`: tras estos ms
+    # llega ARRIBA de la lista otro comentario (el primero de `comentarios` que no es el del enlace); los «Responder»
+    # salen `responder_tarde_ms` después de pintarse cada comentario.
+    nuevo_arriba_ms: int | None = None
+    responder_tarde_ms: int = 0
+    # Facebook cuelga la respuesta de este comentario (lo dice al crearla y así la pinta). None = del pulsado.
+    padre_falso: str | None = None
+    sin_padre_en_respuesta: bool = False  # la respuesta de «crear comentario» no dice de qué comentario cuelga
 
 
 @dataclass
@@ -265,7 +273,10 @@ class FalsoFacebook:
             if pub.respuestas in ("corta", "no_guarda"):
                 ruta.abort()
                 return
-            ruta.fulfill(json={"data": {"comment_create": {"comment": self._nodo(nuevo, c.cid if c else None)}}})
+            nodo = self._nodo(nuevo, pub.padre_falso or (c.cid if c else None))
+            if pub.sin_padre_en_respuesta:
+                nodo["comment_parent"] = None  # «depth» sigue en 1: es una respuesta, pero no dice de cuál
+            ruta.fulfill(json={"data": {"comment_create": {"comment": nodo}}})
         else:
             ruta.fulfill(json={"data": {}})
 
@@ -497,6 +508,8 @@ if (sol) {
             return self._pagina('<div role="main"><div role="article" aria-label="Publicación"><div dir="auto">'
                                 f'Publicación {post}</div></div><p>Este comentario se eliminó.</p></div>')
         cerrada = '<p>Los comentarios están desactivados.</p>' if pub.cerrada else ""
+        otro = next((self._nodo(x) for x in pub.comentarios if x.cid != foco), None) \
+            if pub.nuevo_arriba_ms is not None else None
         panel = pub.panel_cerrado
         cuerpo = (f'<div role="main"><div role="article" aria-label="Publicación de {escape(self.nombre_cuenta)}">'
                   f'<div dir="auto">Publicación {post}</div></div>{cerrada}'
@@ -513,6 +526,8 @@ if (sol) {
                      'aria-label="Comment, 16 comments" tabindex="0"><span>💬</span></div></div>' if panel else ''))
         script = """<script>%(gql)s
 const POST = %(post)s, CERRADA = %(cerrada)s, FOCO = %(foco)s;
+const RESPONDER_TARDE_MS = %(responder_tarde_ms)s, NUEVO_ARRIBA_MS = %(nuevo_arriba_ms)s, NUEVO_NODO = %(nuevo_nodo)s,
+      PADRE_FALSO = %(padre_falso)s;
 const lista = document.getElementById('lista'), mas = document.getElementById('mas');
 let orden = 'relevantes', cursor = 0;
 function articulo(n, padre) {
@@ -530,6 +545,7 @@ function articulo(n, padre) {
     if (!CERRADA) {
       const r = document.createElement('div'); r.setAttribute('role', 'button'); r.textContent = 'Responder';
       r.onclick = () => responder(a, n, nombre); a.appendChild(r);
+      if (RESPONDER_TARDE_MS) { r.style.display = 'none'; setTimeout(() => { r.style.display = ''; }, RESPONDER_TARDE_MS); }
     }
     const resp = document.createElement('div'); resp.className = 'respuestas';
     if (n.reply_count) {
@@ -562,7 +578,7 @@ function responder(a, n, nombre) {
       al.textContent = 'Parece que es spam. No se pudo publicar tu comentario.'; document.body.appendChild(al); return;
     }
     caja.innerHTML = '';
-    a.querySelector('.respuestas').appendChild(articulo(d.data.comment_create.comment, n.legacy_fbid));
+    a.querySelector('.respuestas').appendChild(articulo(d.data.comment_create.comment, PADRE_FALSO || n.legacy_fbid));
   });
 }
 async function cargar(reiniciar) {
@@ -589,7 +605,10 @@ if (filtro) filtro.onclick = () => {
 };
 const OP_LISTA = %(op_lista)s, INICIAL = %(inicial)s, SIN_RECIENTES = %(sin_recientes)s;
 function iniciar() {
-if (FOCO) lista.appendChild(articulo(FOCO, null));
+if (FOCO) {
+  lista.appendChild(articulo(FOCO, null));
+  if (NUEVO_NODO) setTimeout(() => lista.prepend(articulo(NUEVO_NODO, null)), NUEVO_ARRIBA_MS);  // llega uno arriba
+}
 else if (INICIAL) {
   const c = INICIAL.data.node.comment_rendering_instance.comments;
   c.edges.forEach(e => lista.appendChild(articulo(e.node, null)));
@@ -614,6 +633,9 @@ else iniciar();
                 "foco": json.dumps(self._nodo(c) if c else None),
                 "carga_foco_ms": json.dumps(pub.carga_foco_ms),
                 "ignora_primer_clic": json.dumps(pub.ignora_primer_clic), "op_lista": json.dumps(self.op_lista),
+                "responder_tarde_ms": json.dumps(pub.responder_tarde_ms),
+                "nuevo_arriba_ms": json.dumps(pub.nuevo_arriba_ms), "nuevo_nodo": json.dumps(otro),
+                "padre_falso": json.dumps(pub.padre_falso),
                 "sin_recientes": json.dumps(self.sin_recientes),
                 "inicial_relevantes": json.dumps(self.inicial_relevantes),
                 "inicial": "null" if foco or not self.inicial_en_html else "JSON.parse(document.getElementById("

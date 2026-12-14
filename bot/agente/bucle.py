@@ -257,6 +257,9 @@ class Agente:
             else:
                 captura = getattr(e, "captura", None)
                 log.warning("Trabajo %s: %s", t.id, e)
+                if captura is None and t.tipo in ESCRITURA and not isinstance(e, AntesDeEnviar):
+                    # CONTRATOS §26: un fallo de Playwright («Locator.click: Timeout»…) no trae captura.
+                    captura = self.ejecutor.capturar(f"fallo-{t.tipo}-{type(e).__name__}")
                 resultado = fallo(str(e)[:300], error("antes_de_enviar", str(e)[:300]))
         finally:
             self.en_curso = None

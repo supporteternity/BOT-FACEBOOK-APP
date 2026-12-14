@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from bot.agente import carpeta_datos, sesion
-from bot.agente.pantallas import AntesDeEnviar, NoDisponible
+from bot.agente.pantallas import AntesDeEnviar, NavegadorCerrado, NoDisponible
 from bot.agente.selectores import es_de_facebook, url_publicacion
 from bot.agente.trabajos import MAX_TEXTO, Trabajo, ok
 
@@ -142,6 +142,18 @@ class Ejecutor:
                     self.version_chrome = self.pantallas.nav.version_chrome()
                 except Exception as e:  # noqa: BLE001 — solo es para el latido
                     log.debug("No se pudo leer la versión de Chrome: %s", e)
+
+    def capturar(self, nombre: str) -> str | None:
+        """PNG + HTML de la página actual (CONTRATOS §26). Solo con el navegador ya abierto: nunca lo abre para esto.
+        None si no se pudo; nunca lanza (una captura no puede tapar el fallo que se quiere ver)."""
+        if self.pantallas is None:
+            return None
+        try:
+            png, _ = self.pantallas.nav.captura(nombre)
+            return str(png)
+        except (Exception, NavegadorCerrado) as e:  # noqa: BLE001 — el fallo de verdad ya se está tratando
+            log.warning("No se pudo guardar la captura del fallo: %s", e)
+            return None
 
     def en_blanco(self) -> None:
         if self.pantallas is not None:

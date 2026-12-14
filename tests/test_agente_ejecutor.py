@@ -260,3 +260,29 @@ def test_agente_que_arranca_con_la_ventana_de_sesion_abierta_no_abre_su_chrome(p
 
 def test_agente_sin_ventana_de_sesion_no_la_da_por_abierta(pf, tmp_path):
     assert Ejecutor(abrir_pantallas=lambda: pf, carpeta=tmp_path).sesion_abierta is False
+
+
+# ---------------------------------------------------------------- captura de un fallo cualquiera (CONTRATOS §26)
+
+
+def test_capturar_sin_navegador_abierto_no_lo_abre(tmp_path):
+    abiertas = []
+    ej = Ejecutor(abrir_pantallas=lambda: abiertas.append(1), carpeta=tmp_path)
+    assert ej.capturar("fallo-enviar_dm") is None
+    assert abiertas == []
+
+
+def test_capturar_con_navegador_abierto_devuelve_el_png(ej, pf, tmp_path):
+    ej.hacer(T("enviar_dm", **DM), nada)  # abre las pantallas
+    pf.captura = lambda nombre: (tmp_path / f"{nombre}.png", tmp_path / f"{nombre}.html")
+    assert ej.capturar("fallo-enviar_dm") == str(tmp_path / "fallo-enviar_dm.png")
+
+
+def test_capturar_nunca_lanza(ej, pf):
+    ej.hacer(T("enviar_dm", **DM), nada)
+
+    def rota(nombre):
+        raise RuntimeError("Target page, context or browser has been closed")
+
+    pf.captura = rota
+    assert ej.capturar("fallo-enviar_dm") is None

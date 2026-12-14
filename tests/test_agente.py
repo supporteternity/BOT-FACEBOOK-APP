@@ -46,6 +46,8 @@ class EjecutorFalso:
         self.sesion_abierta = False
         self.activos = 0
         self.reloj = reloj
+        self.capturas: list[str] = []
+        self.captura_png: str | None = None  # lo que devuelve `capturar` (None = sin navegador)
 
     def hacer(self, t, antes_de_pulsar):
         self.activos += 1
@@ -69,6 +71,10 @@ class EjecutorFalso:
 
     def tras_trabajo(self):
         pass
+
+    def capturar(self, nombre):
+        self.capturas.append(nombre)
+        return self.captura_png
 
 
 def dm_ok(t, pulsar):
@@ -260,6 +266,91 @@ def test_cualquier_fallo_tras_pulsar_es_tras_enviar(vps, carpeta, excepcion):
     ag, _ = hacer_agente(vps, carpeta, {"responder": falla})
     vps.encargar(1, "responder", {})
     assert ag.vuelta() == "tras_enviar"
+
+
+# ---------------------------------------------------------------- captura de un fallo cualquiera (CONTRATOS §26)
+
+TIMEOUT_REAL = ('Locator.click: Timeout 30000ms exceeded.\nCall log:\n - waiting for locator("[role=\\"article\\"]")'
+                '.first.locator("[role=\\"button\\"]")\n - element detached from DOM, retrying\n')
+
+
+@pytest.fixture
+def capturas(tmp_path):
+    png = tmp_path / "fallo.png"
+    png.write_bytes(b"nitida")
+    (tmp_path / "fallo-correo.png").write_bytes(b"borrosa")
+    return str(png)
+
+
+@pytest.mark.parametrize("tipo, datos, pulsa, resultado", [
+    ("enviar_dm", DM, False, "antes_de_enviar"),
+    ("responder", {}, False, "antes_de_enviar"),
+    ("responder", {}, True, "tras_enviar"),
+])
+def test_un_fallo_de_playwright_en_una_escritura_deja_captura(vps, carpeta, capturas, tipo, datos, pulsa, resultado):
+    """13 dic: 92 escrituras fallaron con «Locator.click: Timeout» y ninguna dejó captura (solo la dejaban los errores
+    que la pantalla reconoce). Sin captura, la causa solo se pudo deducir."""
+    def falla(t, pulsar):
+        if pulsa:
+            pulsar()
+        raise RuntimeError(TIMEOUT_REAL)
+
+    ag, ej = hacer_agente(vps, carpeta, {tipo: falla})
+    ej.captura_png = capturas
+    vps.encargar(1, tipo, datos)
+    assert ag.vuelta() == resultado
+    assert ej.capturas == [f"fallo-{tipo}-RuntimeError"]
+    assert vps.capturas[1] == b"borrosa"  # al VPS, solo la borrosa
+
+
+def test_un_fallo_que_ya_trae_captura_no_hace_otra(vps, carpeta, capturas):
+    def falla(t, pulsar):
+        raise ErrorPantalla("No aparece «Responder» en el comentario 9", capturas)
+
+    ag, ej = hacer_agente(vps, carpeta, {"responder": falla})
+    vps.encargar(1, "responder", {})
+    assert ag.vuelta() == "antes_de_enviar"
+    assert ej.capturas == [] and vps.capturas[1] == b"borrosa"
+
+
+@pytest.mark.parametrize("tipo, excepcion", [
+    ("leer_bandeja", RuntimeError(TIMEOUT_REAL)),  # lectura: cada 10 min; con captura llenaría el disco
+    ("enviar_dm", NoEmpezado("ventana de sesión abierta")),  # no tocó Facebook
+])
+def test_sin_captura_si_no_es_una_escritura_en_facebook(vps, carpeta, capturas, tipo, excepcion):
+    def falla(t, pulsar):
+        raise excepcion
+
+    ag, ej = hacer_agente(vps, carpeta, {tipo: falla})
+    ej.captura_png = capturas
+    vps.encargar(1, tipo, DM)
+    ag.vuelta()
+    assert ej.capturas == [] and vps.capturas == {}
+
+
+def test_sin_captura_si_el_plazo_no_deja_pulsar(vps, carpeta, capturas):
+    from bot.agente.pantallas import AntesDeEnviar
+
+    def falla(t, pulsar):
+        raise AntesDeEnviar("El plazo del VPS está a punto de vencer: no se pulsa Intro")
+
+    ag, ej = hacer_agente(vps, carpeta, {"enviar_dm": falla})
+    ej.captura_png = capturas
+    vps.encargar(1, "enviar_dm", DM)
+    assert ag.vuelta() == "antes_de_enviar"
+    assert ej.capturas == []
+
+
+def test_sin_captura_si_no_hay_internet(vps, carpeta, capturas):
+    def falla(t, pulsar):
+        raise RuntimeError("Page.goto: net::ERR_NAME_NOT_RESOLVED at https://www.facebook.com/messages/t/111/")
+
+    ag, ej = hacer_agente(vps, carpeta, {"enviar_dm": falla}, internet=False)
+    ej.captura_png = capturas
+    vps.encargar(1, "enviar_dm", DM)
+    assert ag.vuelta() == "sin_internet"
+    assert vps.resultados[1]["error"] == "no_empezado"
+    assert ej.capturas == []
 
 
 def test_error_devuelto_tras_pulsar_pasa_a_tras_enviar(vps, carpeta):

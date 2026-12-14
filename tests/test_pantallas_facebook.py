@@ -80,6 +80,12 @@ def personas() -> dict[str, Persona]:
                 historial=[Msg(False, "hola, info")]),
         Persona("972", "Nueva Cifrada", hilo="5550972"),
         Persona("973", "Antes Del Cifrado", hilo="5550973", antes_del_cifrado=True),
+        Persona("974", "Continue Tardio", hilo="5550974", antes_del_cifrado=True, continue_tarde_ms=1_500),
+        Persona("978", "Viejo Terco", hilo="5550978", antes_del_cifrado=True, continue_una_vez=True),
+        Persona("975", "Chuyito Gaytansito", hilo="5550975", antes_del_cifrado=True, nuevo_mensaje=True),
+        Persona("976", "Gesid Ortiz", hilo="5550976", antes_del_cifrado=True, nuevo_mensaje=True, modo="cerrados"),
+        Persona("977", "Jose Carrillo", hilo="5550977", antes_del_cifrado=True, nuevo_mensaje=True,
+                nombre_en_nuevo="Otra Persona"),
     ]
     return {p.numero: p for p in lista}
 
@@ -103,6 +109,10 @@ def publicaciones() -> dict[str, Publicacion]:
                           panel_cerrado=True),
         "13": Publicacion("13", [Comentario("9800", "1800", "En Reel Ajeno", "info")], reel=True,
                           panel_cerrado=True, dueno="555000"),
+        "14": Publicacion("14", [Comentario("9900", "1900", "Del Reel Lento", "info")], reel=True,
+                          panel_cerrado=True, carga_foco_ms=1_200),
+        "15": Publicacion("15", [Comentario("9950", "1950", "Del Reel Terco", "info")], reel=True,
+                          panel_cerrado=True, ignora_primer_clic=True),
     }
 
 
@@ -418,7 +428,7 @@ def test_publicacion_borrada_no_disponible(fb):
 
 def test_publicaciones_y_notificaciones(fb):
     pubs = fb.leer_publicaciones("100", reels=True)
-    assert {p["id"] for p in pubs} == {"5", "6", "7", "8", "9", "10", "11", "12", "13"}
+    assert {p["id"] for p in pubs} == {"5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"}
     assert next(p for p in pubs if p["id"] == "11")["tipo"] == "reel"
     notis = fb.leer_notificaciones()
     assert "5" in {n["id"] for n in notis} and "1" not in {n["id"] for n in notis}  # «le gusta» no cuenta
@@ -711,6 +721,21 @@ def test_responde_en_un_reel_abriendo_su_panel(fb, falso):
     assert [p["padre"] for p in falso.publicados] == ["9700"]
 
 
+def test_responde_en_un_reel_cuyo_panel_se_abre_solo(fb, falso):
+    """Capturas del cliente, 13 dic: con ?comment_id= Facebook abre el panel solo y los comentarios tardan en salir.
+    El bot pulsaba «Comment» sin esperar y lo CERRABA: «No aparece Responder» / «No se encontró el comentario»."""
+    estado, nuevo = fb.responder(f"{B}/reel/14", "9900", "Ya te lo mandé, revisa tus mensajes", Pulsar())
+    assert estado == "ok" and nuevo
+    assert [p["padre"] for p in falso.publicados] == ["9900"]
+
+
+def test_responde_en_un_reel_que_ignora_el_primer_clic(fb, falso):
+    """Capturas del cliente, 13 dic: el panel seguía cerrado (aria-expanded="false") tras pulsar «Comment» una vez."""
+    estado, nuevo = fb.responder(f"{B}/reel/15", "9950", "Ya te lo mandé, revisa tus mensajes", Pulsar())
+    assert estado == "ok" and nuevo
+    assert [p["padre"] for p in falso.publicados] == ["9950"]
+
+
 def test_no_lee_comentarios_de_un_reel_de_otra_cuenta(fb, falso):
     """Calibración 11 dic: un reel de otra cuenta se colaba desde el panel de Notificaciones. Nunca se escribe a quien
     comenta en un reel ajeno: no se devuelven sus comentarios."""
@@ -735,6 +760,45 @@ def test_dm_a_un_chat_de_antes_del_cifrado_pulsa_continue_y_se_envia(fb, falso):
     assert envio.estado == "enviado"
     assert [e["numero"] for e in falso.enviados] == ["973"]
     assert any("/messages/e2ee/t/5550973" in v for v in falso.visitas)
+
+
+def test_dm_a_un_chat_viejo_cuyo_continue_sale_tarde(fb, falso):
+    """Captura del 13 dic: el chat viejo aún no enseñaba «Continue» cuando el bot lo buscó (una sola vez) y acababa
+    en «El chat con N no muestra ni el cuadro de texto ni el aviso de cerrado»."""
+    envio = fb.enviar("974", TEXTO, MARCA, Pulsar())
+    assert envio.estado == "enviado"
+    assert [e["numero"] for e in falso.enviados] == ["974"]
+
+
+def test_dm_tras_continue_se_confirma_en_el_chat_donde_se_escribio(fb, falso):
+    """Jose Carrillo, 14 dic: el DM salió en el chat cifrado, pero al volver a abrir /messages/t/<n> salía otra vez el
+    chat viejo y «Continue» ya no llevaba al cifrado: «no muestra ni el cuadro de texto…» → DM dudoso, sin respuesta
+    pública. La confirmación vuelve a abrir el chat cifrado donde se escribió."""
+    envio = fb.enviar("978", TEXTO, MARCA, Pulsar())
+    assert envio.estado == "enviado"
+    assert [e["numero"] for e in falso.enviados] == ["978"]
+
+
+def test_dm_por_new_message_tras_continue_se_envia(fb, falso):
+    """Capturas del 13 dic (decisión del usuario, 14 dic): «Continue» llevaba a «New message to <nombre>», sin enlace
+    a su perfil, y el bot no escribía (27 DMs). Se escribe si se llegó desde su chat ya confirmado y en «To:» solo
+    está su nombre. La confirmación de después, por su número, no cambia."""
+    envio = fb.enviar("975", TEXTO, MARCA, Pulsar())
+    assert envio.estado == "enviado"
+    assert [e["numero"] for e in falso.enviados] == ["975"]
+    assert any("/messages/new/" in v for v in falso.visitas)
+
+
+def test_dm_por_new_message_a_quien_no_acepta_mensajes_es_cerrado(fb, falso):
+    """Captura del 13 dic (Gesid Ortiz): «New message» con «You can't message this account»."""
+    assert fb.enviar("976", TEXTO, MARCA, Pulsar()).estado == "cerrado"
+    assert falso.enviados == []
+
+
+def test_dm_por_new_message_con_otro_nombre_no_se_escribe(fb, falso):
+    with pytest.raises(ChatSinConfirmar):
+        fb.enviar("977", TEXTO, MARCA, Pulsar())
+    assert falso.enviados == []
 
 
 def test_bandeja_con_chats_cifrados_devuelve_el_numero_de_la_persona(fb, falso):

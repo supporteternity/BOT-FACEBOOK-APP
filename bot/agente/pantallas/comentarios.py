@@ -284,16 +284,39 @@ def _abrir_panel_reel(ctx: Contexto, url: str) -> None:
         ctx.pagina.wait_for_timeout(PASO_MS)
     if not (boton.count() and _visible(boton.first)):
         return
-    filtro = ya.filter(has_text=re.compile(RE_FILTRO_RELEVANTES + "|" + RE_FILTRO_RECIENTES, re.IGNORECASE))
-    if filtro.count() and _visible(filtro.first):
-        return  # el panel ya está abierto
-    i = _en_pantalla(boton)
-    if i is None:
-        log.warning("Reel sin botón «Comentar» a la vista: no se abre el panel")
-        return
-    boton.nth(i).click()
-    ctx.revisar()
-    ctx.aparece(ya, ESPERA_CARGA_MS)
+    # Capturas del cliente (13 dic): «Comentar» abre Y CIERRA el panel, y Facebook a veces lo abre solo (enlace con
+    # ?comment_id=) o no hace caso al primer clic. Lo que manda es su `aria-expanded`: solo se pulsa si dice
+    # «false», y si tras pulsar sigue cerrado (o se cerró), se vuelve a pulsar (como mucho CLICS_PANEL veces).
+    for _ in range(CLICS_PANEL):
+        filtro = ya.filter(has_text=re.compile(RE_FILTRO_RELEVANTES + "|" + RE_FILTRO_RECIENTES, re.IGNORECASE))
+        if filtro.count() and _visible(filtro.first):
+            return  # el panel ya está abierto
+        i = _en_pantalla(boton)
+        if i is None:
+            log.warning("Reel sin botón «Comentar» a la vista: no se abre el panel")
+            return
+        if _abierto(boton.nth(i)):
+            ctx.aparece(ya, ESPERA_CARGA_MS)  # se abrió solo: a que carguen los comentarios, sin tocar nada
+        else:
+            boton.nth(i).click()
+            ctx.revisar()
+            ctx.aparece(ya, ESPERA_CARGA_MS)
+        i = _en_pantalla(boton)
+        if ya.count() and _visible(ya.first) and (i is None or _abierto(boton.nth(i)) is not False):
+            return
+    log.warning("El panel de comentarios del reel no se quedó abierto tras %s intentos", CLICS_PANEL)
+
+
+CLICS_PANEL = 3
+
+
+def _abierto(loc) -> bool | None:
+    """`aria-expanded` del botón «Comentar»: True / False, o None si no lo lleva."""
+    try:
+        v = loc.get_attribute("aria-expanded", timeout=1_000)
+    except Exception:  # noqa: BLE001
+        return None
+    return {"true": True, "false": False}.get((v or "").strip().lower())
 
 
 _EN_PANTALLA = """els => els.findIndex(e => { const r = e.getBoundingClientRect();

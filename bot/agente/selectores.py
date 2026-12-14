@@ -139,6 +139,11 @@ _def("chat_editor", '[role="main"] [role="textbox"][contenteditable="true"]', "c
 _def("chat_continuar_cifrado", '[role="main"] [role="button"][aria-label="Continue"], '
      '[role="main"] [role="button"][aria-label="Continuar"]', "chat", CONFIRMADO,
      nota="«Continue» confirmado en inglés; «Continuar» sin ver")
+# Capturas del 13 dic: sin chat cifrado aún, «Continue» lleva a /messages/new/ («New message to <nombre>»). En «To:»,
+# una lista con el nombre de la persona (sin enlace a su perfil).
+_def("chat_nuevo_destinatario", '[role="main"] [aria-label="Selected values"] [role="listitem"], '
+     '[role="main"] [aria-label="Valores seleccionados"] [role="listitem"]', "chat", CONFIRMADO,
+     nota="«Selected values» confirmado en inglés; «Valores seleccionados» sin ver")
 _def("chat_aceptar_solicitud", '[role="main"] [role="button"]', "chat", nota=f"solo con texto exacto {r'Aceptar|Accept'}")
 
 # Bandeja (§3.5)

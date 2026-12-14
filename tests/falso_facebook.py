@@ -55,6 +55,16 @@ class Persona:
     # Captura del 12 dic: /messages/t/<número> abre el chat VIEJO (de antes del cifrado), sin cuadro de escribir:
     # «These messages were sent before this chat was secured…» y un botón «Continue» que lleva al cifrado.
     antes_del_cifrado: bool = False
+    continue_tarde_ms: int = 0  # captura del 13 dic: el botón «Continue» del chat viejo sale tras estos ms
+    # Capturas del 13 dic: sin chat cifrado aún, «Continue» lleva a «New message to <nombre>» (/messages/new/): en
+    # «To:» sale su nombre, sin enlace a su perfil. Tras el primer mensaje ya hay chat cifrado. `nombre_en_nuevo`:
+    # nombre que sale en «To:» (None = el suyo).
+    nuevo_mensaje: bool = False
+    nombre_en_nuevo: str | None = None
+    # Jose Carrillo, 14 dic: /messages/t/<n> sigue abriendo el chat viejo y, desde la 2.ª vez, «Continue» no lleva a
+    # ningún sitio (se queda en el chat viejo).
+    continue_una_vez: bool = False
+    continues: int = 0
 
 
 @dataclass
@@ -79,6 +89,10 @@ class Publicacion:
     reel: bool = False
     panel_cerrado: bool = False  # reel real (11 dic): los comentarios salen al pulsar «Comentar»
     dueno: str | None = None  # número del dueño (None = la cuenta). Un reel ajeno lleva otro
+    # Reel real (capturas del cliente, 13 dic): con ?comment_id= el panel ya sale abierto, pero sus comentarios
+    # tardan estos ms en cargar, y «Comment» abre y CIERRA el panel (no desaparece). None = como el 11 dic.
+    carga_foco_ms: int | None = None
+    ignora_primer_clic: bool = False  # el primer clic en «Comment» no hace nada (página aún sin terminar de cargar)
 
 
 @dataclass
@@ -180,6 +194,8 @@ class FalsoFacebook:
             numero = por_hilo or m.group(2)
             p = self.personas.get(numero)
             return self._chat(numero, viejo=bool(p and p.antes_del_cifrado and not m.group(1)))
+        if camino == "/messages/new":
+            return self._chat(q.get("para", ""), nuevo=True)
         if camino in ("/messages", "/messages/t"):
             return self._bandeja(False)
         if camino == "/messages/requests":
@@ -214,6 +230,8 @@ class FalsoFacebook:
                      "aviso": p.aviso_texto}.get(p.modo, "")
             if p.modo != "se_pierde":
                 p.historial.append(Msg(True, v["texto"], aviso))
+            if p.nuevo_mensaje:
+                p.antes_del_cifrado = False  # ya hay chat cifrado: /messages/t/<n> lleva a él
             ruta.fulfill(json={"data": {"mensaje": {"aviso": aviso, "eco": not p.sin_eco}}})
         elif op == "AceptarSolicitud":
             self.aceptadas.append(v["numero"])
@@ -335,7 +353,7 @@ async function gql(op, vars) {
     def _bandeja(self, solicitudes: bool) -> str:
         return self._pagina(self._lista_chats(solicitudes) + '<div role="main"><p>Selecciona un chat</p></div>')
 
-    def _chat(self, numero: str, viejo: bool = False) -> str:
+    def _chat(self, numero: str, viejo: bool = False, nuevo: bool = False) -> str:
         p = self.personas.get(numero)
         if p is None:
             p = Persona(numero, "Usuario de Facebook", modo="cerrados")
@@ -347,12 +365,25 @@ async function gql(op, vars) {
             n = p.otra if p.modo == "chat_de_otra" else p.numero
             href = f"/{p.alias}/" if p.cabecera_alias and p.alias else f"/{n}/"
             cabecera = f'<a href="{href}" role="link">{escape(p.nombre)}</a>'
-        filas = "".join(self._fila(m, p.nombre, p.numero, i) for i, m in enumerate(p.historial))
+        if nuevo:  # «New message»: el nombre en «To:», sin enlace a su perfil
+            visto = escape(p.nombre_en_nuevo or p.nombre)
+            cabecera = (f'<span>To:</span><span aria-label="Selected values" role="list"><div role="listitem">'
+                        f'<span><div aria-hidden="true"><span dir="auto">{visto}</span></div>'
+                        f'<div aria-label="Remove {visto}" role="button"></div></span></div></span>')
+        filas = "" if nuevo else "".join(self._fila(m, p.nombre, p.numero, i) for i, m in enumerate(p.historial))
         if viejo:
+            oculto = ' style="display:none" id="continuar"' if p.continue_tarde_ms else ""
+            destino = f"{BASE}/messages/new/?para={p.numero}" if p.nuevo_mensaje else f"{BASE}/messages/e2ee/t/{p.hilo}/"
+            p.continues += 1
+            if p.continue_una_vez and p.continues > 1:
+                destino = f"{BASE}/messages/t/{p.numero}/"
             abajo = (f'<div><span dir="auto">These messages were sent before this chat was secured with end-to-end '
-                     f'encryption. You can\'t reply, react or forward.</span><div><div aria-label="Continue" '
-                     f'role="button" tabindex="0" onclick="location.href=\'{BASE}/messages/e2ee/t/{p.hilo}/\'">'
+                     f'encryption. You can\'t reply, react or forward.</span><div{oculto}><div aria-label="Continue" '
+                     f'role="button" tabindex="0" onclick="location.href=\'{destino}\'">'
                      f'<span dir="auto"><span>Continue</span></span></div></div></div>')
+            if p.continue_tarde_ms:
+                abajo += (f"<script>setTimeout(() => {{ document.getElementById('continuar').style.display = ''; }}, "
+                          f"{p.continue_tarde_ms});</script>")
         elif p.modo == "cerrados":
             abajo = "<div><span>No puedes enviar mensajes a esta cuenta.</span></div>"
         elif p.solicitud:
@@ -369,8 +400,9 @@ async function gql(op, vars) {
             lento = (f"setTimeout(() => {{ document.querySelector('[role=main] [role=log]').innerHTML = "
                      f"{json.dumps(filas)}; }}, {p.lento_ms});")
             filas = ""
+        etiqueta_main = ' aria-label="New message"' if nuevo else ""
         cuerpo = (self._lista_chats(False) +
-                  f'<div role="main"><div role="region"><div>{cabecera}</div>'
+                  f'<div role="main"{etiqueta_main}><div role="region"><div>{cabecera}</div>'
                   f'<div role="log" style="min-height:40px" aria-label="Messages in conversation with {escape(p.nombre)}">{filas}</div>{abajo}'
                   f'</div></div>{pin}')
         script = """<script>%(gql)s
@@ -557,10 +589,21 @@ else if (INICIAL) {
 } else cargar(true);
 }
 const ABRIR = document.getElementById('abrir');
-if (ABRIR) ABRIR.onclick = () => { document.getElementById('zona').style.display = ''; ABRIR.remove(); iniciar(); };
+const CARGA_FOCO_MS = %(carga_foco_ms)s, IGNORA_PRIMER_CLIC = %(ignora_primer_clic)s;
+if (ABRIR && (CARGA_FOCO_MS !== null || IGNORA_PRIMER_CLIC)) {
+  // Como el real (capturas del 13 dic): «Comment» abre y cierra el panel y lo dice en aria-expanded.
+  const zona = document.getElementById('zona'); let iniciado = false, ignorado = !IGNORA_PRIMER_CLIC;
+  const poner = abierto => { zona.style.display = abierto ? '' : 'none';
+    ABRIR.setAttribute('aria-expanded', abierto ? 'true' : 'false');
+    if (abierto && !iniciado) { iniciado = true; setTimeout(iniciar, CARGA_FOCO_MS || 0); } };
+  if (FOCO && CARGA_FOCO_MS !== null) poner(true);  // con ?comment_id= se abre solo
+  ABRIR.onclick = () => { if (!ignorado) { ignorado = true; return; } poner(zona.style.display === 'none'); };
+} else if (ABRIR) ABRIR.onclick = () => { document.getElementById('zona').style.display = ''; ABRIR.remove(); iniciar(); };
 else iniciar();
 </script>""" % {"gql": self._gql_js(), "post": json.dumps(post), "cerrada": json.dumps(pub.cerrada),  # noqa: UP031
-                "foco": json.dumps(self._nodo(c) if c else None), "op_lista": json.dumps(self.op_lista),
+                "foco": json.dumps(self._nodo(c) if c else None),
+                "carga_foco_ms": json.dumps(pub.carga_foco_ms),
+                "ignora_primer_clic": json.dumps(pub.ignora_primer_clic), "op_lista": json.dumps(self.op_lista),
                 "sin_recientes": json.dumps(self.sin_recientes),
                 "inicial_relevantes": json.dumps(self.inicial_relevantes),
                 "inicial": "null" if foco or not self.inicial_en_html else "JSON.parse(document.getElementById("

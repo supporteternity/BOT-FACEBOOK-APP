@@ -363,7 +363,7 @@ def test_inicio_lista_los_primeros_pasos_que_faltan(cliente, conn):
     assert "Escribe el enlace de tu página (landing)" in html
     assert 'href="/textos#grupo-respuesta_alt"' in html and 'href="/textos#grupo-respuesta"' in html
     assert "Todo en orden" not in html  # no dice «todo en orden» si le falta configuración
-    assert "de 6 pasos necesarios hechos" in html
+    assert "de 7 pasos necesarios hechos" in html
     config.guardar(conn, "landing", "https://academia.com/clase")
     config.guardar_secretos({"META_PAGE_ID": "123", "META_PAGE_TOKEN": "tok"})
     with conn:
@@ -371,6 +371,18 @@ def test_inicio_lista_los_primeros_pasos_que_faltan(cliente, conn):
     html = cliente.get("/").text
     assert "Escribe el enlace de tu página (landing)" not in html and 'href="/textos#grupo-respuesta_alt"' not in html
     assert "Conecta la Página de Facebook" not in html
+
+
+def test_inicio_avisa_sin_respuesta_de_error_activa(cliente, conn):
+    """Registro del cliente, 13 dic: sin «respuesta_error» activa, quien no recibió el DM se quedaba sin respuesta
+    en su comentario (6 intentos fallidos y aviso de atención) y nada lo decía en Inicio."""
+    with conn:
+        conn.execute("INSERT INTO textos (tipo, contenido, activo) VALUES ('respuesta_error', 'Escríbenos', 0)")
+    html = cliente.get("/").text
+    assert 'href="/textos#grupo-respuesta_error"' in html
+    with conn:
+        conn.execute("UPDATE textos SET activo = 1 WHERE tipo = 'respuesta_error'")
+    assert 'href="/textos#grupo-respuesta_error"' not in cliente.get("/").text
 
 
 def test_ajustes_con_error_conserva_lo_escrito(cliente, conn):
@@ -418,8 +430,8 @@ def test_textos_avisa_en_rojo_de_los_que_hacen_falta(cliente, conn):
     with conn:
         conn.execute("DELETE FROM textos")
     html = cliente.get("/textos").text
-    # vacíos: mensaje privado, respuesta y respuesta alternativa (necesarios) en rojo; confirmar número, en ámbar
-    assert html.count("el bot no podrá usar este tipo de texto") == 3
+    # vacíos: mensaje privado, respuesta, alternativa y de error (necesarios) en rojo; confirmar número, en ámbar
+    assert html.count("el bot no podrá usar este tipo de texto") == 4
     assert "el bot no mandará este mensaje" in html
 
 

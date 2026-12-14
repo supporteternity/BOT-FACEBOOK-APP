@@ -170,7 +170,7 @@ def test_inicio_explica_cada_estado(clientes, conn, monkeypatch, modo, texto, qu
     config.guardar(conn, "orden_pausa", modo == "pausado")
     config.guardar_secretos({"META_PAGE_ID": PAGINA, "META_PAGE_TOKEN": TOKEN})
     with conn:
-        for tipo in ("dm", "respuesta", "respuesta_alt"):
+        for tipo in ("dm", "respuesta", "respuesta_alt", "respuesta_error"):
             conn.execute("INSERT INTO textos (tipo, contenido, activo) VALUES (?, 'Hola {nombre} {landing}', 1)", (tipo,))
         conn.execute("UPDATE estado_bot SET modo = ?, ultimo_latido = ?, frenado_hasta = ?, mensaje = NULL",
                      (modo, iso(momento), iso(momento + timedelta(hours=1))))
@@ -184,7 +184,7 @@ def test_inicio_paso_quitar_modo_de_prueba(clientes, conn):
     config.guardar(conn, "landing", "")
     html = clientes["dueno"].get("/").text
     assert "Quitar el modo de prueba" in html and "cuando las pruebas salgan bien" in html
-    assert "de 6 pasos necesarios hechos" in html  # sigue siendo opcional: no cuenta como necesario
+    assert "de 7 pasos necesarios hechos" in html  # sigue siendo opcional: no cuenta como necesario
     # el equipo ve los pasos, pero sin botones a páginas que no puede abrir
     html = clientes["equipo"].get("/").text
     assert "Conecta la Página de Facebook" in html and 'href="/conexion"' not in html

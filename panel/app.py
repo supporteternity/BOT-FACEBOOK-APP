@@ -146,7 +146,9 @@ TIPOS_TEXTO = {
     "respuesta_error": "Respuesta pública cuando no se pudo enviar el mensaje privado",
     "confirmar_numero": "Cuando deja su número",
 }
-TEXTOS_NECESARIOS = ("dm", "respuesta", "respuesta_alt")
+# «respuesta_error» también (CONTRATOS §23): en los dos canales, el DM que no sale tras 3 intentos va por ella; sin
+# ninguna activa, esa persona se queda sin respuesta en su comentario.
+TEXTOS_NECESARIOS = ("dm", "respuesta", "respuesta_alt", "respuesta_error")
 
 
 # Rol «equipo» (PLAN-PANEL-ADMIN A1): lo que puede abrir o pulsar. Todo lo demás es para Dueño y Soporte.

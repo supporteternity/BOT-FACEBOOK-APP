@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import re
 import time
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 from bot.agente.pantallas import NoDisponible
 from bot.agente.pantallas.comun import Contexto, normalizar
@@ -91,9 +91,31 @@ def alias_de_cuenta(ctx: Contexto, numero: str) -> str | None:
             break
         ctx.pagina.wait_for_timeout(250)
     ctx.revisar()
+    if alias == "":
+        alias = _alias_canonico(ctx, numero)
     if alias is None:
         log.warning("No se pudo saber el alias de la cuenta del perfil (dirección: %s)", ctx.pagina.url[:120])
     return alias
+
+
+_CANONICAS = """() => Array.from(document.querySelectorAll('link[rel="canonical"][href], meta[property="og:url"][content]'))
+  .map(e => e.getAttribute('href') || e.getAttribute('content'))"""
+
+
+def _alias_canonico(ctx: Contexto, numero: str) -> str | None:
+    """La dirección siguió en profile.php: "" solo si la dirección canónica de la página (si la hay) dice lo mismo.
+    Si dice un alias, ese es el alias; si dice otra cosa, no se sabe (CONTRATOS §28, auditoría H3: un "" equivocado
+    hacía que las respuestas propias con alias no se reconocieran y se publicara otra)."""
+    try:
+        canonicas = ctx.pagina.evaluate(_CANONICAS)
+    except Exception:  # noqa: BLE001
+        return None
+    vistos = {alias_de_url(urljoin("https://www.facebook.com/", str(c)), numero) for c in canonicas or [] if c}
+    if not vistos:
+        return ""
+    if len(vistos) == 1:
+        return vistos.pop()
+    return None
 
 
 def _ids(enlaces: list[dict]) -> list[dict]:

@@ -104,6 +104,11 @@ class Publicacion:
     # Facebook cuelga la respuesta de este comentario (lo dice al crearla y así la pinta). None = del pulsado.
     padre_falso: str | None = None
     sin_padre_en_respuesta: bool = False  # la respuesta de «crear comentario» no dice de qué comentario cuelga
+    # Pantallas raras de la auditoría del 14 dic (CONTRATOS §28): sin_caja («Responder» no abre su caja y el foco
+    # está en «Escribe un comentario…» de la publicación) | respuesta_suelta (la respuesta sale como comentario de
+    # primer nivel) | respuestas_fuera («Ver N respuestas» y las respuestas van FUERA del artículo) | sin_articulo
+    # (los comentarios no llevan role="article"; la lista entera, sí).
+    rara: str | None = None
 
 
 @dataclass
@@ -128,6 +133,8 @@ class FalsoFacebook:
     # Alias de la cuenta del perfil (facebook.com/<alias>): profile.php?id=<cuenta> lleva ahí y sus respuestas salen
     # con ese enlace (None = la cuenta no tiene alias: se la enlaza por número).
     alias_cuenta: str | None = None
+    # profile.php?id=<cuenta> NO lleva al alias (se queda ahí), pero la página dice su dirección canónica (§28, H3).
+    alias_sin_redirigir: bool = False
     ordenes: list[str] = field(default_factory=list)  # orden de cada lista de comentarios pedida
     enviados: list[dict] = field(default_factory=list)
     publicados: list[dict] = field(default_factory=list)
@@ -185,7 +192,7 @@ class FalsoFacebook:
             return f"{BASE}/messages/e2ee/t/{self.personas[m.group(1)].hilo}/"
         q = parse_qs(u.query)
         if self.alias_cuenta and u.path.rstrip("/") == "/profile.php" and q.get("id") == [self.cuenta] \
-                and "sk" not in q:
+                and "sk" not in q and not self.alias_sin_redirigir:
             return f"{BASE}/{self.alias_cuenta}"
         return None
 
@@ -215,7 +222,10 @@ class FalsoFacebook:
             return self._notificaciones()
         if camino == "/profile.php":
             if q.get("id") == self.cuenta:
-                return self._biografia(q.get("sk") == "reels_tab")
+                bio = self._biografia(q.get("sk") == "reels_tab")
+                if self.alias_cuenta and self.alias_sin_redirigir:
+                    bio = bio.replace("<head>", f'<head><link rel="canonical" href="{BASE}/{self.alias_cuenta}">', 1)
+                return bio
             p = self.personas.get(q.get("id", ""))
             return self._perfil(p)
         m = re.fullmatch(r"/(?:[^/]+/posts|reel|videos)/(\d+)|/(\d+)", camino)
@@ -527,7 +537,7 @@ if (sol) {
         script = """<script>%(gql)s
 const POST = %(post)s, CERRADA = %(cerrada)s, FOCO = %(foco)s;
 const RESPONDER_TARDE_MS = %(responder_tarde_ms)s, NUEVO_ARRIBA_MS = %(nuevo_arriba_ms)s, NUEVO_NODO = %(nuevo_nodo)s,
-      PADRE_FALSO = %(padre_falso)s;
+      PADRE_FALSO = %(padre_falso)s, RARA = %(rara)s;
 const lista = document.getElementById('lista'), mas = document.getElementById('mas');
 let orden = 'relevantes', cursor = 0;
 function articulo(n, padre) {
@@ -544,21 +554,32 @@ function articulo(n, padre) {
   if (!padre) {
     if (!CERRADA) {
       const r = document.createElement('div'); r.setAttribute('role', 'button'); r.textContent = 'Responder';
-      r.onclick = () => responder(a, n, nombre); a.appendChild(r);
+      r.onclick = () => { if (RARA !== 'sin_caja') responder(a, n, nombre); }; a.appendChild(r);
+      if (RARA === 'sin_caja') r.onmousedown = e => e.preventDefault();  // el foco se queda donde estaba
       if (RESPONDER_TARDE_MS) { r.style.display = 'none'; setTimeout(() => { r.style.display = ''; }, RESPONDER_TARDE_MS); }
     }
     const resp = document.createElement('div'); resp.className = 'respuestas';
+    let v = null;
     if (n.reply_count) {
-      const v = document.createElement('div'); v.setAttribute('role', 'button');
+      v = document.createElement('div'); v.setAttribute('role', 'button');
       v.textContent = n.reply_count === 1 ? 'Ver 1 respuesta' : 'Ver ' + n.reply_count + ' respuestas';
       v.onclick = async () => { const d = await gql('RespuestasLista', {post: POST, cid: n.legacy_fbid});
         d.data.node.comment_rendering_instance.comments.edges.forEach(e => resp.appendChild(articulo(e.node, n.legacy_fbid)));
         v.remove(); };
-      a.appendChild(v);
+      if (RARA !== 'respuestas_fuera') a.appendChild(v);
     }
-    a.appendChild(resp);
-    const caja = document.createElement('div'); caja.className = 'caja'; a.appendChild(caja);
+    const caja = document.createElement('div'); caja.className = 'caja';
+    a._resp = resp;
+    if (RARA === 'respuestas_fuera') {  // el botón y las respuestas, hermanos del artículo (no dentro)
+      a.appendChild(caja);
+      const fuera = document.createElement('div'); fuera.appendChild(a);
+      if (v) fuera.appendChild(v);
+      fuera.appendChild(resp);
+      return fuera;
+    }
+    a.appendChild(resp); a.appendChild(caja);
   }
+  if (RARA === 'sin_articulo') a.removeAttribute('role');
   return a;
 }
 function responder(a, n, nombre) {
@@ -572,13 +593,16 @@ function responder(a, n, nombre) {
     e.preventDefault();
     const texto = ed.innerText;
     let d;
-    try { d = await gql('CrearComentario', {post: POST, padre: n.legacy_fbid, texto}); } catch (err) { return; }
+    const suelta = RARA === 'respuesta_suelta';  // Facebook la publica como comentario de primer nivel
+    try { d = await gql('CrearComentario', {post: POST, padre: suelta ? null : n.legacy_fbid, texto}); }
+    catch (err) { return; }
     if (d.errors) {
       const al = document.createElement('div'); al.setAttribute('role', 'alert');
       al.textContent = 'Parece que es spam. No se pudo publicar tu comentario.'; document.body.appendChild(al); return;
     }
     caja.innerHTML = '';
-    a.querySelector('.respuestas').appendChild(articulo(d.data.comment_create.comment, PADRE_FALSO || n.legacy_fbid));
+    if (suelta) { lista.appendChild(articulo(d.data.comment_create.comment, null)); return; }
+    a._resp.appendChild(articulo(d.data.comment_create.comment, PADRE_FALSO || n.legacy_fbid));
   });
 }
 async function cargar(reiniciar) {
@@ -605,6 +629,16 @@ if (filtro) filtro.onclick = () => {
 };
 const OP_LISTA = %(op_lista)s, INICIAL = %(inicial)s, SIN_RECIENTES = %(sin_recientes)s;
 function iniciar() {
+if (RARA === 'sin_articulo') { lista.setAttribute('role', 'article'); lista.setAttribute('aria-label', 'Comentarios'); }
+if (RARA === 'sin_caja') {  // «Escribe un comentario…» de la publicación, con el foco: publica en primer nivel
+  const ed = document.createElement('div'); ed.setAttribute('role', 'textbox'); ed.setAttribute('contenteditable', 'true');
+  ed.setAttribute('aria-label', 'Escribe un comentario…'); lista.after(ed); ed.focus();
+  ed.addEventListener('keydown', async (e) => {
+    if (e.key !== 'Enter' || e.shiftKey) return;
+    e.preventDefault(); const texto = ed.innerText; ed.innerHTML = '';
+    const d = await gql('CrearComentario', {post: POST, padre: null, texto});
+    lista.appendChild(articulo(d.data.comment_create.comment, null)); });
+}
 if (FOCO) {
   lista.appendChild(articulo(FOCO, null));
   if (NUEVO_NODO) setTimeout(() => lista.prepend(articulo(NUEVO_NODO, null)), NUEVO_ARRIBA_MS);  // llega uno arriba
@@ -635,7 +669,7 @@ else iniciar();
                 "ignora_primer_clic": json.dumps(pub.ignora_primer_clic), "op_lista": json.dumps(self.op_lista),
                 "responder_tarde_ms": json.dumps(pub.responder_tarde_ms),
                 "nuevo_arriba_ms": json.dumps(pub.nuevo_arriba_ms), "nuevo_nodo": json.dumps(otro),
-                "padre_falso": json.dumps(pub.padre_falso),
+                "padre_falso": json.dumps(pub.padre_falso), "rara": json.dumps(pub.rara),
                 "sin_recientes": json.dumps(self.sin_recientes),
                 "inicial_relevantes": json.dumps(self.inicial_relevantes),
                 "inicial": "null" if foco or not self.inicial_en_html else "JSON.parse(document.getElementById("

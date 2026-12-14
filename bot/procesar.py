@@ -1137,6 +1137,15 @@ def _responder(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime
             log.info("Comentario %s: la respuesta pública ya estaba publicada", cid)
             _me_gusta(conn, graph, cid, ahora, cfg)
             return hecho
+        if canal is not PAGINA:
+            # CONTRATOS §28 (auditoría H2/H3): en el perfil, «no está» se lee en la pantalla y puede fallar (respuestas
+            # sin desplegar, alias de la cuenta mal sabido). Como mucho UNA respuesta pública en el aire por comentario:
+            # nunca se publica otra encima. Queda para una persona («necesitan atención»), con la marca puesta.
+            _cambiar(conn, cid, ahora, estado="fallido", motivo=incierta, listo_desde=None)
+            _evento(conn, "error", f"{cid}: la respuesta pública quedó sin confirmar y no se ve publicada: no se "
+                                   "publica otra (revísala a mano)", ahora, canal)
+            log.warning("Comentario %s: respuesta pública sin confirmar y no se ve: no se repite", cid)
+            return "fallido"
     try:
         texto_id, texto = textos.preparar(conn, tipo, c["nombre"], c["post_id"], rng)
     except (textos.SinTextos, textos.SinLanding, textos.NumeroEnPublico) as e:

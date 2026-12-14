@@ -23,6 +23,7 @@ from bot.agente.pantallas import (
     AntesDeEnviar,
     AvisoFacebook,
     ChatSinConfirmar,
+    ErrorPantalla,
     NoDisponible,
 )
 from bot.agente.pantallas.facebook import PantallasFacebook
@@ -776,6 +777,86 @@ def test_respuesta_sin_padre_en_el_servidor_pero_bien_colgada_vale(fb, falso):
     estado, nuevo = fb.responder(f"{B}/19", "9990", "Ya te lo mandé, revisa tus mensajes", Pulsar())
     assert estado == "ok" and nuevo
     assert [p["padre"] for p in falso.publicados] == ["9990"]
+
+
+# ---------------------------------------------------------------- auditoría del 14 dic (CONTRATOS §28)
+
+
+def test_sin_su_caja_de_respuesta_no_escribe_en_la_de_la_publicacion(fb, falso):
+    """H1: «Responder» no abre su caja y el foco está en «Escribe un comentario…» de la publicación. Antes se escribía
+    ahí y salía un comentario suelto dado por bueno. Ahora no se escribe ni se pulsa Intro."""
+    falso.publicaciones["20"] = Publicacion("20", [Comentario("9910", "1910", "Sin Caja", "info")], rara="sin_caja")
+    pulsar = Pulsar()
+    with pytest.raises(ErrorPantalla):
+        fb.responder(f"{B}/20", "9910", "Ya te lo mandé, revisa tus mensajes", pulsar)
+    assert pulsar.veces == 0 and falso.publicados == []
+
+
+def test_respuesta_publicada_como_comentario_suelto_para_el_perfil(fb, falso):
+    """H1: Facebook la publica en primer nivel y no dice de cuál cuelga. Antes se daba por buena; ahora se ve en la
+    página que es un comentario suelto y se para (con captura) para borrarla a mano."""
+    falso.publicaciones["21"] = Publicacion("21", [Comentario("9920", "1920", "Suelta", "info")],
+                                            rara="respuesta_suelta")
+    with pytest.raises(AvisoFacebook) as e:
+        fb.responder(f"{B}/21", "9920", "Ya te lo mandé, revisa tus mensajes", Pulsar())
+    assert e.value.clase == "desconocido" and "comentario suelto" in e.value.detalle and e.value.captura
+    assert [p["padre"] for p in falso.publicados] == [None]
+
+
+def test_sin_saber_de_que_cuelga_no_se_da_por_buena(fb, falso, monkeypatch):
+    """H1: si ni el servidor ni la página dicen de qué comentario cuelga la respuesta, no vale: se busca bajo SU
+    comentario (plan B) y, si no está, queda sin confirmar (nunca «ok» a ciegas)."""
+    from bot.agente.pantallas import comentarios as com
+    monkeypatch.setattr(com, "_padre_en_pagina", lambda ctx, nuevo: None)
+    falso.publicaciones["22"] = Publicacion("22", [Comentario("9930", "1930", "Sin Padre", "info")],
+                                            sin_padre_en_respuesta=True, rara="respuesta_suelta")
+    assert fb.responder(f"{B}/22", "9930", "Ya te lo mandé, revisa tus mensajes", Pulsar()) == ("no_confirmado", None)
+
+
+def test_ya_respondido_no_dice_que_no_si_las_respuestas_estan_fuera_del_articulo(fb, falso):
+    """H2: «Ver 1 respuesta» y las respuestas van fuera del artículo: no se pueden desplegar desde él. Antes decía
+    «no» (y el VPS publicaba otra); ahora «no se sabe»."""
+    falso.publicaciones["23"] = Publicacion("23", [Comentario(
+        "9940", "1940", "Ya Atendida", "info",
+        respuestas=[Comentario("9941", "100", "Salvaje", "Ya te lo mandé, revisa tus mensajes")])],
+        rara="respuestas_fuera")
+    assert fb.ya_respondido(f"{B}/23", "9940") is None
+
+
+@pytest.mark.parametrize("texto, vale", [
+    ("Ver 1 respuesta", True), ("Ver 3 respuestas", True), ("View all 3 replies", True), ("1 reply", True),
+    ("See 1 reply", True), ("View replies", True), ("Hide 1 reply", False), ("Ocultar 2 respuestas", False),
+    ("Reply", False), ("Responder", False)])
+def test_ver_respuestas_reconoce_los_botones_y_nunca_ocultar(texto, vale):
+    """H2: «1 reply» / «See 1 reply» no se reconocían, y «Hide N replies» sí (plegaba las que había)."""
+    import re
+
+    from bot.agente.selectores import RE_VER_RESPUESTAS
+    assert bool(re.search(RE_VER_RESPUESTAS, texto, re.IGNORECASE)) is vale
+
+
+def test_alias_de_la_cuenta_por_la_direccion_canonica(nav, falso, tmp_path):
+    """H3: profile.php no lleva al alias, pero la página dice su dirección canónica. Antes se guardaba «no tiene
+    alias» y las respuestas propias con alias no se reconocían."""
+    falso.alias_cuenta, falso.alias_sin_redirigir = "salvaje.oficial", True
+    nav.contexto.unroute("**/*")
+    falso.instalar(nav.contexto)
+    p = PantallasFacebook(nav, random.Random(1), tecleo_ms=(1, 3), carpeta=tmp_path, carga_ms=5_000,
+                          elemento_ms=2_000, verificar_ms=2_000, asentar_ms=100)
+    p.cuenta_id = "100"
+    assert p.alias_propio() == "salvaje.oficial"
+
+
+def test_comentario_sin_articulo_propio_no_responde_en_el_de_otra(fb, falso):
+    """H6: los comentarios no llevan role="article" y la lista entera sí. Su primer «Responder» era el de OTRA
+    persona; ahora se ve que ese artículo lleva otros comentarios y no se pulsa nada."""
+    falso.publicaciones["24"] = Publicacion("24", [Comentario("9950", "1950", "Ana", "info"),
+                                                   Comentario("9951", "1951", "Otra", "hola")],
+                                            nuevo_arriba_ms=0, rara="sin_articulo")
+    pulsar = Pulsar()
+    with pytest.raises(ErrorPantalla):
+        fb.responder(f"{B}/24", "9950", "Ya te lo mandé, revisa tus mensajes", pulsar)
+    assert pulsar.veces == 0 and falso.publicados == []
 
 
 def test_no_lee_comentarios_de_un_reel_de_otra_cuenta(fb, falso):

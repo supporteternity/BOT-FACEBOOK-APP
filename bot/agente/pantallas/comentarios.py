@@ -500,13 +500,30 @@ def _abrir_comentario(ctx: Contexto, url: str, cid: str):
 
 
 def _editor(ctx: Contexto, articulo):
+    """El cuadro de respuesta DENTRO del artículo de ese comentario (CONTRATOS §28). Nunca otro: el que tenga el foco
+    puede ser «Write a comment…» de la publicación, y lo escrito ahí sale como comentario suelto (auditoría H1)."""
     dentro = articulo.locator(sel("comentario_editor").css)
     if ctx.aparece(dentro, ctx.elemento_ms):
         return dentro.first
-    enfocado = ctx.pagina.locator(sel("comentario_editor").css + ":focus")
-    if enfocado.count():
-        return enfocado.first
-    raise ctx.error("No apareció el cuadro para responder al comentario")
+    raise ctx.error("No apareció el cuadro para responder dentro del comentario: no se escribe en ningún otro")
+
+
+_OTROS_COMENTARIOS = """(a, cid) => Array.from(a.querySelectorAll('a[href]')).some(l => {
+  let u; try { u = new URL(l.href, location.href); } catch (e) { return false; }
+  const c = u.searchParams.get('comment_id');
+  return !!c && /^\\d+$/.test(c) && c !== cid && !u.searchParams.get('reply_comment_id'); })"""
+
+
+def _solo_suyo(ctx: Contexto, articulo, cid: str) -> None:
+    """CONTRATOS §28 (auditoría H6): el artículo donde se va a pulsar «Responder» no puede llevar el enlace permanente
+    de OTRO comentario de primer nivel. Si lo lleva, no es el de ese comentario (p. ej. el de la publicación entera,
+    si el comentario no lleva `role="article"`): su primer «Responder» sería el de otra persona."""
+    try:
+        otro = articulo.evaluate(_OTROS_COMENTARIOS, cid)
+    except Exception as e:
+        raise ctx.error(f"No se pudo comprobar el artículo del comentario {cid}: {e}") from e
+    if otro:
+        raise ctx.error(f"El artículo del comentario {cid} lleva otros comentarios: no se responde ahí")
 
 
 def _escribir(ctx: Contexto, editor, texto: str) -> None:
@@ -530,6 +547,7 @@ def responder(ctx: Contexto, url: str, cid: str, texto: str, cuenta_alias: str |
         if _no_disponible(ctx):
             raise NoDisponible(f"No se puede responder al comentario {cid}")
         raise ctx.error(f"No aparece «Responder» en el comentario {cid}")
+    _solo_suyo(ctx, articulo, cid)
     boton.first.click()
     ctx.revisar()
     editor = _editor(ctx, articulo)
@@ -537,17 +555,21 @@ def responder(ctx: Contexto, url: str, cid: str, texto: str, cuenta_alias: str |
     with Escucha(ctx.pagina, RUTA_GRAPHQL) as escucha:
         pulsar_intro(ctx)  # ← desde aquí, la respuesta pudo publicarse
         fin = time.monotonic() + ctx.verificar_ms / 1000
-        while time.monotonic() < fin:
+        sin_padre = False
+        while time.monotonic() < fin and not sin_padre:
             for op, datos in escucha.nuevos():
                 if op and op not in OPERACIONES_CREAR_COMENTARIO and "comment_create" not in str(datos)[:5000]:
                     continue
                 nuevo, padre = _creado(datos)
                 if nuevo:
-                    _comprobar_padre(ctx, cid, nuevo, padre)
-                    ctx.revisar()
-                    return "ok", nuevo
+                    if _comprobar_padre(ctx, cid, nuevo, padre):
+                        ctx.revisar()
+                        return "ok", nuevo
+                    sin_padre = True  # §28: no se sabe de qué comentario cuelga → solo vale si sale bajo el suyo
+                    break
             ctx.revisar()  # «Estás comentando demasiado rápido», spam… → AvisoFacebook (parada)
-            ctx.pagina.wait_for_timeout(PASO_MS)
+            if not sin_padre:
+                ctx.pagina.wait_for_timeout(PASO_MS)
     # Plan B: recargar y buscar nuestra respuesta bajo el comentario. Si no se sabe el alias de la cuenta y la
     # respuesta sale con un alias, no se puede confirmar: queda incierta (nunca se da por buena a ciegas).
     ctx.pagina.wait_for_timeout(ctx.asentar_ms)
@@ -559,26 +581,34 @@ def responder(ctx: Contexto, url: str, cid: str, texto: str, cuenta_alias: str |
 
 def _padre_en_pagina(ctx: Contexto, nuevo: str) -> str | None:
     """De qué comentario cuelga la respuesta `nuevo`, por su enlace permanente en la página
-    (`comment_id=<padre>&reply_comment_id=<nuevo>`). None si no sale en `ESPERA_CARGA_MS`."""
+    (`comment_id=<padre>&reply_comment_id=<nuevo>`). "" si salió como comentario suelto (`comment_id=<nuevo>` sin
+    `reply_comment_id`, §28). None si no sale en `ESPERA_CARGA_MS`."""
     fin = time.monotonic() + ESPERA_CARGA_MS / 1000
     while True:
         for art in articulos(ctx):
             c, r = _id_de_articulo(art)
             if r == nuevo:
                 return c
+            if c == nuevo and r is None:
+                return ""
         if time.monotonic() >= fin:
             return None
         ctx.pagina.wait_for_timeout(PASO_MS)
 
 
-def _comprobar_padre(ctx: Contexto, cid: str, nuevo: str, padre: str | None) -> None:
+def _comprobar_padre(ctx: Contexto, cid: str, nuevo: str, padre: str | None) -> bool:
     """CONTRATOS §27: la respuesta nueva tiene que colgar de SU comentario. Si cuelga de otro, se para (con captura):
-    reintentar publicaría otra en el suyo y la equivocada se quedaría a la vista. Si no se puede saber, vale."""
+    reintentar publicaría otra en el suyo y la equivocada se quedaría a la vista. True = cuelga del suyo.
+    §28 (auditoría H1): False = no se sabe de cuál cuelga (pudo salir como comentario suelto): no se da por buena."""
     if padre is None:
         padre = _padre_en_pagina(ctx, nuevo)
-    if padre is None or padre == cid:
-        return
-    detalle = f"La respuesta {nuevo} se publicó en el comentario {padre}, no en {cid}: hay que borrarla a mano"
+    if padre is None:
+        log.warning("No se sabe de qué comentario cuelga la respuesta %s: se busca bajo el comentario %s", nuevo, cid)
+        return False
+    if padre == cid:
+        return True
+    donde = f"en el comentario {padre}" if padre else "como comentario suelto de la publicación"
+    detalle = f"La respuesta {nuevo} se publicó {donde}, no en {cid}: hay que borrarla a mano"
     log.error(detalle)
     captura = None
     try:
@@ -603,16 +633,32 @@ def _desplegar(ctx: Contexto, articulo) -> bool:
     return not _boton(ctx, articulo, RE_VER_RESPUESTAS).count()
 
 
+_VER_FUERA = """(args) => { const [css, patron] = args; const re = new RegExp(patron, 'i');
+  return Array.from(document.querySelectorAll(css)).some(b => !b.closest('[role="article"]') &&
+    re.test((b.innerText || b.textContent || '').trim()) && b.getBoundingClientRect().height > 0); }"""
+
+
+def _ver_respuestas_fuera(ctx: Contexto) -> bool:
+    """§28 (auditoría H2): ¿hay un «Ver N respuestas» FUERA de todo artículo? Entonces no se sabe de qué comentario
+    son esas respuestas ni si alguna es nuestra: «no se sabe», nunca «no hay»."""
+    try:
+        return bool(ctx.pagina.evaluate(_VER_FUERA, [sel("comentario_responder").css, RE_VER_RESPUESTAS]))
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def _buscar_propia(ctx: Contexto, url: str, cid: str, cuenta_alias: str | None = "",
                    prefijo: str = "") -> tuple[str | None, bool]:
     """(id de una respuesta NUESTRA bajo el comentario —«?» si la hay pero sin id legible— o None, dudoso).
-    `dudoso`: hay respuestas con alias que podrían ser nuestras, pero no se sabe el alias de la cuenta."""
+    `dudoso`: hay respuestas con alias que podrían ser nuestras, pero no se sabe el alias de la cuenta, o hay
+    respuestas sin desplegar fuera del artículo (§28)."""
     articulo = _abrir_comentario(ctx, url, cid)
     if not _desplegar(ctx, articulo):
         raise ctx.error(f"No se pudieron desplegar las respuestas del comentario {cid}")
+    sueltas = _ver_respuestas_fuera(ctx)
     fin = time.monotonic() + ESPERA_CARGA_MS / 1000
     while True:
-        dudoso = False
+        dudoso = sueltas
         for art in articulos(ctx):
             c, r = _id_de_articulo(art)
             if c != cid or r is None:
@@ -641,7 +687,8 @@ def ya_respondido(ctx: Contexto, url: str, cid: str, cuenta_alias: str | None = 
         if propia is not None:
             return True
         if dudoso:
-            log.warning("Comentario %s: hay respuestas con alias y no se sabe el de la cuenta: no se sabe", cid)
+            log.warning("Comentario %s: hay respuestas que podrían ser nuestras y no se pueden comprobar: no se sabe",
+                        cid)
             return None
         return False
     except NoDisponible:

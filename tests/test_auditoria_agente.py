@@ -101,6 +101,7 @@ def respuestas(monkeypatch):
                          "texto": "info", "dentro": False}] + arts)
         monkeypatch.setattr(com, "_abrir_comentario", lambda *a: None)
         monkeypatch.setattr(com, "_desplegar", lambda *a: True)
+        monkeypatch.setattr(com, "_ver_respuestas_fuera", lambda *a: False)  # §28: sin página, nada fuera
         monkeypatch.setattr(com, "articulos", lambda c: c.arts)
         monkeypatch.setattr(com, "ESPERA_CARGA_MS", 0)
         return ctx

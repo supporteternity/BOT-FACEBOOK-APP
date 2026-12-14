@@ -190,7 +190,10 @@ RE_FILTRO_TODOS = r"^\s*(todos los comentarios|all comments|más recientes|newes
 RE_FILTRO_RECIENTES = r"^\s*(más recientes|newest|most recent)(\s|$)"
 RE_VER_MAS = r"^\s*(ver más comentarios|view more comments|ver comentarios anteriores|view previous comments)\s*$"
 RE_RESPONDER = r"^\s*(responder|reply)\s*$"
-RE_VER_RESPUESTAS = r"(ver( las)? \d+ respuestas?|ver 1 respuesta|view (all )?\d+ repl(y|ies)|respuestas|replies)"
+# «Ver/View/See N respuestas», «1 reply», «View all replies»… Nunca «Hide/Ocultar» (pliega las que hay) ni el
+# «Reply» solo (abre la caja). CONTRATOS §28 (auditoría H2).
+RE_VER_RESPUESTAS = (r"^(?!.*\b(hide|ocultar)\b).*(\d+\s+(respuestas?|repl(y|ies))\b|"
+                     r"\b(ver|view|see)\s+(all\s+|todas\s+las\s+|las\s+|more\s+|previous\s+|más\s+)?(respuestas|replies)\b)")
 RE_BOTON_ACEPTAR = r"^\s*(aceptar|accept)\s*$"  # nunca «Bloquear» / «Eliminar»
 MARCAS_PROPIO = ("enviaste", "you sent", "tú enviaste")
 # aria-label de un mensaje: «At <hora>, <quién>: <texto>». Propio si <quién> es «You» / «Tú». La parte antes de la hora

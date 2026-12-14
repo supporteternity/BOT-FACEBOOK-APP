@@ -296,16 +296,43 @@ def test_fallo_antes_de_publicar_se_reintenta_sin_comprobar(base, canal):
     assert len(canal.de("enviar_dm_comentario")) == 1
 
 
-@pytest.mark.parametrize("ya, publicaciones", [(True, 1), (False, 2)])
-def test_publica_incierta_se_comprueba_antes_de_repetir(base, canal, ya, publicaciones):
+def test_publica_incierta_se_comprueba_antes_de_repetir(base, canal):
     cid = meter_perfil(base, 1)
     canal.poner("responder_comentario", ErrorRed("tras_enviar", quiza_enviado=True), {"id": "r"})
     assert uno(base, canal, cid) == "dm_enviado"
     assert fila(base, cid)["motivo"] == "publica_incierta"
-    canal.poner("pagina_ya_respondio", ya)
+    canal.poner("pagina_ya_respondio", True)
     assert uno(base, canal, cid, LUEGO) == "completado"
-    assert len(canal.de("responder_comentario")) == publicaciones
+    assert len(canal.de("responder_comentario")) == 1
     assert len(canal.de("enviar_dm_comentario")) == 1
+
+
+@pytest.mark.parametrize("motivo, estado", [("publica_incierta", "dm_enviado"), ("alt_incierta", "reintentar"),
+                                            ("error_incierta", "reintentar")])
+def test_respuesta_en_el_aire_que_no_se_ve_nunca_se_repite(base, canal, motivo, estado):
+    """CONTRATOS §28 (auditoría H2/H3): en el perfil, «no está» se lee en la pantalla y puede fallar. Como mucho una
+    respuesta pública en el aire por comentario: si no se ve, no se publica otra (antes, hasta 6 en el mismo
+    comentario). Queda «fallido» con la marca puesta, para una persona."""
+    cid = meter_perfil(base, 1, estado=estado, motivo=motivo)
+    canal.poner("pagina_ya_respondio", False)
+    for i in range(6):
+        uno(base, canal, cid, AHORA + timedelta(hours=i))
+    assert not canal.de("responder_comentario")
+    assert fila(base, cid)["estado"] == "fallido" and fila(base, cid)["motivo"] == motivo
+    assert not canal.de("enviar_dm_comentario")
+
+
+def test_respuesta_en_el_aire_que_no_se_ve_tras_publicarla_una_vez(base, canal):
+    """El caso entero: la respuesta sale sin confirmar y al comprobarla no se ve. Una sola respuesta pública."""
+    cid = meter_perfil(base, 1)
+    canal.poner("responder_comentario", ErrorRed("tras_enviar", quiza_enviado=True))
+    canal.poner("pagina_ya_respondio", False)
+    ahora = AHORA
+    for _ in range(12):
+        uno(base, canal, cid, ahora)
+        ahora += timedelta(hours=1)
+    assert len(canal.de("responder_comentario")) == 1
+    assert fila(base, cid)["estado"] == "fallido" and fila(base, cid)["motivo"] == "publica_incierta"
 
 
 def test_sin_saber_si_se_publico_no_se_publica(base, canal):

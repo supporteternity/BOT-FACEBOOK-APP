@@ -32,8 +32,8 @@ PAUSA_DESBORDE = (20.0, 40.0)
 PAUSA_SIN_SALIDA = (30.0, 60.0)  # tras un intento que no sacó nada (CONTRATOS §22)
 LECTURAS_HORA = 20
 LECTURAS_HORA_AVISO = 40  # §30: con las que pide un aviso nuevo
-NOTIFICACIONES_HORA = 45
-NOTIFICACIONES_CADA = (60, 120)
+NOTIFICACIONES_HORA = 90  # §31 (decisión del usuario, 14 dic): el DM en ~1,5 min; antes 45
+NOTIFICACIONES_CADA = (30, 60)  # antes (60, 120)
 BANDEJA_HORA = 20
 BANDEJA_CADA = (3 * 60, 6 * 60)
 
@@ -114,7 +114,7 @@ def cupo_notificaciones(conn: sqlite3.Connection, ahora: datetime) -> bool:
 
 
 def cada_notificaciones(rng: random.Random) -> timedelta:
-    """Cada 1–2 min, al azar (§30)."""
+    """Cada 30–60 s, al azar (§30 y §31)."""
     return timedelta(seconds=rng.uniform(*NOTIFICACIONES_CADA))
 
 

@@ -8,9 +8,9 @@ Orden de cada vuelta:
    ventana de inicio de sesión abierta y computadora con problemas (§15, punto 3).
 4. Leads: `procesar_mensajes` siempre (sin computadora o sin poder escribir, solo se registran).
 5. Con el perfil `activo` o `frenado`, la computadora conectada, sin «Pausa» y sin la ventana de inicio de sesión
-   abierta: sesión → notificaciones (cada 1–2 min, §30) → una lectura de comentarios (primero la que pidió un aviso
-   nuevo) → bandeja → mensajes (como mucho uno por paso) → un paso de la cola (un comentario). Con `frenado`, solo el
-   desborde.
+   abierta: sesión → notificaciones (cada 30–60 s, §30 y §31) → una lectura de comentarios (primero la que pidió un
+   aviso nuevo) → un paso de la cola (un comentario) → bandeja → mensajes (como mucho uno por paso). Con `frenado`,
+   solo el desborde. §31: el DM va antes que la bandeja (leerla puede tardar minutos y lo retrasaba).
 6. Una `ParadaCanal` en cualquier punto → `freno.aplicar` y la vuelta se corta.
 """
 
@@ -494,9 +494,10 @@ class Cerebro:
                 modo = self._modo(ahora, pc)  # la sesión respondió: vuelve a `activo`
             # §30: si la computadora deja de dar señales a mitad de vuelta, no se encarga nada más (cada trabajo sin
             # entregar hacía esperar su plazo entero: con las notificaciones, hasta 13 min sin ver que se apagó).
-            for paso in (self._notificaciones, self._lectura, self._bandeja,
-                         lambda t: bool(self._mensajes(t, puede=True)),
-                         lambda t: self._paso(t, freno_perfil.revisar(self.conn, t))):
+            # §31: el paso de la cola (el DM) va justo después de leer los comentarios, antes que la bandeja.
+            for paso in (self._notificaciones, self._lectura,
+                         lambda t: self._paso(t, freno_perfil.revisar(self.conn, t)),
+                         self._bandeja, lambda t: bool(self._mensajes(t, puede=True))):
                 if computadora.estado(self.conn, self.reloj()) != "conectada":
                     return ESPERA_CORTA
                 hizo |= paso(self.reloj())

@@ -399,14 +399,38 @@ def test_un_aviso_nuevo_lleva_al_dm_en_pocos_minutos(conn, vps):
     assert leidas and all('"610"' not in d for d in leidas)
 
 
-def test_notificaciones_cada_1_a_2_min(conn, vps):
+def test_un_aviso_nuevo_lleva_al_dm_en_minuto_y_medio_antes_que_la_bandeja(conn, vps, monkeypatch):
+    """§31 (decisión del usuario, 14 dic): el DM en ~1,5 min. Las notificaciones cada 30–60 s y, en la vuelta que
+    lee el comentario, el DM va antes que la bandeja (aunque a la bandeja también le toque: leerla puede tardar)."""
+    monkeypatch.setattr(ritmo_perfil, "cada_bandeja", lambda rng: timedelta(0))  # le toca en cada vuelta
+    monkeypatch.setattr(ritmo_perfil, "BANDEJA_HORA", 10_000)
+    _, agente, reloj = vps
+    _muchas_publicaciones(conn, agente, 35)
+    agente.notificaciones = [_aviso("620", "1000"), _aviso("610", "900")]
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 30 * 60)
+    comentado = reloj()
+    agente.posts["620"] = [comentario("1", "777", comentado)]
+    agente.notificaciones = [_aviso("620", "1001"), _aviso("610", "900")]
+    correr(c, agente, reloj, 5 * 60)
+    dm = conn.execute("SELECT id, creado_en FROM trabajos_perfil WHERE tipo = 'enviar_dm'").fetchone()
+    assert dm is not None and datetime.fromisoformat(dm[1]) - comentado <= timedelta(seconds=90)
+    leida = conn.execute("SELECT MAX(id) FROM trabajos_perfil WHERE tipo = 'leer_comentarios' AND id < ?",
+                         (dm[0],)).fetchone()[0]
+    entre = conn.execute("SELECT COUNT(*) FROM trabajos_perfil WHERE tipo = 'leer_bandeja' AND id > ? AND id < ?",
+                         (leida, dm[0])).fetchone()[0]
+    assert entre == 0  # ninguna lectura de la bandeja entre leer el comentario y su DM
+
+
+def test_notificaciones_cada_30_a_60_s(conn, vps):
+    """§31 (decisión del usuario, 14 dic): cada 30–60 s (§30: antes, cada 1–2 min)."""
     _, agente, reloj = vps
     c = cerebro(conn, agente, reloj)
     correr(c, agente, reloj, 30 * 60)
     horas = [datetime.fromisoformat(f[0]) for f in conn.execute(
         "SELECT creado_en FROM trabajos_perfil WHERE tipo = 'leer_notificaciones' ORDER BY id")]
-    assert 14 <= len(horas) <= 31
-    assert all(60 <= (b - a).total_seconds() <= 150 for a, b in itertools.pairwise(horas))
+    assert 29 <= len(horas) <= 61
+    assert all(30 <= (b - a).total_seconds() <= 90 for a, b in itertools.pairwise(horas))
 
 
 def test_avisos_solo_dicen_que_leer(conn, vps):

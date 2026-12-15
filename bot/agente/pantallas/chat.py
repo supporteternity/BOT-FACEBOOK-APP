@@ -173,10 +173,43 @@ def _cargado(ctx: Contexto) -> bool:
     return True
 
 
+# CONTRATOS §34: número → su chat cifrado ya confirmado (/messages/e2ee/t/<hilo>). En el Facebook real,
+# /messages/t/<número> sigue abriendo el chat VIEJO y, tras el primer mensaje por «New message», su «Continue» ya no
+# lleva a ningún sitio (log del cliente, 14 dic): sin esto, el DM salía pero quedaba «en el aire».
+_CIFRADOS: dict[str, str] = {}
+
+
+def _es_chat_cifrado(url: str) -> bool:
+    ruta = urlparse(url or "").path
+    return bool(es_de_facebook(url) and "/e2ee/" in ruta and RE_RUTA_CHAT.search(ruta))
+
+
+def _recordar_cifrado(ctx: Contexto, numero: str) -> None:
+    if _es_chat_cifrado(ctx.pagina.url):
+        _CIFRADOS[numero] = ctx.pagina.url
+
+
+def _abrir_recordado(ctx: Contexto, numero: str, alias: str) -> bool:
+    """Abre el chat cifrado recordado de esa persona y confirma que es el suyo. False si no hay o ya no vale."""
+    donde = _CIFRADOS.get(numero)
+    if not donde:
+        return False
+    try:
+        return _reabrir_cifrado(ctx, donde, numero, alias)
+    except AvisoFacebook:
+        raise
+    except Exception as e:  # noqa: BLE001 — ya no es suyo o no carga: se olvida y se va por el camino de siempre
+        log.warning("El chat cifrado recordado de %s ya no vale (%s): se abre por su número", numero, e)
+        _CIFRADOS.pop(numero, None)
+        return False
+
+
 def abrir(ctx: Contexto, numero: str, aceptar: bool = False, alias: str = "") -> str:
     """Abre el chat con la persona y confirma que es el suyo. Devuelve «editor» (se puede escribir), «cerrado»
     (no se le puede escribir) o «solicitud» (escribió primero y no se ha aceptado; solo si `aceptar` es False).
     ChatSinConfirmar si no se puede confirmar que es su chat; ErrorPantalla si no carga."""
+    if _abrir_recordado(ctx, numero, alias):  # §34: primero su chat cifrado ya conocido
+        return _estado(ctx, numero, aceptar)
     ctx.ir(url_chat(numero))
     if not _cargado(ctx):
         ctx.revisar()
@@ -206,6 +239,7 @@ def abrir(ctx: Contexto, numero: str, aceptar: bool = False, alias: str = "") ->
             ctx.revisar()
             if not (_ruta_es_de(ctx, numero) and _cabecera_es_de(ctx, numero, alias)):
                 raise ctx.error(f"No se pudo confirmar que el chat cifrado es el de {numero}", ChatSinConfirmar)
+    _recordar_cifrado(ctx, numero)  # §34: solo si ya está confirmado que es suyo
     return _estado(ctx, numero, aceptar)
 
 
@@ -261,7 +295,20 @@ def _pasar_al_cifrado(ctx: Contexto, numero: str) -> bool:
             return False
         ctx.pagina.wait_for_timeout(PASO_MS)
     antes = ctx.pagina.url
-    boton.first.click()
+    # §34 (log del 13 dic): Facebook repinta el chat y el botón se suelta del DOM; un clic sin plazo esperaba 30 s y
+    # el DM fallaba. Clics cortos, hasta que cambie la dirección o se acabe el tiempo.
+    fin = time.monotonic() + ctx.elemento_ms / 1000
+    while True:
+        try:
+            boton.first.click(timeout=3_000)
+            break
+        except AvisoFacebook:
+            raise
+        except Exception:  # noqa: BLE001
+            ctx.revisar()
+            if ctx.pagina.url != antes or time.monotonic() >= fin:
+                break
+            ctx.pagina.wait_for_timeout(PASO_MS)
     log.info("Chat de %s de antes del cifrado: se pasa al chat cifrado", numero)
     try:
         ctx.pagina.wait_for_url(lambda u: u != antes, timeout=ctx.carga_ms)
@@ -456,6 +503,15 @@ def enviar(ctx: Contexto, numero: str, texto: str, marca: str = "", alias: str =
 
     pulsar_intro(ctx)  # ← desde aquí, el mensaje pudo salir
 
+    if "/messages/new" in urlparse(ctx.pagina.url).path:
+        # §34: tras «New message», Facebook pasa solo al chat cifrado nuevo. Se espera a él: es el chat de verdad
+        # (el viejo de /messages/t/<n> ya no lleva aquí) y es el que se vuelve a abrir para confirmar.
+        try:
+            ctx.pagina.wait_for_url(lambda u: "/messages/e2ee/t/" in u, timeout=ctx.verificar_ms)
+        except AvisoFacebook:
+            raise
+        except Exception:  # noqa: BLE001 — si no pasa, lo dirá la confirmación de después
+            ctx.revisar()
     mensajes, i = _buscar_nuevo(ctx, prefijo, antes, ctx.verificar_ms)
     ctx.revisar()
     if i is None:
@@ -473,7 +529,7 @@ def _guardado(ctx: Contexto, numero: str, prefijo: str, antes: int, alias: str =
     ctx.pagina.wait_for_timeout(ctx.asentar_ms)
     ctx.revisar()
     if not _reabrir_cifrado(ctx, donde, numero, alias):
-        abrir(ctx, numero, alias=alias)  # recarga de verdad: lo que salga ahora viene de Facebook, no de la pantalla
+        abrir(ctx, numero, alias=alias)  # §34: primero su chat cifrado recordado, si lo hay  # recarga de verdad: lo que salga ahora viene de Facebook, no de la pantalla
     mensajes, i = _buscar_nuevo(ctx, prefijo, antes, ctx.verificar_ms)
     if i is None:
         log.warning("El mensaje a %s salió en pantalla pero no está al volver a abrir el chat", numero)
@@ -498,6 +554,7 @@ def _reabrir_cifrado(ctx: Contexto, donde: str, numero: str, alias: str = "") ->
         ctx.revisar()
         if not (_ruta_es_de(ctx, numero) and _cabecera_es_de(ctx, numero, alias)):
             raise ctx.error(f"No se pudo confirmar que el chat cifrado es el de {numero}", ChatSinConfirmar)
+    _CIFRADOS[numero] = donde
     return True
 
 

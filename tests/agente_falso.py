@@ -43,6 +43,7 @@ class AgenteFalso:
         self.internet = True
         self.conectado = True  # False: ni latidos ni trabajos (computadora apagada)
         self.ventana_sesion = False  # True: la ventana de inicio de sesión está abierta (latido)
+        self.no_disponibles: set[str] = set()  # publicaciones que el agente ya no puede abrir
         self.errores: dict[str, dict] = {}  # tipo → resultado de error que devuelve siempre (sin hacer nada)
         self.chats: dict[str, list[dict]] = {}
         self.respuestas: dict[str, list[str]] = {}
@@ -194,6 +195,8 @@ class AgenteFalso:
         return {"ok": True, "publicaciones": [dict(n) for n in self.notificaciones]}
 
     def _leer_comentarios(self, d: dict) -> dict:
+        if d["post_id"] in self.no_disponibles:  # borrada / «Este contenido no está disponible»
+            return {"error": "no_disponible", "detalle": "Este contenido no está disponible"}
         return {"ok": True, "post_id": d["post_id"], "comentarios": list(self.posts.get(d["post_id"], [])),
                 "filtro": "todos", "fin": True, "conocido": False, "origen": "json"}
 

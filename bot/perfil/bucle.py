@@ -27,7 +27,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from bot import alertas, config, db, procesar, redaccion
-from bot.canal import PERFIL, ParadaCanal
+from bot.canal import PERFIL, ErrorPerfil, ParadaCanal
 from bot.freno import Alerta, Freno
 from bot.graph import ErrorRed
 from bot.perfil import bandeja, computadora, detector, trabajos
@@ -54,6 +54,7 @@ TRAS_FALLO_NOTIFICACIONES = timedelta(minutes=3)
 # §30: leer las notificaciones tarda segundos. Con un plazo corto, una computadora que se apaga se nota igual de rápido
 # que antes (el bucle espera el resultado de cada trabajo).
 PLAZO_NOTIFICACIONES = timedelta(seconds=90)
+NO_DISPONIBLE_PAUSA = timedelta(hours=12)  # §33: una publicación que el agente ya no puede abrir
 PUBLICACIONES_POR_AVISO = timedelta(minutes=5)  # §30: una publicación propia que aún no conocemos, como mucho así
 MAX_AVISOS = 50
 CADA_COLGADAS = timedelta(minutes=1)
@@ -101,6 +102,11 @@ class Cerebro:
         self.firmas: dict[str, str] | None = None
         self.urgentes: list[str] = []
         self.publicaciones_por_aviso: datetime | None = None
+        # §33: un aviso de una publicación propia que aún no conocemos pide la biografía con el cupo de los avisos;
+        # cuando entra, se lee ya.
+        self.biografia_urgente = False
+        self.por_dar_de_alta: set[str] = set()
+        self.proxima_lenta: datetime | None = None  # §35: la vuelta lenta, repartida en la hora
         self.sesion_en: datetime | None = None
         self.sesion_falla_desde: datetime | None = None  # primera comprobación de sesión fallida seguida (§15.3)
         self.proxima_sesion: datetime | None = None  # mientras falla, no antes de esto
@@ -313,11 +319,13 @@ class Cerebro:
             elif a.get("tuya") is True and self.conn.execute("SELECT 1 FROM publicaciones WHERE id = ?",
                                                              (pid,)).fetchone() is None:
                 desconocida = True
+                self.por_dar_de_alta.add(pid)
         self.firmas = vistas
         if desconocida and (self.publicaciones_por_aviso is None
                             or ahora - self.publicaciones_por_aviso >= PUBLICACIONES_POR_AVISO):
             self.publicaciones_por_aviso = ahora
             self.proximas_publicaciones = ahora
+            self.biografia_urgente = True
 
     def _lectura(self, ahora: datetime) -> bool:
         """Como mucho una lectura de contenido por vuelta, primero la que pidió un aviso nuevo (§30). True si leyó
@@ -327,25 +335,43 @@ class Cerebro:
             post = next((p for p in self._posts(ahora) if p["id"] == pid), None)
             if post is not None:
                 return self._leer_post(post, ahora)
+        if self.biografia_urgente and ritmo_perfil.cupo_lecturas(self.conn, ahora, por_aviso=True):
+            return self._leer_biografia(ahora)
         if not ritmo_perfil.cupo_lecturas(self.conn, ahora):
             return False
-        r = self.remoto()
+        if self.proxima_lenta is not None and ahora < self.proxima_lenta:
+            return False  # §35: una lectura lenta cada ~3 min, no 20 seguidas
         if self.proximas_publicaciones is None or ahora >= self.proximas_publicaciones:
-            try:
-                datos = r.encargar("leer_publicaciones", {"reels": True}, trabajos.PLAZO_LECTURA)
-                detector.guardar_publicaciones(self.conn, datos.get("publicaciones"), self.reloj())
-                self.proximas_publicaciones = ahora + CADA_PUBLICACIONES
-            except ParadaCanal:
-                raise
-            except ErrorRed as e:
-                log.warning("No se pudieron leer las publicaciones del perfil: %s", e)
-                self.proximas_publicaciones = ahora + TRAS_FALLO_LECTURA
-            return True
+            self.proxima_lenta = ahora + ritmo_perfil.separacion_lectura(self.rng)
+            return self._leer_biografia(ahora)
         posts = [p for p in self._posts(ahora) if self.proxima_lectura.get(p["id"], ahora) <= ahora]
         if not posts:
             return False
         post = min(posts, key=lambda p: self.proxima_lectura.get(p["id"], datetime.min.replace(tzinfo=ahora.tzinfo)))
+        self.proxima_lenta = ahora + ritmo_perfil.separacion_lectura(self.rng)
         return self._leer_post(post, ahora)
+
+    def _leer_biografia(self, ahora: datetime) -> bool:
+        """Publicaciones y reels de la biografía. Las que un aviso esperaba (§33) se leen en cuanto entran."""
+        self.biografia_urgente = False
+        try:
+            datos = self.remoto().encargar("leer_publicaciones", {"reels": True}, trabajos.PLAZO_LECTURA)
+            detector.guardar_publicaciones(self.conn, datos.get("publicaciones"), self.reloj())
+            self.proximas_publicaciones = ahora + CADA_PUBLICACIONES
+        except ParadaCanal:
+            raise
+        except (ErrorRed, ErrorPerfil) as e:  # §33: nunca se corta la vuelta (el DM va después)
+            log.warning("No se pudieron leer las publicaciones del perfil: %s", e)
+            self.proximas_publicaciones = ahora + TRAS_FALLO_LECTURA
+            return True
+        if self.por_dar_de_alta:
+            activas = {p["id"] for p in self._posts(ahora)}
+            for pid in sorted(self.por_dar_de_alta & activas):
+                self.por_dar_de_alta.discard(pid)
+                if pid not in self.urgentes:
+                    self.urgentes.append(pid)
+                    log.info("Publicación nueva avisada %s: se lee ya", pid)
+        return True
 
     def _leer_post(self, post: sqlite3.Row, ahora: datetime) -> bool:
         r = self.remoto()
@@ -360,6 +386,10 @@ class Cerebro:
         except ErrorRed as e:
             log.warning("No se pudieron leer los comentarios de %s: %s", pid, e)
             self.proxima_lectura[pid] = ahora + TRAS_FALLO_LECTURA
+            return True
+        except ErrorPerfil as e:  # §33: borrada / no disponible. Antes cortaba la vuelta (sin DM) en cada vuelta
+            log.warning("La publicación %s no se puede abrir (%s): no se vuelve a leer en 12 h", pid, e)
+            self.proxima_lectura[pid] = ahora + NO_DISPONIBLE_PAUSA
             return True
         detector.guardar_comentarios(self.conn, pid, leido.get("comentarios"), self.reloj())
         if completo:

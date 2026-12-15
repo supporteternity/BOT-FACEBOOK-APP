@@ -967,6 +967,19 @@ def test_dm_por_new_message_tras_continue_se_envia(fb, falso):
     assert any("/messages/new/" in v for v in falso.visitas)
 
 
+def test_tras_new_message_se_confirma_y_se_comprueba_en_el_chat_cifrado(fb, falso):
+    """Log del cliente (Jose Carrillo, Marco Felix, Alejandro Pacheco, Riky Garcia; 14 dic): el DM salía por «New
+    message», pero luego el bot volvía a /messages/t/<n> (chat viejo, «Continue» muerto) y el DM quedaba «en el
+    aire» aunque había llegado. Ahora se espera al chat cifrado y se recuerda para comprobar y escribir después."""
+    envio = fb.enviar("975", TEXTO, MARCA, Pulsar())
+    assert envio.estado == "enviado"
+    assert fb.dm_ya_enviado("975", MARCA) is True
+    # Un segundo DM a la misma persona (otra publicación) también sale, sin pasar por el chat viejo.
+    otro = fb.enviar("975", "Otro texto: https://salvaje.test/taller?utm_content=perfil-9", "utm_content=perfil-9", Pulsar())
+    assert otro.estado == "enviado"
+    assert [e["numero"] for e in falso.enviados] == ["975", "975"]
+
+
 def test_dm_por_new_message_a_quien_no_acepta_mensajes_es_cerrado(fb, falso):
     """Captura del 13 dic (Gesid Ortiz): «New message» con «You can't message this account»."""
     assert fb.enviar("976", TEXTO, MARCA, Pulsar()).estado == "cerrado"

@@ -109,6 +109,12 @@ def cupo_lecturas(conn: sqlite3.Connection, ahora: datetime, por_aviso: bool = F
     return trabajos.contar_desde(conn, trabajos.LECTURAS_CONTENIDO, ahora - timedelta(hours=1)) < tope
 
 
+def separacion_lectura(rng: random.Random) -> timedelta:
+    """§35: entre dos lecturas de la vuelta lenta, la hora repartida entre las 20 (unos 3 min, ±25 %). Antes se
+    gastaban las 20 en ~10 min y luego pasaban ~45 min sin leer nada (log del cliente, 14 dic)."""
+    return timedelta(seconds=rng.uniform(0.75, 1.25) * 3600 / LECTURAS_HORA)
+
+
 def cupo_notificaciones(conn: sqlite3.Connection, ahora: datetime) -> bool:
     return trabajos.contar_desde(conn, ("leer_notificaciones",), ahora - timedelta(hours=1)) < NOTIFICACIONES_HORA
 

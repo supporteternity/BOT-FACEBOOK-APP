@@ -68,3 +68,16 @@ def meter_comentario(conn, cid, nombre, post=f"{PAGINA}_1", texto="info", hace_m
             (cid, post, user_id, nombre, texto, momento, momento, estado, iso(AHORA)),
         )
     return cid
+
+
+@pytest.fixture(autouse=True)
+def _sin_chats_recordados():
+    """CONTRATOS §34: el agente recuerda el chat cifrado de cada persona; cada test empieza sin recuerdos."""
+    try:
+        from bot.agente.pantallas import chat
+    except ImportError:  # sin Playwright no hay agente
+        yield
+        return
+    chat._CIFRADOS.clear()
+    yield
+    chat._CIFRADOS.clear()

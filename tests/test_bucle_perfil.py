@@ -384,8 +384,7 @@ def test_un_aviso_nuevo_lleva_al_dm_en_pocos_minutos(conn, vps):
     _muchas_publicaciones(conn, agente, 35)
     agente.notificaciones = [_aviso("620", "1000"), _aviso("610", "900")]
     c = cerebro(conn, agente, reloj)
-    correr(c, agente, reloj, 30 * 60)  # la vuelta lenta ya gastó sus 20 lecturas de esta hora
-    assert not ritmo_perfil.cupo_lecturas(conn, reloj())
+    correr(c, agente, reloj, 61 * 60)  # la vuelta lenta (repartida, §35) gasta sus 20 lecturas de la hora
     comentado = reloj()
     agente.posts["620"] = [comentario("1", "777", comentado)]
     agente.notificaciones = [_aviso("620", "1001"), _aviso("610", "900")]
@@ -465,3 +464,63 @@ def test_avisos_solo_dicen_que_leer(conn, vps):
     c._avisos([_aviso("999", "4")], ahora + timedelta(minutes=6))
     assert c.proximas_publicaciones == ahora + timedelta(minutes=6)
     assert conn.execute("SELECT COUNT(*) FROM comentarios").fetchone()[0] == 0  # un aviso nunca guarda nada
+
+
+# ---------------------------------------------------------------- CONTRATOS §33 (auditoría del 14 dic, noche)
+
+
+def test_una_publicacion_no_disponible_no_frena_los_dm(conn, vps):
+    """Una publicación borrada («no disponible») hacía saltar la vuelta antes del DM y se volvía a leer en cada
+    vuelta (sin `proxima_lectura`): se comía las 20 lecturas de la hora y frenaba los DMs. Ahora se aparca 12 h."""
+    _, agente, reloj = vps
+    activar_post(conn)
+    with conn:
+        conn.execute("INSERT INTO publicaciones (id, primera_vez, activa, plataforma) VALUES ('perfil:499', ?, 1, ?)",
+                     (iso(INICIO + timedelta(minutes=1)), PERFIL.plataforma))
+    agente.no_disponibles.add("499")
+    agente.posts[POST] = [comentario("1", "701", INICIO + timedelta(minutes=2))]
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 15 * 60)
+    assert conn.execute("SELECT estado FROM comentarios WHERE id = ?", (f"perfil:{POST}_1",)).fetchone()[0] \
+        == "completado"
+    assert conn.execute("SELECT COUNT(*) FROM trabajos_perfil WHERE tipo = 'leer_comentarios' AND datos LIKE "
+                        "'%\"499\"%'").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'error' AND detalle LIKE '%ErrorPerfil%'"
+                        ).fetchone()[0] == 0
+
+
+def test_un_reel_nuevo_avisado_entra_y_se_lee_aunque_la_vuelta_lenta_gastara_su_cupo(conn, vps):
+    """Caso del cliente (14 dic): un comentario en un reel que el bot aún no conoce. El aviso pedía releer la
+    biografía, pero con el cupo de la vuelta lenta gastado (20/h) esperaba hasta 1 h; y una vez dentro, la firma ya
+    estaba apuntada y el reel no se leía hasta la vuelta lenta. Ahora: biografía con el cupo de los avisos y el reel
+    se lee en cuanto entra."""
+    _, agente, reloj = vps
+    _muchas_publicaciones(conn, agente, 35)
+    agente.notificaciones = [_aviso("610", "900")]
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 61 * 60)
+    comentado = reloj()
+    agente.publicaciones = [{"id": "900", "url": f"https://www.facebook.com/reel/900", "tipo": "reel"}]
+    agente.posts["900"] = [comentario("1", "777", comentado)]
+    agente.notificaciones = [_aviso("900", "5"), _aviso("610", "900")]
+    correr(c, agente, reloj, 6 * 60)
+    fila = conn.execute("SELECT estado FROM comentarios WHERE id = 'perfil:900_1'").fetchone()
+    assert fila is not None and fila[0] == "completado"
+    dm = conn.execute("SELECT creado_en FROM trabajos_perfil WHERE tipo = 'enviar_dm' ORDER BY id DESC").fetchone()
+    assert datetime.fromisoformat(dm[0]) - comentado <= timedelta(minutes=4)
+
+
+def test_la_vuelta_lenta_reparte_sus_lecturas_en_la_hora(conn, vps):
+    """§35 (log del cliente, 14 dic): las 20 lecturas de la hora se gastaban en ~10 min y luego ~45 min sin leer: un
+    comentario esperaba a la siguiente ráfaga. Ahora, una cada ~3 min, sin pasar de 20 por hora."""
+    _, agente, reloj = vps
+    _muchas_publicaciones(conn, agente, 35)
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 2 * 3600)
+    horas = [datetime.fromisoformat(f[0]) for f in conn.execute(
+        "SELECT creado_en FROM trabajos_perfil WHERE tipo IN ('leer_publicaciones', 'leer_comentarios') ORDER BY id")]
+    assert len(horas) >= 30
+    huecos = [(b - a).total_seconds() for a, b in itertools.pairwise(horas)]
+    assert max(huecos) <= 5 * 60 and min(huecos) >= 2 * 60
+    for i, h in enumerate(horas):
+        assert sum(1 for x in horas[i:] if x - h < timedelta(hours=1)) <= ritmo_perfil.LECTURAS_HORA

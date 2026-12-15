@@ -65,6 +65,10 @@ class Persona:
     # ningún sitio (se queda en el chat viejo).
     continue_una_vez: bool = False
     continues: int = 0
+    # Log del cliente (14 dic, auditoría): tras el primer mensaje por «New message», la página pasa sola (un poco
+    # después) a /messages/e2ee/t/<hilo>; /messages/t/<n> sigue abriendo el chat viejo y su «Continue» ya no lleva a
+    # ningún sitio. Antes el falso hacía que /messages/t/<n> llevara al cifrado (el real, no).
+    nuevo_hecho: bool = False
     # Capturas del 13 dic (23:01, bandeja): el chat cifrado tarda en cargar. Mientras, la lista de mensajes solo
     # enseña «Loading...» (data-visualcompletion="loading-state") y la cabecera aún no enlaza a su perfil.
     cargando_ms: int = 0
@@ -252,9 +256,11 @@ class FalsoFacebook:
                      "aviso": p.aviso_texto}.get(p.modo, "")
             if p.modo != "se_pierde":
                 p.historial.append(Msg(True, v["texto"], aviso))
-            if p.nuevo_mensaje:
-                p.antes_del_cifrado = False  # ya hay chat cifrado: /messages/t/<n> lleva a él
-            ruta.fulfill(json={"data": {"mensaje": {"aviso": aviso, "eco": not p.sin_eco}}})
+            ir = ""
+            if p.nuevo_mensaje and not p.nuevo_hecho and p.hilo:
+                p.nuevo_hecho = True  # ya hay chat cifrado, pero /messages/t/<n> sigue abriendo el viejo
+                ir = f"{BASE}/messages/e2ee/t/{p.hilo}/"
+            ruta.fulfill(json={"data": {"mensaje": {"aviso": aviso, "eco": not p.sin_eco, "ir": ir}}})
         elif op == "AceptarSolicitud":
             self.aceptadas.append(v["numero"])
             self.personas[v["numero"]].solicitud = False
@@ -400,7 +406,7 @@ async function gql(op, vars) {
             oculto = ' style="display:none" id="continuar"' if p.continue_tarde_ms else ""
             destino = f"{BASE}/messages/new/?para={p.numero}" if p.nuevo_mensaje else f"{BASE}/messages/e2ee/t/{p.hilo}/"
             p.continues += 1
-            if p.continue_una_vez and p.continues > 1:
+            if (p.continue_una_vez and p.continues > 1) or p.nuevo_hecho:
                 destino = f"{BASE}/messages/t/{p.numero}/"
             abajo = (f'<div><span dir="auto">These messages were sent before this chat was secured with end-to-end '
                      f'encryption. You can\'t reply, react or forward.</span><div{oculto}><div aria-label="Continue" '
@@ -458,6 +464,7 @@ function activarEditor() {
     if (r.data.mensaje.aviso) { const n = document.createElement('div'); n.setAttribute('role', 'note');
       n.textContent = r.data.mensaje.aviso; fila.appendChild(n); }
     document.querySelector('[role=main] [role=log]').appendChild(fila);
+    if (r.data.mensaje.ir) setTimeout(() => location.replace(r.data.mensaje.ir), 800);  // «New message» → cifrado
   });
 }
 activarEditor();

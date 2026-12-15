@@ -33,7 +33,7 @@ log = logging.getLogger("bot.perfil.bandeja")
 
 RE_NUMERO = re.compile(r"\d{1,30}")
 RE_FIRMA = re.compile(r"[A-Za-z0-9_\-:.]{1,200}")
-MAX_CHATS = 15
+MAX_CHATS = 5  # §35: cada chat cifrado tarda 20–40 s en el Facebook real; 15 pasaban siempre el plazo de 300 s
 MAX_MENSAJES = 200
 MAX_TEXTO = 2000
 ULTIMOS_NUEVOS = 5  # CONTRATOS §18: de un chat desconocido, como mucho estos últimos mensajes cuentan como nuevos

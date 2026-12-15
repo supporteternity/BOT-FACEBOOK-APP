@@ -169,8 +169,10 @@ def test_indice_un_dm_no_cruza_canales_con_ids_prefijados(base):
         base.execute("UPDATE comentarios SET estado = 'completado' WHERE id = 'perfil:500_2'")
 
 
-@pytest.mark.parametrize("ya, estado, publica", [(True, "completado", 1), (False, "fallido", 0), (None, "fallido", 0),
-                                                 (1, "fallido", 0), ("si", "fallido", 0)])
+# §41: lo que no es True estricto no confirma el DM: respuesta de error en el comentario (antes, fallido sin nada).
+@pytest.mark.parametrize("ya, estado, publica", [(True, "completado", 1), (False, "completado_error", 1),
+                                                 (None, "completado_error", 1), (1, "completado_error", 1),
+                                                 ("si", "completado_error", 1)])
 def test_dm_ya_enviado_solo_true_estricto_confirma(base, ya, estado, publica):
     canal = CanalFalso().poner("enviar_dm_comentario", ErrorRed("timeout", quiza_enviado=True))
     cid = meter_perfil(base, 1)
@@ -179,8 +181,8 @@ def test_dm_ya_enviado_solo_true_estricto_confirma(base, ya, estado, publica):
     assert uno(base, canal, cid, LUEGO) == estado
     assert len(canal.de("enviar_dm_comentario")) == 1
     assert len(canal.publicados) == publica
-    if estado == "fallido":
-        assert fila(base, cid)["motivo"] == "dm_incierto"
+    if estado == "completado_error":
+        assert fila(base, cid)["dm_en"] is None and fila(base, cid)["dm_texto_id"] is not None
         assert procesar.reintentar(base, cid, LUEGO) is False
 
 
@@ -195,7 +197,7 @@ def test_dm_incierto_nunca_se_reenvia_aunque_falle_seis_veces_la_comprobacion(ba
         t += timedelta(hours=1)
     assert len(canal.de("enviar_dm_comentario")) == 1
     c = fila(base, cid)
-    assert c["estado"] == "fallido" and c["motivo"] == "dm_incierto"
+    assert c["estado"] == "completado_error" and c["dm_texto_id"] is not None  # §41
     # otro comentario de la misma persona en la misma publicación no recibe DM
     otro = meter_perfil(base, 2)
     canal2 = CanalFalso()

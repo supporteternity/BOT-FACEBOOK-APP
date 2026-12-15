@@ -123,20 +123,20 @@ def test_trabajo_vencido_sin_entregar_se_reintenta_normal(base, canal):
 
 
 @pytest.mark.parametrize("error", ["caducado", "tras_enviar"])
-def test_dm_en_el_aire_que_no_esta_en_el_chat_queda_fallido_sin_nada_publico(base, canal, error):
+def test_dm_en_el_aire_que_no_esta_en_el_chat_va_por_la_respuesta_de_error(base, canal, error):
     """El agente muere tras empezar, o pulsó Intro y no vio el mensaje: `dm_incierto`. La siguiente vez NO se reenvía:
-    se mira en el chat; si no está → fallido/dm_incierto y nada público (conservador: puede perder a alguien, nunca
-    duplica)."""
+    se mira en el chat; si no está → CONTRATOS §41: `respuesta_error` en su comentario (`completado_error`), nunca
+    un segundo DM. Antes quedaba fallido sin nada público."""
     cid = meter_perfil(base, 1)
     canal.poner("enviar_dm_comentario", ErrorRed(error, quiza_enviado=True))
     assert uno(base, canal, cid) == "reintentar"
     assert fila(base, cid)["motivo"] == "dm_incierto"
-    assert uno(base, canal, cid, LUEGO) == "fallido"
+    assert uno(base, canal, cid, LUEGO) == "completado_error"
     c = fila(base, cid)
-    assert c["motivo"] == "dm_incierto" and c["dm_en"] is None
+    assert c["dm_en"] is None and c["dm_texto_id"] is not None
     assert len(canal.de("enviar_dm_comentario")) == 1
     assert canal.de("dm_ya_enviado") == [(cid,)]
-    assert not canal.publicados
+    assert [p[1] for p in canal.publicados] and canal.publicados[0][1] in de_fabrica("respuesta_error")
     # I1: la persona cuenta como atendida en esa publicación: otro comentario suyo no recibe DM.
     otro = meter_perfil(base, 2, recibido_en=iso(AHORA))
     assert uno(base, canal, otro, LUEGO) == "saltado" and fila(base, otro)["motivo"] == "ya_atendido"
@@ -158,12 +158,12 @@ def test_dm_en_el_aire_que_si_esta_en_el_chat_se_da_por_enviado(base, canal):
     assert base.execute("SELECT COUNT(*) FROM acciones WHERE tipo = 'dm' AND resultado = 'ok'").fetchone()[0] == 1
 
 
-def test_dm_ya_enviado_sin_saberlo_queda_fallido(base, canal):
+def test_dm_ya_enviado_sin_saberlo_va_por_la_respuesta_de_error(base, canal):
     cid = meter_perfil(base, 1, estado="reintentar", motivo="dm_incierto")
     canal.poner("dm_ya_enviado", None)
-    assert uno(base, canal, cid) == "fallido"
-    assert fila(base, cid)["motivo"] == "dm_incierto"
-    assert not canal.de("enviar_dm_comentario") and not canal.publicados
+    assert uno(base, canal, cid) == "completado_error"  # §41
+    assert fila(base, cid)["dm_texto_id"] is not None
+    assert not canal.de("enviar_dm_comentario") and len(canal.publicados) == 1
 
 
 def test_si_la_comprobacion_falla_se_reintenta_la_comprobacion_nunca_el_envio(base, canal):
@@ -176,17 +176,18 @@ def test_si_la_comprobacion_falla_se_reintenta_la_comprobacion_nunca_el_envio(ba
     assert len(canal.de("dm_ya_enviado")) == 2
 
 
-def test_comprobacion_que_nunca_responde_acaba_fallida_con_la_marca(base, canal):
+def test_comprobacion_que_nunca_responde_acaba_en_respuesta_de_error(base, canal):
+    """§41: tras 3 comprobaciones fallidas, respuesta de error en su comentario; el DM nunca se repite."""
     cid = meter_perfil(base, 1, estado="reintentar", motivo="dm_incierto")
     canal.poner("dm_ya_enviado", ErrorRed("sin computadora", quiza_enviado=False))
     momento = AHORA
     for _ in range(10):
-        if uno(base, canal, cid, momento) == "fallido":
+        if uno(base, canal, cid, momento) in procesar.FINALES:
             break
         momento += timedelta(minutes=31)
     c = fila(base, cid)
-    assert c["estado"] == "fallido" and c["motivo"] == "dm_incierto"
-    assert not canal.de("enviar_dm_comentario") and not canal.publicados
+    assert c["estado"] == "completado_error" and c["dm_texto_id"] is not None
+    assert not canal.de("enviar_dm_comentario") and len(canal.publicados) == 1
 
 
 def test_modo_de_prueba_con_un_dm_en_el_aire_no_lo_simula(base, canal):

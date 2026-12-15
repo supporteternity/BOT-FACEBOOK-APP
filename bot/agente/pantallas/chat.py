@@ -16,15 +16,22 @@ Pasos de un envío (los números son los de §3.3):
 
 Qué cuenta como DM confirmado (I2): el mensaje está en el chat DESPUÉS de recargarlo, es nuestro, empieza por los
 primeros 30 caracteres del texto, hay uno más que antes de enviar y no tiene marca de error.
+CONTRATOS §41 (decisión del usuario, 15 dic): también cuenta si se VE en el chat tras pulsar Intro (en el chat ya
+confirmado de la persona o al que se llegó desde él: «Continue», «New message to <nombre>» o su perfil) y lo que falla
+es volver a abrirlo después. Los chats cifrados conocidos y los alias de cada persona se guardan en
+`chats_cifrados.json` (carpeta de datos del agente): sobreviven a un reinicio.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import urlparse
 
 from bot.agente.pantallas import AvisoFacebook, ChatSinConfirmar, ErrorPantalla
@@ -51,6 +58,7 @@ from bot.agente.selectores import (
     es_de_facebook,
     sel,
     url_chat,
+    url_perfil,
 )
 
 log = logging.getLogger("bot.agente.pantallas.chat")
@@ -132,13 +140,69 @@ def _enlaces_cabecera(ctx: Contexto) -> list[str]:
     return ctx.loc(sel("chat_cabecera_enlace")).evaluate_all(_ENLACES_CABECERA)
 
 
-def _cabecera_es_de(ctx: Contexto, numero: str, alias: str = "") -> bool:
-    """La cabecera enlaza al perfil de esa persona: por su número o, si el VPS lo sabe, por su alias."""
-    hrefs = _enlaces_cabecera(ctx)
+def _patrones(numero: str, alias: str = "") -> list[re.Pattern]:
+    """Enlaces al perfil de esa persona: por su número (profile.php, /<n>/, /people/<x>/<n>), por el alias que manda
+    el VPS y por el que ya se le conoce (CONTRATOS §41)."""
+    _leer_recuerdos()
     patrones = [re.compile(RE_ENLACE_NUMERO.format(numero=re.escape(numero)))]
-    if alias:
-        patrones.append(re.compile(RE_ENLACE_ALIAS.format(alias=re.escape(alias)), re.IGNORECASE))
+    for a in {(alias or "").lstrip("@"), _alias_conocido(numero) or ""} - {""}:
+        patrones.append(re.compile(RE_ENLACE_ALIAS.format(alias=re.escape(a)), re.IGNORECASE))
+    return patrones
+
+
+def _cabecera_es_de(ctx: Contexto, numero: str, alias: str = "") -> bool:
+    """La cabecera enlaza al perfil de esa persona: por su número o por su alias (el del VPS o el ya conocido)."""
+    hrefs = _enlaces_cabecera(ctx)
+    patrones = _patrones(numero, alias)
     return any(p.search(h or "") for h in hrefs for p in patrones)
+
+
+def _alias_de_enlace(href: str) -> str | None:
+    from bot.agente.pantallas.perfil import alias_de_url
+
+    return alias_de_url(href, "") or None
+
+
+def _ajenos(ctx: Contexto, numero: str, alias: str = "") -> tuple[set[str], set[str]]:
+    """(números, alias) de los perfiles que enlaza la cabecera y que NO son de esta persona (ni de la cuenta)."""
+    patrones = _patrones(numero, alias)
+    numeros: set[str] = set()
+    alias_vistos: set[str] = set()
+    for h in _enlaces_cabecera(ctx):
+        if any(p.search(h or "") for p in patrones):
+            continue
+        n = _numero_de_enlace(h)
+        if n:
+            if n != ctx.cuenta_id:
+                numeros.add(n)
+            continue
+        a = _alias_de_enlace(h)
+        if a:
+            alias_vistos.add(a)
+    return numeros, alias_vistos
+
+
+def _es_suyo(ctx: Contexto, numero: str, alias: str = "", confiar: bool = False) -> bool:
+    """¿El chat abierto es el de esa persona? Por la dirección y la cabecera (número, /people/ o alias), con una
+    segunda mirada a los 1,5 s. Si la cabecera solo enlaza a un alias que no se conoce, se aprende el alias de la
+    persona por su perfil (una vez; se guarda) y se vuelve al chat (CONTRATOS §41).
+    `confiar`: se llegó a este chat desde el suyo ya confirmado (su «Continue», su perfil) o es el chat cifrado que
+    ya se le conocía: entonces vale también una cabecera SIN enlaces a ningún otro perfil (chat cifrado cuya cabecera
+    no enlaza, Alfredo Vasquez, 15 dic). Un enlace a otra persona lo descarta siempre."""
+    for vez in range(2):
+        if _ruta_es_de(ctx, numero) and _cabecera_es_de(ctx, numero, alias):
+            return True
+        if vez == 0:
+            ctx.pagina.wait_for_timeout(1_500)  # la cabecera puede tardar en rellenarse
+            ctx.revisar()
+    if not _ruta_es_de(ctx, numero):
+        return False
+    numeros, alias_vistos = _ajenos(ctx, numero, alias)
+    if numeros:
+        return False
+    if alias_vistos:
+        return _aprender_alias(ctx, numero, alias_vistos) and _cabecera_es_de(ctx, numero, alias)
+    return confiar
 
 
 def _ruta_es_de(ctx: Contexto, numero: str) -> bool:
@@ -176,7 +240,92 @@ def _cargado(ctx: Contexto) -> bool:
 # CONTRATOS §34: número → su chat cifrado ya confirmado (/messages/e2ee/t/<hilo>). En el Facebook real,
 # /messages/t/<número> sigue abriendo el chat VIEJO y, tras el primer mensaje por «New message», su «Continue» ya no
 # lleva a ningún sitio (log del cliente, 14 dic): sin esto, el DM salía pero quedaba «en el aire».
+# §41: se guarda en disco (`ARCHIVO_CHATS`, junto a bandeja.json): antes se perdía al reiniciar el agente y
+# `dm_ya_enviado` volvía al chat viejo con «Continue» muerto → «DM en el aire». También el alias de cada persona
+# ({número: [alias, momento]}; "" = no tiene), aprendido de su perfil cuando la cabecera del chat solo enlaza al alias.
+ARCHIVO_CHATS = "chats_cifrados.json"
+MAX_RECUERDOS = 5_000  # por si acaso: se olvidan los más viejos
+VIGENCIA_ALIAS_S = 7 * 24 * 3600  # un alias se puede cambiar: se vuelve a mirar a la semana
+RE_ALIAS_VALIDO = re.compile(r"[A-Za-z0-9.\-_]{1,100}")
 _CIFRADOS: dict[str, str] = {}
+_ALIAS: dict[str, list] = {}
+_LEIDO = False
+
+
+def _archivo_chats() -> Path:
+    from bot.agente import carpeta_datos
+
+    return carpeta_datos(crear=True) / ARCHIVO_CHATS
+
+
+def _leer_recuerdos() -> None:
+    """Lee el archivo una vez por proceso (al primer uso). Lo que no tenga buena forma se ignora."""
+    global _LEIDO
+    if _LEIDO:
+        return
+    _LEIDO = True
+    try:
+        datos = json.loads(_archivo_chats().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(datos, dict):
+        return
+    cifrados = datos.get("cifrados") if isinstance(datos.get("cifrados"), dict) else {}
+    for n, url in cifrados.items():
+        if isinstance(n, str) and n.isdigit() and isinstance(url, str) and _es_chat_cifrado(url):
+            _CIFRADOS.setdefault(n, url)
+    alias = datos.get("alias") if isinstance(datos.get("alias"), dict) else {}
+    for n, v in alias.items():
+        if (isinstance(n, str) and n.isdigit() and isinstance(v, list) and len(v) == 2 and isinstance(v[0], str)
+                and (v[0] == "" or RE_ALIAS_VALIDO.fullmatch(v[0])) and isinstance(v[1], (int, float))):
+            _ALIAS.setdefault(n, [v[0], float(v[1])])
+
+
+def _guardar_recuerdos() -> None:
+    for d in (_CIFRADOS, _ALIAS):
+        while len(d) > MAX_RECUERDOS:
+            d.pop(next(iter(d)))
+    try:
+        archivo = _archivo_chats()
+        tmp = archivo.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"cifrados": _CIFRADOS, "alias": _ALIAS}), encoding="utf-8")
+        os.replace(tmp, archivo)
+    except OSError as e:  # sin guardar, el agente sigue (solo lo olvidará al reiniciar)
+        log.warning("No se pudieron guardar los chats cifrados conocidos: %s", e)
+
+
+def _alias_conocido(numero: str) -> str | None:
+    """Alias ya aprendido de esa persona ("" = no tiene; None = no se sabe o es viejo)."""
+    v = _ALIAS.get(numero)
+    if not v or time.time() - v[1] > VIGENCIA_ALIAS_S:
+        return None
+    return v[0]
+
+
+def _aprender_alias(ctx: Contexto, numero: str, vistos: set[str]) -> bool:
+    """La cabecera solo enlaza a un alias que no se le conoce: se abre su perfil por su número, se lee su alias (se
+    guarda) y se vuelve al chat. True si su alias es uno de los vistos y el chat volvió a cargar."""
+    if _alias_conocido(numero) is not None:
+        return False  # ya se sabe y no es ninguno de los vistos
+    from bot.agente.pantallas.perfil import alias_de_cuenta
+
+    volver = ctx.pagina.url
+    try:
+        alias = alias_de_cuenta(ctx, numero)
+    except AvisoFacebook:
+        raise
+    except Exception as e:  # noqa: BLE001 — sin saberlo, el chat no se confirma (como antes)
+        log.warning("No se pudo leer el alias de %s en su perfil: %s", numero, e)
+        alias = None
+    if alias is not None:
+        _ALIAS[numero] = [alias, time.time()]
+        _guardar_recuerdos()
+        log.info("Alias de %s: %s", numero, alias or "(no tiene)")
+    ctx.ir(volver)
+    if not _cargado(ctx):
+        ctx.revisar()
+        raise ctx.error(f"No se abrió otra vez el chat con {numero}")
+    return bool(alias) and alias.casefold() in {v.casefold() for v in vistos}
 
 
 def _es_chat_cifrado(url: str) -> bool:
@@ -186,21 +335,30 @@ def _es_chat_cifrado(url: str) -> bool:
 
 def _recordar_cifrado(ctx: Contexto, numero: str) -> None:
     if _es_chat_cifrado(ctx.pagina.url):
-        _CIFRADOS[numero] = ctx.pagina.url
+        _leer_recuerdos()
+        if _CIFRADOS.get(numero) != ctx.pagina.url:
+            _CIFRADOS[numero] = ctx.pagina.url
+            _guardar_recuerdos()
+
+
+def _olvidar_cifrado(numero: str) -> None:
+    if _CIFRADOS.pop(numero, None) is not None:
+        _guardar_recuerdos()
 
 
 def _abrir_recordado(ctx: Contexto, numero: str, alias: str) -> bool:
     """Abre el chat cifrado recordado de esa persona y confirma que es el suyo. False si no hay o ya no vale."""
+    _leer_recuerdos()
     donde = _CIFRADOS.get(numero)
     if not donde:
         return False
     try:
-        return _reabrir_cifrado(ctx, donde, numero, alias)
+        return _reabrir_cifrado(ctx, donde, numero, alias, confiar=True)
     except AvisoFacebook:
         raise
     except Exception as e:  # noqa: BLE001 — ya no es suyo o no carga: se olvida y se va por el camino de siempre
         log.warning("El chat cifrado recordado de %s ya no vale (%s): se abre por su número", numero, e)
-        _CIFRADOS.pop(numero, None)
+        _olvidar_cifrado(numero)
         return False
 
 
@@ -214,13 +372,14 @@ def abrir(ctx: Contexto, numero: str, aceptar: bool = False, alias: str = "") ->
     if not _cargado(ctx):
         ctx.revisar()
         raise ctx.error(f"No se abrió el chat con {numero}")
-    if not (_ruta_es_de(ctx, numero) and _cabecera_es_de(ctx, numero, alias)):
-        ctx.pagina.wait_for_timeout(1_500)  # la cabecera puede tardar en rellenarse
-        ctx.revisar()
-        if not (_ruta_es_de(ctx, numero) and _cabecera_es_de(ctx, numero, alias)):
-            raise ctx.error(f"No se pudo confirmar que el chat abierto es el de {numero}", ChatSinConfirmar)
+    if not _es_suyo(ctx, numero, alias):
+        raise ctx.error(f"No se pudo confirmar que el chat abierto es el de {numero}", ChatSinConfirmar)
     nombre = _nombre_cabecera(ctx, numero, alias)  # el de SU chat, ya confirmado por su número
     if _pasar_al_cifrado(ctx, numero):
+        if not (_es_chat_cifrado(ctx.pagina.url) or _es_mensaje_nuevo(ctx)):
+            # §41: «Continue» no llevó a ninguna parte (sigue el chat viejo): plan B por su perfil → «Message».
+            if not _por_el_perfil(ctx, numero):
+                raise ctx.error(f"«Continue» no lleva al chat cifrado de {numero} y su perfil tampoco")
         # Otra página: se vuelve a confirmar que es su chat antes de escribir nada.
         if not _cargado(ctx):
             ctx.revisar()
@@ -234,11 +393,8 @@ def abrir(ctx: Contexto, numero: str, aceptar: bool = False, alias: str = "") ->
                 ctx.revisar()
                 if not _nuevo_es_de(ctx, nombre):
                     raise ctx.error(f"No se pudo confirmar que el mensaje nuevo es para {numero}", ChatSinConfirmar)
-        elif not (_ruta_es_de(ctx, numero) and _cabecera_es_de(ctx, numero, alias)):
-            ctx.pagina.wait_for_timeout(1_500)
-            ctx.revisar()
-            if not (_ruta_es_de(ctx, numero) and _cabecera_es_de(ctx, numero, alias)):
-                raise ctx.error(f"No se pudo confirmar que el chat cifrado es el de {numero}", ChatSinConfirmar)
+        elif not _es_suyo(ctx, numero, alias, confiar=True):  # §41: se llegó desde su chat confirmado
+            raise ctx.error(f"No se pudo confirmar que el chat cifrado es el de {numero}", ChatSinConfirmar)
     _recordar_cifrado(ctx, numero)  # §34: solo si ya está confirmado que es suyo
     return _estado(ctx, numero, aceptar)
 
@@ -249,9 +405,7 @@ _NOMBRES_DESTINATARIOS = """els => els.map(e => e.innerText || e.textContent || 
 
 def _nombre_cabecera(ctx: Contexto, numero: str, alias: str = "") -> str:
     """Nombre que enseña la cabecera junto al enlace a SU perfil ("" si no lo hay o hay más de uno)."""
-    patrones = [re.compile(RE_ENLACE_NUMERO.format(numero=re.escape(numero)))]
-    if alias:
-        patrones.append(re.compile(RE_ENLACE_ALIAS.format(alias=re.escape(alias)), re.IGNORECASE))
+    patrones = _patrones(numero, alias)
     try:
         pares = ctx.loc(sel("chat_cabecera_enlace")).evaluate_all(_NOMBRES_ENLACES)
     except Exception:  # noqa: BLE001
@@ -288,7 +442,8 @@ def _pasar_al_cifrado(ctx: Contexto, numero: str) -> bool:
     while True:
         if editor.count() and editor.first.is_visible():
             return False
-        if boton.count() == 1 and boton.first.is_visible():
+        # §41: Facebook puede pintar «Continue» dos veces (uno oculto): vale el primero que se ve.
+        if _primero_visible(boton) is not None:
             break
         if (any(f in _texto_principal(ctx) for f in CHAT_CERRADO) or _boton_aceptar(ctx).count()
                 or time.monotonic() >= fin):
@@ -300,7 +455,10 @@ def _pasar_al_cifrado(ctx: Contexto, numero: str) -> bool:
     fin = time.monotonic() + ctx.elemento_ms / 1000
     while True:
         try:
-            boton.first.click(timeout=3_000)
+            visible = _primero_visible(boton)
+            if visible is None:
+                raise ErrorPantalla("«Continue» ya no se ve")
+            visible.click(timeout=3_000)
             break
         except AvisoFacebook:
             raise
@@ -315,6 +473,46 @@ def _pasar_al_cifrado(ctx: Contexto, numero: str) -> bool:
     except Exception:  # noqa: BLE001 — si no cambia, lo dirá la comprobación de después
         ctx.revisar()
     return True
+
+
+def _primero_visible(loc):
+    """El primer elemento visible del localizador, o None."""
+    try:
+        cuantos = loc.count()
+    except Exception:  # noqa: BLE001
+        return None
+    for i in range(cuantos):
+        try:
+            if loc.nth(i).is_visible():
+                return loc.nth(i)
+        except Exception:  # noqa: BLE001 — se soltó del DOM: se mira el siguiente
+            continue
+    return None
+
+
+def _por_el_perfil(ctx: Contexto, numero: str) -> bool:
+    """§41, plan B: abre el perfil de la persona por su número y pulsa «Message». True si lleva a su chat cifrado o a
+    «New message» (la confirmación la hace `abrir`, como tras «Continue»). Nunca escribe nada."""
+    log.info("«Continue» del chat de %s no lleva a ninguna parte: se prueba por su perfil", numero)
+    ctx.ir(url_perfil(numero))
+    boton = ctx.loc(sel("perfil_mensaje"))
+    if not ctx.aparece(boton, ctx.elemento_ms):
+        return False
+    visible = _primero_visible(boton)
+    if visible is None:
+        return False
+    antes = ctx.pagina.url
+    try:
+        visible.click(timeout=3_000)
+        ctx.pagina.wait_for_url(lambda u: u != antes and "/messages/" in u, timeout=ctx.carga_ms)
+    except AvisoFacebook:
+        raise
+    except Exception as e:  # noqa: BLE001 — p. ej. abre una ventanita de chat sin cambiar de dirección
+        log.warning("El botón «Message» del perfil de %s no llevó a su chat: %s", numero, e)
+        ctx.revisar()
+        return False
+    ctx.revisar()
+    return _es_chat_cifrado(ctx.pagina.url) or _es_mensaje_nuevo(ctx)
 
 
 def _numero_de_enlace(href: str) -> str | None:
@@ -519,17 +717,32 @@ def enviar(ctx: Contexto, numero: str, texto: str, marca: str = "", alias: str =
         return Envio("no_confirmado", detalle="el mensaje no apareció en el chat tras pulsar Intro")
     if _por_aviso(ctx, numero, mensajes[i]) == "cerrado":
         return Envio("cerrado")
-    return _guardado(ctx, numero, prefijo, antes, alias, donde=ctx.pagina.url)
+    # §41: se ve en SU chat (confirmado en `abrir`, o el cifrado al que llevó «New message to <nombre>»): se recuerda
+    # (en disco) y, si volver a abrirlo falla, vale lo visto.
+    _recordar_cifrado(ctx, numero)
+    visto = Envio("enviado", firmas(numero, mensajes)[i], detalle="visto en el chat tras pulsar Intro")
+    return _guardado(ctx, numero, prefijo, antes, alias, donde=ctx.pagina.url, visto=visto)
 
 
-def _guardado(ctx: Contexto, numero: str, prefijo: str, antes: int, alias: str = "", donde: str = "") -> Envio:
+def _guardado(ctx: Contexto, numero: str, prefijo: str, antes: int, alias: str = "", donde: str = "",
+              visto: Envio | None = None) -> Envio:
     """§3.3 paso 9: un momento para que Facebook lo guarde, se abre el chat DESDE CERO y se busca otra vez.
     Si se escribió en un chat cifrado (`donde`), se vuelve a abrir ESE chat: /messages/t/<n> puede seguir abriendo
-    el chat viejo, y su «Continue» ya no lleva al cifrado (Jose Carrillo, 14 dic)."""
+    el chat viejo, y su «Continue» ya no lleva al cifrado (Jose Carrillo, 14 dic).
+    §41: si lo que falla es volver a abrirlo (no carga, no se puede confirmar), vale `visto` (el mensaje se vio en su
+    chat tras pulsar Intro). Si se abre y el mensaje NO está, sigue siendo `no_confirmado`."""
     ctx.pagina.wait_for_timeout(ctx.asentar_ms)
     ctx.revisar()
-    if not _reabrir_cifrado(ctx, donde, numero, alias):
-        abrir(ctx, numero, alias=alias)  # §34: primero su chat cifrado recordado, si lo hay  # recarga de verdad: lo que salga ahora viene de Facebook, no de la pantalla
+    try:
+        if not _reabrir_cifrado(ctx, donde, numero, alias, confiar=True):
+            abrir(ctx, numero, alias=alias)  # §34: primero su chat cifrado recordado, si lo hay
+    except AvisoFacebook:
+        raise
+    except Exception as e:  # noqa: BLE001
+        if visto is None:
+            raise
+        log.warning("El mensaje a %s se vio en su chat, pero no se pudo volver a abrir (%s): vale lo visto", numero, e)
+        return visto
     mensajes, i = _buscar_nuevo(ctx, prefijo, antes, ctx.verificar_ms)
     if i is None:
         log.warning("El mensaje a %s salió en pantalla pero no está al volver a abrir el chat", numero)
@@ -539,22 +752,26 @@ def _guardado(ctx: Contexto, numero: str, prefijo: str, antes: int, alias: str =
     return Envio("enviado", firmas(numero, mensajes)[i])
 
 
-def _reabrir_cifrado(ctx: Contexto, donde: str, numero: str, alias: str = "") -> bool:
+def _reabrir_cifrado(ctx: Contexto, donde: str, numero: str, alias: str = "", confiar: bool = False) -> bool:
     """Vuelve a abrir desde cero el chat cifrado `donde` (/messages/e2ee/t/<hilo>) y confirma que es de esa persona
-    (por la cabecera, como en `abrir`). False si `donde` no es un chat cifrado; ChatSinConfirmar si no es el suyo."""
-    ruta = urlparse(donde or "").path
-    if not (es_de_facebook(donde) and "/e2ee/" in ruta and RE_RUTA_CHAT.search(ruta)):
+    (por la cabecera, como en `abrir`). False si `donde` no es un chat cifrado; ChatSinConfirmar si no es el suyo.
+    `confiar` (§41): `donde` es un chat suyo ya confirmado (recordado o donde se le acaba de escribir): vale también
+    una cabecera sin enlaces a otro perfil, si Facebook no lleva a otro chat."""
+    if not _es_chat_cifrado(donde):
         return False
     ctx.ir(donde)
     if not _cargado(ctx):
         ctx.revisar()
         raise ctx.error(f"No se abrió otra vez el chat cifrado con {numero}")
-    if not (_ruta_es_de(ctx, numero) and _cabecera_es_de(ctx, numero, alias)):
-        ctx.pagina.wait_for_timeout(1_500)
-        ctx.revisar()
-        if not (_ruta_es_de(ctx, numero) and _cabecera_es_de(ctx, numero, alias)):
-            raise ctx.error(f"No se pudo confirmar que el chat cifrado es el de {numero}", ChatSinConfirmar)
-    _CIFRADOS[numero] = donde
+    hilo = RE_RUTA_CHAT.search(urlparse(donde).path).group(1)
+    actual = RE_RUTA_CHAT.search(urlparse(ctx.pagina.url or "").path)
+    mismo = bool(actual and actual.group(1) == hilo and _es_chat_cifrado(ctx.pagina.url))
+    if not _es_suyo(ctx, numero, alias, confiar=confiar and mismo):
+        raise ctx.error(f"No se pudo confirmar que el chat cifrado es el de {numero}", ChatSinConfirmar)
+    _leer_recuerdos()
+    if _CIFRADOS.get(numero) != donde:
+        _CIFRADOS[numero] = donde
+        _guardar_recuerdos()
     return True
 
 

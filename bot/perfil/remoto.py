@@ -107,12 +107,21 @@ class PerfilRemoto:
         return m.group(1), m.group(2), fila
 
     @staticmethod
-    def _destino(persona: str | None) -> dict:
-        if m := RE_PERSONA.fullmatch(persona or ""):
-            return {"numero": m.group(1)}
-        if m := RE_ALIAS.fullmatch(persona or ""):
-            return {"alias": m.group(1)}
-        raise ErrorRed(f"persona del perfil no válida: {persona!r}", quiza_enviado=False)
+    def _destino(*personas: str | None) -> dict:
+        """A quién va el DM. CONTRATOS §41: el número Y el alias cuando se conocen los dos (`perfil:<número>`,
+        `perfil:u:<alias>`; vale el primero de cada clase). Con los dos, el agente confirma su chat también por una
+        cabecera que enlaza al alias. Con solo el alias, el agente busca el número; con solo el número, el agente
+        aprende el alias de su perfil si la cabecera del chat solo enlaza al alias (chat.py)."""
+        destino: dict = {}
+        for persona in personas:
+            if m := RE_PERSONA.fullmatch(persona or ""):
+                destino.setdefault("numero", m.group(1))
+            elif m := RE_ALIAS.fullmatch(persona or ""):
+                destino.setdefault("alias", m.group(1))
+        if not destino:
+            raise ErrorRed(f"persona del perfil no válida: {personas[0] if personas else None!r}",
+                           quiza_enviado=False)
+        return destino
 
     @staticmethod
     def _url(enlace: str | None) -> dict:

@@ -24,6 +24,7 @@ import hashlib
 import hmac
 import io
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -125,6 +126,7 @@ NOMBRES_MODO = {
     "sin_internet_pc": "La computadora no tiene internet",
     "computadora_con_problemas": "La computadora no puede trabajar",  # §15, punto 3
     "ventana_sesion_abierta": "Ventana de inicio de sesión abierta",
+    "sin_trabajar": "Lleva 1 hora sin trabajar",  # §39: solo lo pone el panel
 }
 # Selector de canal del panel (P5): cookie del navegador, no de la sesión. Sin cookie o con un valor raro, la Página.
 COOKIE_CANAL = "panel_canal"
@@ -173,10 +175,37 @@ FECHA_TEXTOS_LEGALES = "30 de noviembre de 2026"
 # El bot apunta su latido al empezar cada vuelta (nunca espera más de 60 s entre vueltas, pero una vuelta
 # atendiendo a alguien puede tardar minutos). Más de 10 min sin latido = el bot no está funcionando.
 MIN_SIN_SENAL = 10
+# §39 (decisión del usuario, 15 dic): el perfil dice «Trabajando» pero lleva este rato sin leer comentarios ni mandar
+# mensajes → alarma en rojo. Cuenta desde que volvió a «Trabajando» (descanso, pausa, computadora…).
+SIN_TRABAJAR = timedelta(hours=1)
+# Eventos con los que el perfil vuelve a «Trabajando» (bucle._modo, freno del perfil, Reanudar, Encender).
+_VUELTA_A_ACTIVO = ("SELECT MAX(creado_en) FROM eventos WHERE plataforma = ? AND (tipo IN ('reanudar', "
+                    "'reintento_meta', 'encendido') OR (tipo = 'perfil_estado' AND detalle LIKE '%→ activo'))")
 
 
 def ahora() -> datetime:
     return datetime.now(UTC)
+
+
+def sin_trabajar(conn: sqlite3.Connection, momento: datetime) -> bool:
+    """§39: el perfil lleva más de 1 h en «Trabajando» sin una lectura de comentarios buena ni un mensaje enviado."""
+    desde = momento - SIN_TRABAJAR
+    vuelta = conn.execute(_VUELTA_A_ACTIVO, (PERFIL.plataforma,)).fetchone()[0]
+    if vuelta and _fecha(vuelta) > desde:
+        return False  # aún no ha tenido su hora para trabajar
+    if conn.execute("SELECT 1 FROM acciones WHERE plataforma = ? AND tipo IN ('dm', 'chat') "
+                    "AND resultado IN ('ok', 'simulado') AND hecho_en > ? LIMIT 1",
+                    (PERFIL.plataforma, iso(desde))).fetchone():
+        return False
+    for (resultado,) in conn.execute("SELECT resultado FROM trabajos_perfil WHERE tipo = 'leer_comentarios' "
+                                     "AND estado = 'hecho' AND terminado_en > ?", (iso(desde),)):
+        try:
+            r = json.loads(resultado or "{}")
+        except ValueError:
+            continue
+        if r.get("ok") is True and "error" not in r:
+            return False
+    return True
 
 
 def _firma(clave_sesion: str, uid: int, resumen: str, expira: int) -> str:
@@ -556,6 +585,8 @@ def crear_app() -> FastAPI:
             sin_senal = False
             if modo_bot in ("activo", "falta_configurar"):
                 modo_bot = "sin_computadora"
+        if modo_bot == "activo" and canal is PERFIL and sin_trabajar(conn, ahora()):
+            modo_bot = "sin_trabajar"  # §39
         cabecera = {"modo_bot": modo_bot, "pausado_bot": config.leer(conn, clave_canal(canal, "orden_pausa")),
                     "sin_senal_bot": sin_senal, "usuario": getattr(request.state, "usuario", None),
                     "canal": canal.nombre, "ruta_actual": request.url.path}
@@ -1044,6 +1075,8 @@ def crear_app() -> FastAPI:
             datos["estado"]["modo"] = "descansando"
         if sin_computadora(canal) and datos["estado"]["modo"] in ("activo", "falta_configurar"):
             datos["estado"]["modo"] = "sin_computadora"
+        if datos["estado"]["modo"] == "activo" and canal is PERFIL and sin_trabajar(conn, ahora()):
+            datos["estado"]["modo"] = "sin_trabajar"  # §39
         return pagina(request, "inicio.html", conn, falta_correo=not alertas.correo_configurado(), pasos=pasos,
                       pasos_pendientes=pendientes, aviso_tope=request.query_params.get("tope"),
                       cfg_desborde=config.leer(conn, clave_canal(canal, "desborde")), **datos)

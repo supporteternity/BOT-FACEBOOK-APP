@@ -330,6 +330,7 @@ def test_reanudar_la_pagina_no_toca_el_perfil(dueno, conn):
     ("computadora_desconectada", "La computadora no da señales"),
     ("actualizar_computadora", "Hay que actualizar la computadora"),
     ("sin_internet_pc", "La computadora no tiene internet"),
+    ("sin_trabajar", "Lleva 1 hora sin trabajar"),  # §39
 ])
 def test_cabecera_e_inicio_con_el_estado_del_perfil(dueno, conn, valor, texto):
     vincular()

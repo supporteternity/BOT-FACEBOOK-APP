@@ -72,6 +72,19 @@ class Persona:
     # Capturas del 13 dic (23:01, bandeja): el chat cifrado tarda en cargar. Mientras, la lista de mensajes solo
     # enseña «Loading...» (data-visualcompletion="loading-state") y la cabecera aún no enlaza a su perfil.
     cargando_ms: int = 0
+    # CONTRATOS §41. `continue_doble`: Facebook pinta «Continue» dos veces (el primero, oculto). `cabecera`: cómo
+    # enlaza la cabecera a su perfil: None (por número, o alias con `cabecera_alias`) | "people" (/people/<x>/<n>/) |
+    # "alias" (solo /<alias>/). `cabecera_cifrado_sin_enlace`: en su chat CIFRADO la cabecera no enlaza a nadie
+    # (Alfredo Vasquez, 15 dic); `sin_enlace_tras_enviar`: lo mismo, pero solo desde que tiene un mensaje nuestro.
+    # `perfil_con_alias`: profile.php?id=<n> lleva a facebook.com/<alias>. `continue_muerto`: «Continue» nunca lleva
+    # a ningún sitio (su perfil → «Message», sí). `roto_tras_enviar`: tras nuestro mensaje, su chat ya no carga.
+    continue_doble: bool = False
+    cabecera: str | None = None
+    cabecera_cifrado_sin_enlace: bool = False
+    sin_enlace_tras_enviar: bool = False
+    perfil_con_alias: bool = False
+    continue_muerto: bool = False
+    roto_tras_enviar: bool = False
 
 
 @dataclass
@@ -205,6 +218,9 @@ class FalsoFacebook:
         if self.alias_cuenta and u.path.rstrip("/") == "/profile.php" and q.get("id") == [self.cuenta] \
                 and "sk" not in q and not self.alias_sin_redirigir:
             return f"{BASE}/{self.alias_cuenta}"
+        p = self.personas.get((q.get("id") or [""])[0]) if u.path.rstrip("/") == "/profile.php" else None
+        if p is not None and p.perfil_con_alias and p.alias:
+            return f"{BASE}/{p.alias}"
         return None
 
     def html_de(self, url: str) -> str:
@@ -222,7 +238,8 @@ class FalsoFacebook:
             por_hilo = next((p.numero for p in self.personas.values() if p.hilo == m.group(2)), None)
             numero = por_hilo or m.group(2)
             p = self.personas.get(numero)
-            return self._chat(numero, viejo=bool(p and p.antes_del_cifrado and not m.group(1)))
+            return self._chat(numero, viejo=bool(p and p.antes_del_cifrado and not m.group(1)),
+                              cifrado=bool(m.group(1)))
         if camino == "/messages/new":
             return self._chat(q.get("para", ""), nuevo=True)
         if camino in ("/messages", "/messages/t"):
@@ -392,18 +409,25 @@ async function gql(op, vars) {
     def _bandeja(self, solicitudes: bool) -> str:
         return self._pagina(self._lista_chats(solicitudes) + '<div role="main"><p>Selecciona un chat</p></div>')
 
-    def _chat(self, numero: str, viejo: bool = False, nuevo: bool = False) -> str:
+    def _chat(self, numero: str, viejo: bool = False, nuevo: bool = False, cifrado: bool = False) -> str:
         p = self.personas.get(numero)
         if p is None:
             p = Persona(numero, "Usuario de Facebook", modo="cerrados")
+        if p.roto_tras_enviar and any(m.propio for m in p.historial):  # §41: el chat ya no carga
+            return self._pagina('<div role="main"><p>Algo salió mal.</p></div>')
         # Como el real (calibración 11 dic): la cabecera va dentro de main (no hay role=banner en el chat) y enlaza
         # al perfil con una dirección relativa «/<número>/»; un grupo no enlaza a nadie.
         if p.grupo:
             cabecera = f'<span>{escape(p.nombre)}</span>'
         else:
             n = p.otra if p.modo == "chat_de_otra" else p.numero
-            href = f"/{p.alias}/" if p.cabecera_alias and p.alias else f"/{n}/"
+            href = f"/{p.alias}/" if (p.cabecera_alias or p.cabecera == "alias") and p.alias else f"/{n}/"
+            if p.cabecera == "people":
+                href = f"/people/{p.nombre.replace(' ', '-')}/{n}/"
             cabecera = f'<a href="{href}" role="link">{escape(p.nombre)}</a>'
+            if cifrado and (p.cabecera_cifrado_sin_enlace
+                            or (p.sin_enlace_tras_enviar and any(m.propio for m in p.historial))):
+                cabecera = f'<span>{escape(p.nombre)}</span>'
         if nuevo:  # «New message»: el nombre en «To:», sin enlace a su perfil
             visto = escape(p.nombre_en_nuevo or p.nombre)
             cabecera = (f'<span>To:</span><span aria-label="Selected values" role="list"><div role="listitem">'
@@ -414,12 +438,14 @@ async function gql(op, vars) {
             oculto = ' style="display:none" id="continuar"' if p.continue_tarde_ms else ""
             destino = f"{BASE}/messages/new/?para={p.numero}" if p.nuevo_mensaje else f"{BASE}/messages/e2ee/t/{p.hilo}/"
             p.continues += 1
-            if (p.continue_una_vez and p.continues > 1) or p.nuevo_hecho:
+            if (p.continue_una_vez and p.continues > 1) or p.nuevo_hecho or p.continue_muerto:
                 destino = f"{BASE}/messages/t/{p.numero}/"
+            boton = (f'<div aria-label="Continue" role="button" tabindex="0" onclick="location.href=\'{destino}\'">'
+                     f'<span dir="auto"><span>Continue</span></span></div>')
+            if p.continue_doble:  # §41: dos «Continue»; el primero, oculto
+                boton = f'<div style="display:none">{boton}</div>{boton}'
             abajo = (f'<div><span dir="auto">These messages were sent before this chat was secured with end-to-end '
-                     f'encryption. You can\'t reply, react or forward.</span><div{oculto}><div aria-label="Continue" '
-                     f'role="button" tabindex="0" onclick="location.href=\'{destino}\'">'
-                     f'<span dir="auto"><span>Continue</span></span></div></div></div>')
+                     f'encryption. You can\'t reply, react or forward.</span><div{oculto}>{boton}</div></div>')
             if p.continue_tarde_ms:
                 abajo += (f"<script>setTimeout(() => {{ document.getElementById('continuar').style.display = ''; }}, "
                           f"{p.continue_tarde_ms});</script>")
@@ -495,8 +521,18 @@ if (sol) {
         if p is None:
             return self._pagina('<div role="main"><h2>Este contenido no está disponible en este momento</h2></div>')
         datos = json.dumps({"props": {"userID": p.numero, "viewerID": self.cuenta}})
+        # §41: el botón «Message» del perfil lleva a su chat cifrado (o a «New message» si aún no lo hay).
+        if p.hilo and (p.nuevo_hecho or not p.nuevo_mensaje):
+            destino = f"{BASE}/messages/e2ee/t/{p.hilo}/"
+        elif p.nuevo_mensaje:
+            destino = f"{BASE}/messages/new/?para={p.numero}"
+        else:
+            destino = f"{BASE}/messages/t/{p.numero}/"
+        boton = (f'<div role="button" aria-label="Message" tabindex="0" onclick="location.href=\'{destino}\'">'
+                 '<span>Message</span></div>')
         return self._pagina(f'<script type="application/json">{datos}</script><div role="main"><h1>'
-                            f'{escape(p.nombre)}</h1><a href="{BASE}/messages/t/{p.numero}">Enviar mensaje</a></div>')
+                            f'{escape(p.nombre)}</h1><a href="{BASE}/messages/t/{p.numero}">Enviar mensaje</a>{boton}'
+                            '</div>')
 
     def _biografia(self, reels: bool) -> str:
         pubs = [p for p in self.publicaciones.values() if p.reel == reels]

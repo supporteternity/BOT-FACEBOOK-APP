@@ -129,9 +129,9 @@ def test_dm_en_el_aire_nunca_se_reenvia_y_pide_atencion(base):
     canal = CanalFalso().poner("enviar_dm_comentario", ErrorRed("se cortó", quiza_enviado=True))
     canal.poner("dm_ya_enviado", None)  # no se sabe si está en el chat
     uno(base, canal, cid, AHORA)
-    assert uno(base, canal, cid, AHORA + MINUTO) == "fallido"
+    assert uno(base, canal, cid, AHORA + MINUTO) == "completado_error"  # §41: respuesta de error, nunca otro DM
     assert len(canal.de("enviar_dm_comentario")) == 1  # nunca un segundo envío
-    assert canal.publicados == [] and fila(base, cid)["motivo"] == "dm_incierto"
+    assert len(canal.publicados) == 1 and fila(base, cid)["dm_texto_id"] is not None
     assert base.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'atencion' AND plataforma = 'facebook_perfil'"
                         ).fetchone()[0] == 1
     assert procesar.avisar_atencion(base, AHORA + 2 * MINUTO, PERFIL) is True

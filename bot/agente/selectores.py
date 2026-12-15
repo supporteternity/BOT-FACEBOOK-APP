@@ -85,9 +85,11 @@ def url_comentario(url_post: str, comentario_id: str) -> str:
 
 # Rutas de chat: /messages/t/<n> o /messages/e2ee/t/<n>.
 RE_RUTA_CHAT = re.compile(r"/messages/(?:e2ee/)?t/(\d+)/?$")
-# Un enlace al PERFIL de una persona por su número (profile.php?id=<n> o facebook.com/<n>). Un enlace a un chat
-# (/messages/t/<n>) no cuenta: así un grupo nunca pasa por el chat de una persona.
-RE_ENLACE_NUMERO = r"(?:profile\.php\?(?:[^#]*&)?id={numero}(?:[&#]|$)|facebook\.com/{numero}/?(?:[?#]|$))"
+# Un enlace al PERFIL de una persona por su número (profile.php?id=<n>, facebook.com/<n> o, CONTRATOS §41,
+# facebook.com/people/<nombre>/<n>). Un enlace a un chat (/messages/t/<n>) no cuenta: así un grupo nunca pasa por el
+# chat de una persona.
+RE_ENLACE_NUMERO = (r"(?:profile\.php\?(?:[^#]*&)?id={numero}(?:[&#]|$)|facebook\.com/{numero}/?(?:[?#]|$)"
+                    r"|facebook\.com/people/[^/?#]+/{numero}/?(?:[?#]|$))")
 # Lo mismo con un alias (facebook.com/<alias>), para perfiles con nombre de usuario propio.
 RE_ENLACE_ALIAS = r"facebook\.com/{alias}/?(?:[?#]|$)"
 # Ids de publicaciones en enlaces (biografía, notificaciones): /posts/<id>, /reel/<id>, /videos/<id>, story_fbid=<id>.
@@ -147,6 +149,12 @@ _def("chat_continuar_cifrado", '[role="main"] [role="button"][aria-label="Contin
 _def("chat_nuevo_destinatario", '[role="main"] [aria-label="Selected values"] [role="listitem"], '
      '[role="main"] [aria-label="Valores seleccionados"] [role="listitem"]', "chat", CONFIRMADO,
      nota="«Selected values» confirmado en inglés; «Valores seleccionados» sin ver")
+# CONTRATOS §41 (plan B): si «Continue» no lleva a ninguna parte, se abre el perfil de la persona y se pulsa su botón
+# «Message» / «Enviar mensaje». POR_CALIBRAR: en el Facebook real puede abrir una ventanita de chat sin cambiar de
+# dirección; entonces el plan B no sirve y el chat se da por no confirmado, como antes.
+_def("perfil_mensaje", '[role="main"] [role="button"][aria-label="Message"], [role="main"] [role="button"]'
+     '[aria-label="Enviar mensaje"], [role="main"] [role="button"][aria-label="Mensaje"]', "biografia",
+     nota="sale en el perfil de OTRA persona (en la biografía propia, no): calibrar con el perfil de alguien")
 _def("chat_aceptar_solicitud", '[role="main"] [role="button"]', "chat", nota=f"solo con texto exacto {r'Aceptar|Accept'}")
 
 # Bandeja (§3.5)

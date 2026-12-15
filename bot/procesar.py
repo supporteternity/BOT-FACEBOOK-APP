@@ -35,6 +35,10 @@ Canales (CONTRATOS §8; DISENO-PERFIL.md §2.2–2.3): las funciones públicas r
 hace lo mismo que antes). Cada canal solo ve sus filas (`plataforma`), su fila de `estado_bot`, sus ajustes y sus
 eventos. En el perfil (`reintento_dm_seguro = False`) un DM «en el aire» nunca se reenvía: se mira en el chat con
 `dm_ya_enviado`. Una `ParadaCanal` se apunta como un error de red y se vuelve a lanzar: corta el lote al momento.
+CONTRATOS §41 (decisión del usuario, 15 dic: «tiene que enviarse el mensaje sí o sí para darse por enviado; si no se
+manda, coméntale en la publicación»): en el perfil, un DM que no se pudo confirmar en el chat tampoco se repite, pero
+ya no se queda sin nada público: va por `respuesta_error` → `completado_error` (con `dm_texto_id` puesto, así la
+persona cuenta como atendida en esa publicación y nunca recibe un segundo DM) y aviso de atención.
 """
 
 from __future__ import annotations
@@ -84,6 +88,7 @@ EN_COLA = ("pendiente", "reintentar", "dm_enviado")
 FINALES = ("completado", "completado_alt", "completado_desborde", "completado_error", "saltado", "simulado",
            "fallido")
 DM_INCIERTO = "dm_incierto"
+CODIGO_DM_SIN_CONFIRMAR = "perfil/dm_sin_confirmar"  # §41: el DM pudo salir y no se confirmó en el chat
 PENDIENTE_ALT = "pendiente_alt"
 PUBLICA_INCIERTA = "publica_incierta"  # la respuesta pública quedó en el aire: antes de repetirla se comprueba
 ALT_INCIERTA = "alt_incierta"  # lo mismo con respuesta_alt
@@ -665,6 +670,16 @@ def _reintento(conn: sqlite3.Connection, cid: str, e: BaseException, ahora: date
     comun = {"codigo_error": _codigo(e), "ultimo_error": _detalle(e)}
     if canal.sigue_solo and fase == "dm":
         if intentos >= INTENTOS_DM_SEGUIDOS:
+            if motivo == DM_INCIERTO and not canal.reintento_dm_seguro:
+                # §41 (perfil): no se pudo comprobar en el chat si el DM llegó. Nunca se repite; respuesta de error
+                # en su comentario. `dm_texto_id` deja a la persona como atendida en esta publicación.
+                _cambiar(conn, cid, ahora, estado="reintentar", listo_desde=None, motivo=PENDIENTE_ERROR, intentos=0,
+                         dm_texto_id=c["dm_texto_id"] or _texto_dm_cualquiera(conn), **comun)
+                _evento(conn, "error", f"{cid}: no se pudo comprobar si el DM llegó tras {intentos} intentos: no se "
+                                       "repite; respuesta de error en su comentario", ahora, canal)
+                _atencion(conn, cid, c["nombre"], "no se sabe si le llegó el mensaje privado (no se pudo mirar en el "
+                          "chat); se le responde en su comentario", ahora, canal)
+                return "reintentar"
             if motivo == DM_INCIERTO:
                 _cambiar(conn, cid, ahora, estado="fallido", listo_desde=None, motivo=DM_INCIERTO, **comun)
                 _evento(conn, "error", f"{cid}: no se sabe si el DM llegó tras {intentos} intentos: no se publica "
@@ -909,7 +924,7 @@ def _dm(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, texto_id: int, t
         return _estado(conn, cid)
     if previo_incierto and not canal.reintento_dm_seguro:
         # Perfil: nadie impide un segundo DM al mismo comentario. Nunca se reenvía: se mira en el chat.
-        return _comprobar_dm(conn, graph, c, ahora, rng, cfg, canal)
+        return _comprobar_dm(conn, graph, c, ahora, rng, cfg, canal, texto_id)
     inicio = _ahora_mono()
     try:
         respuesta = graph.enviar_dm_comentario(cid, texto)
@@ -922,10 +937,12 @@ def _dm(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, texto_id: int, t
 
 
 def _comprobar_dm(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: datetime, rng: random.Random,
-                  cfg: dict, canal: Canal) -> str:
+                  cfg: dict, canal: Canal, texto_id: int | None = None) -> str:
     """Perfil, DM «en el aire» (DISENO-PERFIL.md §3.3): `dm_ya_enviado` mira en el chat si el mensaje está.
     - True → `dm_enviado` y la respuesta pública (I2: el DM está confirmado).
-    - False o None (no se sabe) → `fallido` con `dm_incierto`, sin nada público; la persona cuenta como atendida (I1).
+    - False o None (no se sabe) → §41: nunca se repite el DM; respuesta pública `respuesta_error` («escríbeme por
+      mensaje directo») → `completado_error`, con `dm_texto_id` puesto (la persona cuenta como atendida, I1) y aviso
+      de atención. Antes quedaba `fallido/dm_incierto` sin nada público.
     - Si la comprobación falla, se reintenta la comprobación (la marca se queda); nunca el envío."""
     cid = c["id"]
     inicio = _ahora_mono()
@@ -941,11 +958,22 @@ def _comprobar_dm(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora:
         log.info("Comentario %s: el DM en el aire sí está en el chat", cid)
         return _dm_hecho(conn, graph, c, None, {}, ahora, _ms(inicio), rng, cfg, canal)
     que = "no está en el chat" if ya is False else "no se pudo saber si está en el chat"
-    _cambiar(conn, cid, ahora, estado="fallido", motivo=DM_INCIERTO, listo_desde=None,
-             ultimo_error=f"DM en el aire: {que}")
-    _evento(conn, "error", f"{cid}: no se sabe si el DM llegó ({que}): no se publica nada", ahora, canal)
-    _atencion(conn, cid, c["nombre"], f"no se sabe si le llegó el mensaje privado ({que})", ahora, canal)
-    return "fallido"
+    # Una sola escritura: la marca de «se le escribió» (`dm_texto_id`) entra a la vez que sale `dm_incierto`.
+    _cambiar(conn, cid, ahora, estado="reintentar", motivo=PENDIENTE_ERROR, intentos=0, listo_desde=None,
+             dm_texto_id=c["dm_texto_id"] or texto_id or _texto_dm_cualquiera(conn),
+             codigo_error=CODIGO_DM_SIN_CONFIRMAR, ultimo_error=f"DM sin confirmar: {que}")
+    _evento(conn, "error", f"{cid}: no se pudo confirmar el DM ({que}): no se repite; respuesta de error en su "
+                           "comentario", ahora, canal)
+    _atencion(conn, cid, c["nombre"], f"no se sabe si le llegó el mensaje privado ({que}); se le responde en su "
+              "comentario", ahora, canal)
+    return _responder(conn, graph, cid, ahora, rng, cfg, clase="error", canal=canal)
+
+
+def _texto_dm_cualquiera(conn: sqlite3.Connection) -> int:
+    """Un id de texto de DM para `dm_texto_id` cuando no se sabe cuál salió (§41: solo marca «se le escribió»).
+    Si no hay ninguno, 0 (vale igual para `reglas.ya_atendido`: lo que cuenta es que no sea NULL)."""
+    fila = conn.execute("SELECT id FROM textos WHERE tipo = 'dm' ORDER BY id LIMIT 1").fetchone()
+    return fila[0] if fila else 0
 
 
 def _dm_hecho(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, texto_id: int | None, respuesta: dict,
@@ -1053,6 +1081,10 @@ def _error_dm(conn: sqlite3.Connection, graph: Graph, cid: str, e: Exception, te
         return _reintento(conn, cid, e, ahora, "dm", claro)
     if not isinstance(e, (GraphError, ErrorRed)):
         _evento(conn, "error", f"{cid}: {_detalle(e)}", ahora, canal)
+    if not canal.reintento_dm_seguro:
+        # §41 (perfil): quizá se le escribió. Queda apuntado qué texto (cuenta como atendida aunque luego vaya por la
+        # respuesta de error); la próxima vez se mira en el chat, nunca se reenvía.
+        _cambiar(conn, cid, ahora, dm_texto_id=texto_id)
     # Timeout, 5xx, 3xx, 200 sin message_id u otro fallo: no se sabe si salió → sigue «en el aire».
     return _reintento(conn, cid, e, ahora, "dm", DM_INCIERTO)
 

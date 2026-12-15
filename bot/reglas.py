@@ -92,7 +92,8 @@ def ya_atendido(conn: sqlite3.Connection, user_id: str | None, post_id: str, sin
     """¿Esa persona ya recibió un DM en esa publicación? `sin`: el comentario que se está mirando (no cuenta).
     También cuenta un comentario con `dm_en` aunque después quedara `fallido` (la pública falló: el DM sí llegó) y uno
     con el DM «en el aire» (`motivo = 'dm_incierto'`): puede que le llegara. Y uno con `dm_texto_id` (se le escribió,
-    aunque saliera un aviso después, CONTRATOS §29). Nunca se arriesga un segundo DM."""
+    aunque saliera un aviso después, CONTRATOS §29; o, en el perfil, su DM quedó sin confirmar y se le contestó con
+    `respuesta_error`: `completado_error` con `dm_texto_id`, CONTRATOS §41). Nunca se arriesga un segundo DM."""
     if not user_id:
         return False
     marcas = ",".join("?" * len(CON_DM))

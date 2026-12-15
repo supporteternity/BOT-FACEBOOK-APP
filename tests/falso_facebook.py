@@ -107,7 +107,8 @@ class Publicacion:
     # Pantallas raras de la auditoría del 14 dic (CONTRATOS §28): sin_caja («Responder» no abre su caja y el foco
     # está en «Escribe un comentario…» de la publicación) | respuesta_suelta (la respuesta sale como comentario de
     # primer nivel) | respuestas_fuera («Ver N respuestas» y las respuestas van FUERA del artículo) | sin_articulo
-    # (los comentarios no llevan role="article"; la lista entera, sí).
+    # (los comentarios no llevan role="article"; la lista entera, sí) | caja_fuera (Facebook real, 14 dic: la caja
+    # de «Responder» sale debajo del artículo, fuera de él, y la publicación tiene su «Escribe un comentario…»).
     rara: str | None = None
 
 
@@ -569,7 +570,13 @@ function articulo(n, padre) {
       if (RARA !== 'respuestas_fuera') a.appendChild(v);
     }
     const caja = document.createElement('div'); caja.className = 'caja';
-    a._resp = resp;
+    a._resp = resp; a._caja = caja;
+    if (RARA === 'caja_fuera') {  // Facebook real (14 dic): la caja de respuesta va DEBAJO del artículo, fuera de él
+      const fuera = document.createElement('div'); fuera.appendChild(a);
+      if (v) { a.appendChild(v); }
+      fuera.appendChild(resp); fuera.appendChild(caja);
+      return fuera;
+    }
     if (RARA === 'respuestas_fuera') {  // el botón y las respuestas, hermanos del artículo (no dentro)
       a.appendChild(caja);
       const fuera = document.createElement('div'); fuera.appendChild(a);
@@ -583,7 +590,7 @@ function articulo(n, padre) {
   return a;
 }
 function responder(a, n, nombre) {
-  const caja = a.querySelector('.caja');
+  const caja = a._caja || a.querySelector('.caja');
   caja.innerHTML = '<div role="textbox" contenteditable="true"></div>';
   const ed = caja.firstChild; ed.setAttribute('aria-label', 'Responder a ' + nombre);
   ed.innerHTML = '<span>' + nombre + '</span>&nbsp;';
@@ -630,7 +637,7 @@ if (filtro) filtro.onclick = () => {
 const OP_LISTA = %(op_lista)s, INICIAL = %(inicial)s, SIN_RECIENTES = %(sin_recientes)s;
 function iniciar() {
 if (RARA === 'sin_articulo') { lista.setAttribute('role', 'article'); lista.setAttribute('aria-label', 'Comentarios'); }
-if (RARA === 'sin_caja') {  // «Escribe un comentario…» de la publicación, con el foco: publica en primer nivel
+if (RARA === 'sin_caja' || RARA === 'caja_fuera') {  // «Escribe un comentario…» de la publicación: primer nivel
   const ed = document.createElement('div'); ed.setAttribute('role', 'textbox'); ed.setAttribute('contenteditable', 'true');
   ed.setAttribute('aria-label', 'Escribe un comentario…'); lista.after(ed); ed.focus();
   ed.addEventListener('keydown', async (e) => {

@@ -422,6 +422,19 @@ def test_respuesta_con_alias_se_confirma_recargando(fb_alias, falso):
     assert falso.publicaciones["6"].comentarios[0].respuestas[0].alias == "salvaje.oficial"
 
 
+def test_un_reel_nuevo_entra_aunque_la_biografia_tenga_muchas_publicaciones(fb, falso):
+    """Registro del cliente (14 dic): ningún reel nuevo entraba desde el 13 dic. Se juntaban la biografía y la
+    pestaña de reels y se cortaba en 30: con 30 enlaces en la biografía, los reels (al final) no entraban nunca.
+    Ahora los reels van primero y cada página tiene su propio tope (CONTRATOS §32)."""
+    for i in range(40):
+        falso.publicaciones[str(500 + i)] = Publicacion(str(500 + i))
+    falso.publicaciones["900"] = Publicacion("900", reel=True)
+    pubs = fb.leer_publicaciones("100", reels=True)
+    ids = [p["id"] for p in pubs]
+    assert "900" in ids and next(p for p in pubs if p["id"] == "900")["tipo"] == "reel"
+    assert len(ids) == len(set(ids))
+
+
 def test_publicacion_borrada_no_disponible(fb):
     with pytest.raises(NoDisponible):
         fb.leer_comentarios(f"{B}/10", set(), completo=False)
@@ -793,6 +806,26 @@ def test_sin_su_caja_de_respuesta_no_escribe_en_la_de_la_publicacion(fb, falso):
     with pytest.raises(ErrorPantalla):
         fb.responder(f"{B}/20", "9910", "Ya te lo mandé, revisa tus mensajes", pulsar)
     assert pulsar.veces == 0 and falso.publicados == []
+
+
+def test_caja_de_respuesta_fuera_del_articulo_se_usa(fb, falso):
+    """Registro del cliente (14 dic, Nan Martinez): en el Facebook real la caja de «Responder» sale DEBAJO del
+    artículo del comentario, fuera de él. Antes: «No apareció el cuadro para responder dentro del comentario» y la
+    respuesta pública no salía nunca. Ahora se usa la caja nueva de SU comentario (y nunca la de la publicación)."""
+    falso.publicaciones["24"] = Publicacion("24", [Comentario("9950", "1950", "Caja Fuera", "Ventas")],
+                                            rara="caja_fuera")
+    estado, nuevo = fb.responder(f"{B}/24", "9950", "Ya te lo mandé, revisa tus mensajes", Pulsar())
+    assert estado == "ok" and nuevo
+    assert [p["padre"] for p in falso.publicados] == ["9950"]
+
+
+def test_caja_fuera_con_varios_comentarios_responde_al_suyo(fb, falso):
+    falso.publicaciones["25"] = Publicacion("25", [Comentario("9961", "1961", "Otra Persona", "Ventas"),
+                                                   Comentario("9960", "1960", "La Buena", "Ventas")],
+                                            rara="caja_fuera")
+    estado, _ = fb.responder(f"{B}/25", "9960", "Ya te lo mandé, revisa tus mensajes", Pulsar())
+    assert estado == "ok"
+    assert [p["padre"] for p in falso.publicados] == ["9960"]
 
 
 def test_respuesta_publicada_como_comentario_suelto_para_el_perfil(fb, falso):

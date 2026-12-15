@@ -138,10 +138,13 @@ def _ids(enlaces: list[dict]) -> list[dict]:
 
 
 def publicaciones(ctx: Contexto, cuenta_id: str, reels: bool = True, maximo: int = 30) -> list[dict]:
-    paginas = [url_perfil(cuenta_id)] + ([url_reels(cuenta_id)] if reels else [])
+    """Ids de la pestaña de reels y de la biografía, `maximo` como mucho de CADA una (CONTRATOS §32). Antes se
+    juntaban y se cortaba en `maximo`, con los reels al final: con la biografía llena, un reel nuevo no entraba."""
+    paginas = ([url_reels(cuenta_id)] if reels else []) + [url_perfil(cuenta_id)]
     todas: list[dict] = []
     vistos: set[str] = set()
     for url in paginas:
+        propias = 0
         ctx.ir(url)
         ctx.aparece(ctx.loc(sel("publicacion_enlace")), ctx.elemento_ms)
         for _ in range(DESPLAZAMIENTOS):
@@ -149,10 +152,13 @@ def publicaciones(ctx: Contexto, cuenta_id: str, reels: bool = True, maximo: int
             ctx.pagina.wait_for_timeout(600)
             ctx.revisar()
         for p in _ids(ctx.pagina.evaluate(_ENLACES_PROPIOS, sel("publicacion_enlace").css)):
+            if propias >= maximo:
+                break
             if p["id"] not in vistos:
                 vistos.add(p["id"])
                 todas.append(p)
-    return todas[:maximo]
+                propias += 1
+    return todas
 
 
 def _antes_de_la_cita(texto: str) -> str:

@@ -499,13 +499,58 @@ def _abrir_comentario(ctx: Contexto, url: str, cid: str):
         ctx.pagina.wait_for_timeout(PASO_MS)
 
 
-def _editor(ctx: Contexto, articulo):
-    """El cuadro de respuesta DENTRO del artículo de ese comentario (CONTRATOS §28). Nunca otro: el que tenga el foco
-    puede ser «Write a comment…» de la publicación, y lo escrito ahí sale como comentario suelto (auditoría H1)."""
-    dentro = articulo.locator(sel("comentario_editor").css)
-    if ctx.aparece(dentro, ctx.elemento_ms):
-        return dentro.first
-    raise ctx.error("No apareció el cuadro para responder dentro del comentario: no se escribe en ningún otro")
+# Antes de pulsar «Responder», las cajas que ya hay (la de «Escribe un comentario…» de la publicación, entre otras)
+# quedan marcadas: la de la respuesta es la que aparece DESPUÉS (CONTRATOS §32).
+_MARCAR_CAJAS = """(s) => { document.querySelectorAll(s).forEach(e => e.setAttribute('data-bot-previa', '1')); }"""
+# La caja nueva más cercana al artículo, subiendo por sus contenedores mientras no lleven otro comentario de primer
+# nivel. Una sola caja nueva → se marca con `marca`; ninguna o varias → false (nunca se elige a ciegas).
+_CAJA_CERCANA = """(a, [cid, s, marca]) => {
+  const otros = (el) => Array.from(el.querySelectorAll('a[href]')).some(l => {
+    let u; try { u = new URL(l.href, location.href); } catch (e) { return false; }
+    const c = u.searchParams.get('comment_id');
+    return !!c && /^\\d+$/.test(c) && c !== cid && !u.searchParams.get('reply_comment_id'); });
+  let nodo = a.parentElement;
+  for (let i = 0; i < 6 && nodo && nodo !== document.body; i++, nodo = nodo.parentElement) {
+    if (otros(nodo)) return false;
+    const nuevas = Array.from(nodo.querySelectorAll(s)).filter(e => !e.hasAttribute('data-bot-previa'));
+    if (nuevas.length === 1) { nuevas[0].setAttribute('data-bot-caja', marca); return true; }
+    if (nuevas.length > 1) return false;
+  }
+  return false; }"""
+
+
+def _marcar_cajas(ctx: Contexto) -> None:
+    try:
+        ctx.pagina.evaluate(_MARCAR_CAJAS, sel("comentario_editor").css)
+    except Exception as e:  # noqa: BLE001
+        raise ctx.error(f"No se pudieron marcar las cajas de texto antes de responder: {e}") from e
+
+
+def _editor(ctx: Contexto, articulo, cid: str = ""):
+    """El cuadro de respuesta de ESE comentario (CONTRATOS §28 y §32). Primero, dentro de su artículo. Si no, el que
+    apareció al pulsar «Responder» justo debajo del artículo (así lo pinta el Facebook real, 14 dic), dentro de un
+    contenedor sin ningún otro comentario de primer nivel. Nunca otro: el que tenga el foco puede ser «Write a
+    comment…» de la publicación, y lo escrito ahí sale como comentario suelto (auditoría H1)."""
+    css = sel("comentario_editor").css
+    dentro = articulo.locator(css)
+    marca = f"r{cid}-{time.monotonic_ns()}"
+    fin = time.monotonic() + ctx.elemento_ms / 1000
+    while True:
+        if dentro.count() and dentro.first.is_visible():
+            return dentro.first
+        if cid:
+            try:
+                cerca = articulo.evaluate(_CAJA_CERCANA, [cid, css, marca])
+            except Exception:  # noqa: BLE001 — el artículo se repinta: se vuelve a mirar
+                cerca = False
+            if cerca:
+                caja = ctx.pagina.locator(f'[data-bot-caja="{marca}"]')
+                if caja.count() and caja.first.is_visible():
+                    return caja.first
+        if time.monotonic() >= fin:
+            break
+        ctx.pagina.wait_for_timeout(PASO_MS)
+    raise ctx.error("No apareció el cuadro para responder en ese comentario: no se escribe en ningún otro")
 
 
 _OTROS_COMENTARIOS = """(a, cid) => Array.from(a.querySelectorAll('a[href]')).some(l => {
@@ -548,9 +593,10 @@ def responder(ctx: Contexto, url: str, cid: str, texto: str, cuenta_alias: str |
             raise NoDisponible(f"No se puede responder al comentario {cid}")
         raise ctx.error(f"No aparece «Responder» en el comentario {cid}")
     _solo_suyo(ctx, articulo, cid)
+    _marcar_cajas(ctx)
     boton.first.click()
     ctx.revisar()
-    editor = _editor(ctx, articulo)
+    editor = _editor(ctx, articulo, cid)
     _escribir(ctx, editor, texto)
     with Escucha(ctx.pagina, RUTA_GRAPHQL) as escucha:
         pulsar_intro(ctx)  # ← desde aquí, la respuesta pudo publicarse

@@ -113,6 +113,9 @@ class Publicacion:
     # primer nivel) | respuestas_fuera («Ver N respuestas» y las respuestas van FUERA del artículo) | sin_articulo
     # (los comentarios no llevan role="article"; la lista entera, sí) | caja_fuera (Facebook real, 14 dic: la caja
     # de «Responder» sale debajo del artículo, fuera de él, y la publicación tiene su «Escribe un comentario…»).
+    # CONTRATOS §40 (reel real, 15 dic): caja_fija («Reply» reutiliza la caja fija de abajo, que pasa a «Replying to
+    # <nombre>» con la mención) | caja_fija_mencion (solo la mención) | caja_fija_foco (solo el foco) | caja_abajo
+    # (caja NUEVA «Reply to <nombre>» al final de la página, fuera de la lista) | caja_doble (las dos: ambigua).
     rara: str | None = None
 
 
@@ -135,6 +138,8 @@ class FalsoFacebook:
     inicial_relevantes: bool = False
     # El menú del filtro no tiene «Más recientes» (o la lista nueva no llega): el filtro no queda puesto.
     sin_recientes: bool = False
+    bio_por_bajada: int = 0  # 0 = la biografía sale entera; si no, tantas al abrir y tantas más por bajada
+    sin_todos: bool = False  # el menú tampoco tiene «Todos los comentarios» (CONTRATOS §40)
     # Alias de la cuenta del perfil (facebook.com/<alias>): profile.php?id=<cuenta> lleva ahí y sus respuestas salen
     # con ese enlace (None = la cuenta no tiene alias: se la enlaza por número).
     alias_cuenta: str | None = None
@@ -233,6 +238,8 @@ class FalsoFacebook:
                 return bio
             p = self.personas.get(q.get("id", ""))
             return self._perfil(p)
+        if camino == "/watch" and re.fullmatch(r"\d+", q.get("v", "")):  # /watch/?v=<id> (CONTRATOS §40)
+            return self._publicacion(q["v"], q.get("comment_id"))
         m = re.fullmatch(r"/(?:[^/]+/posts|reel|videos)/(\d+)|/(\d+)", camino)
         if m:
             return self._publicacion(m.group(1) or m.group(2), q.get("comment_id"))
@@ -500,8 +507,17 @@ if (sol) {
         # (también de OTRAS cuentas: «X subió un video»). No son publicaciones de la biografía.
         panel = (f'<div role="banner"><div role="dialog" aria-label="Notifications"><a href="{BASE}/reel/777000/'
                  '?s=notification_watch_follower_video&notif_id=3">Otra cuenta subió un video</a></div></div>')
-        return self._pagina(f'{panel}<div role="main"><h1>{escape(self.nombre_cuenta)}</h1><div role="feed">{enlaces}'
-                            '</div></div>')
+        if not self.bio_por_bajada:
+            return self._pagina(f'{panel}<div role="main"><h1>{escape(self.nombre_cuenta)}</h1><div role="feed">'
+                                f'{enlaces}</div></div>')
+        # Como el real: la biografía carga `bio_por_bajada` publicaciones al abrirla y otras tantas en cada bajada.
+        trozos = json.dumps(re.findall(r'<div role="article".*?</div>', enlaces)).replace("</", "<\\/")
+        script = (f'<script>const T = {trozos}, N = {self.bio_por_bajada}; let i = 0; const feed = '
+                  "document.querySelector('[role=feed]'); const mas = () => { T.slice(i, i + N).forEach(h => "
+                  "feed.insertAdjacentHTML('beforeend', h)); i += N; }; mas(); "
+                  "window.addEventListener('wheel', mas);</script>")
+        return self._pagina(f'{panel}<div role="main"><h1>{escape(self.nombre_cuenta)}</h1><div role="feed"></div>'
+                            '</div>', script)
 
     def _notificaciones(self) -> str:
         items = []
@@ -596,10 +612,22 @@ function articulo(n, padre) {
   if (RARA === 'sin_articulo') a.removeAttribute('role');
   return a;
 }
+let FIJA = null;  // caja fija de abajo del reel («Write a comment…»), como el real (CONTRATOS §40)
 function responder(a, n, nombre) {
-  const caja = a._caja || a.querySelector('.caja');
+  if (FIJA) {  // «Reply» no abre caja nueva: reutiliza la fija de abajo (fuera del artículo)
+    FIJA._a = a; FIJA._n = n;
+    if (RARA === 'caja_fija' || RARA === 'caja_doble') FIJA.setAttribute('aria-label', 'Replying to ' + nombre);
+    if (RARA !== 'caja_fija_foco') FIJA.innerHTML = '<span>' + nombre + '</span>&nbsp;';
+    FIJA.focus();
+    if (RARA !== 'caja_doble') return;
+  }
+  let caja = a._caja || a.querySelector('.caja');
+  if (RARA === 'caja_abajo' || RARA === 'caja_doble') {  // caja NUEVA, pero abajo del todo (fuera de la lista)
+    caja = document.createElement('div'); document.body.appendChild(caja);
+  }
   caja.innerHTML = '<div role="textbox" contenteditable="true"></div>';
-  const ed = caja.firstChild; ed.setAttribute('aria-label', 'Responder a ' + nombre);
+  const ed = caja.firstChild;
+  ed.setAttribute('aria-label', (RARA === 'caja_abajo' || RARA === 'caja_doble' ? 'Reply to ' : 'Responder a ') + nombre);
   ed.innerHTML = '<span>' + nombre + '</span>&nbsp;';
   ed.focus();
   ed.addEventListener('keydown', async (e) => {
@@ -632,18 +660,33 @@ const filtro = document.getElementById('filtro');
 if (filtro) filtro.onclick = () => {
   const m = document.createElement('div'); m.setAttribute('role', 'menu');
   // Como el real: cada opción lleva su explicación debajo. «Todos los comentarios» va antes que «Más recientes».
-  m.innerHTML = '<div role="menuitem">Más relevantes</div>' +
-                '<div role="menuitem">Todos los comentarios<span> Mostrar todos los comentarios, incluido el ' +
-                'posible spam. Los más relevantes aparecerán primero.</span></div>' +
-                (SIN_RECIENTES ? '' : '<div role="menuitem">Más recientes<span> Mostrar todos los comentarios, ' +
-                'con los más recientes primero.</span></div>');
-  m.children[1].onclick = () => { orden = 'todos'; filtro.textContent = 'Todos los comentarios'; m.remove(); cargar(true); };
-  if (m.children[2]) m.children[2].onclick = () => { orden = 'recientes'; filtro.textContent = 'Más recientes'; m.remove(); cargar(true); };
+  m.innerHTML = '<div role="menuitem" id="op-relevantes">Más relevantes</div>' +
+                (SIN_TODOS ? '' : '<div role="menuitem" id="op-todos">Todos los comentarios<span> Mostrar todos ' +
+                'los comentarios, incluido el posible spam. Los más relevantes aparecerán primero.</span></div>') +
+                (SIN_RECIENTES ? '' : '<div role="menuitem" id="op-recientes">Más recientes<span> Mostrar todos ' +
+                'los comentarios, con los más recientes primero.</span></div>');
+  const op = (id, valor, texto) => { const o = m.querySelector('#' + id);
+    if (o) o.onclick = () => { orden = valor; filtro.textContent = texto; m.remove(); cargar(true); }; };
+  op('op-todos', 'todos', 'Todos los comentarios'); op('op-recientes', 'recientes', 'Más recientes');
   document.body.appendChild(m);
 };
-const OP_LISTA = %(op_lista)s, INICIAL = %(inicial)s, SIN_RECIENTES = %(sin_recientes)s;
+const OP_LISTA = %(op_lista)s, INICIAL = %(inicial)s, SIN_RECIENTES = %(sin_recientes)s, SIN_TODOS = %(sin_todos)s;
 function iniciar() {
 if (RARA === 'sin_articulo') { lista.setAttribute('role', 'article'); lista.setAttribute('aria-label', 'Comentarios'); }
+if (['caja_fija', 'caja_fija_mencion', 'caja_fija_foco', 'caja_doble'].includes(RARA)) {
+  // Reel real (15 dic): una sola caja fija abajo, «Write a comment…». Tras «Reply», la misma caja responde a ESE
+  // comentario (y, según la variante, cambia su aria-label y/o lleva la mención). Sin «Reply», primer nivel.
+  FIJA = document.createElement('div'); FIJA.setAttribute('role', 'textbox'); FIJA.setAttribute('contenteditable', 'true');
+  FIJA.setAttribute('aria-label', 'Write a comment…'); lista.after(FIJA);
+  FIJA.addEventListener('keydown', async (e) => {
+    if (e.key !== 'Enter' || e.shiftKey) return;
+    e.preventDefault(); const texto = FIJA.innerText, a = FIJA._a, n = FIJA._n;
+    FIJA._a = FIJA._n = null; FIJA.innerHTML = ''; FIJA.setAttribute('aria-label', 'Write a comment…');
+    const d = await gql('CrearComentario', {post: POST, padre: n ? n.legacy_fbid : null, texto});
+    if (d.errors) return;
+    if (n) a._resp.appendChild(articulo(d.data.comment_create.comment, PADRE_FALSO || n.legacy_fbid));
+    else lista.appendChild(articulo(d.data.comment_create.comment, null)); });
+}
 if (RARA === 'sin_caja' || RARA === 'caja_fuera') {  // «Escribe un comentario…» de la publicación: primer nivel
   const ed = document.createElement('div'); ed.setAttribute('role', 'textbox'); ed.setAttribute('contenteditable', 'true');
   ed.setAttribute('aria-label', 'Escribe un comentario…'); lista.after(ed); ed.focus();
@@ -684,7 +727,7 @@ else iniciar();
                 "responder_tarde_ms": json.dumps(pub.responder_tarde_ms),
                 "nuevo_arriba_ms": json.dumps(pub.nuevo_arriba_ms), "nuevo_nodo": json.dumps(otro),
                 "padre_falso": json.dumps(pub.padre_falso), "rara": json.dumps(pub.rara),
-                "sin_recientes": json.dumps(self.sin_recientes),
+                "sin_recientes": json.dumps(self.sin_recientes), "sin_todos": json.dumps(self.sin_todos),
                 "inicial_relevantes": json.dumps(self.inicial_relevantes),
                 "inicial": "null" if foco or not self.inicial_en_html else "JSON.parse(document.getElementById("
                 "'datos-iniciales').textContent)"}

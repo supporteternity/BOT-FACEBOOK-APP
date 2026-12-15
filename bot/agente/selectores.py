@@ -185,9 +185,14 @@ def todos() -> dict[str, Selector]:
 RE_FILTRO_RELEVANTES = r"^\s*(más relevantes|most relevant|los más relevantes)\s*$"
 RE_FILTRO_TODOS = r"^\s*(todos los comentarios|all comments|más recientes|newest)\s*$"
 # CONTRATOS §15.6: se pide SIEMPRE «Más recientes» (el más nuevo primero: así se puede parar al llegar a uno conocido).
-# «Todos los comentarios» no vale: pone primero los más relevantes. Solo el principio: en el menú, cada opción lleva
-# debajo una explicación («Mostrar todos los comentarios, con los más recientes primero»).
+# «Todos los comentarios» no va por fecha (pone primero los más relevantes): solo es el plan B de §40 cuando el menú
+# no trae «Más recientes» (al menos no esconde comentarios), y entonces se lee todo. Solo el principio: en el menú,
+# cada opción lleva debajo una explicación («Mostrar todos los comentarios, con los más recientes primero»).
 RE_FILTRO_RECIENTES = r"^\s*(más recientes|newest|most recent)(\s|$)"
+RE_FILTRO_TODOS_COMENTARIOS = r"^\s*(todos los comentarios|all comments)(\s|$)"
+# CONTRATOS §40: aria-label / placeholder de una caja que responde a un comentario («Reply to Ana», «Replying to
+# Ana», «Responder a Ana», «Respondiendo a Ana»). Por calibrar con el reel real.
+RE_CAJA_RESPUESTA = r"^\s*(reply|replying|responder|respondiendo|responde)\b"
 RE_VER_MAS = r"^\s*(ver más comentarios|view more comments|ver comentarios anteriores|view previous comments)\s*$"
 RE_RESPONDER = r"^\s*(responder|reply)\s*$"
 # «Ver/View/See N respuestas», «1 reply», «View all replies»… Nunca «Hide/Ocultar» (pliega las que hay) ni el

@@ -35,10 +35,12 @@ from bot.agente.selectores import (
     NO_DISPONIBLE,
     OPERACIONES_COMENTARIOS,
     OPERACIONES_CREAR_COMENTARIO,
+    RE_CAJA_RESPUESTA,
     RE_DUENO_REEL,
     RE_ENLACE_NUMERO,
     RE_FILTRO_RECIENTES,
     RE_FILTRO_RELEVANTES,
+    RE_FILTRO_TODOS_COMENTARIOS,
     RE_RESPONDER,
     RE_VER_MAS,
     RE_VER_RESPUESTAS,
@@ -278,10 +280,22 @@ def _boton(ctx: Contexto, dentro, patron: str):
 ESPERA_PANEL_MS = 3_000
 
 
+def es_reel(url: str) -> bool:
+    """¿Es la dirección de un reel? /reel/<id>[/?…] o /watch/?v=<id> (CONTRATOS §40: el servidor da de alta reels
+    desde la URL de un aviso, con lo que lleve detrás)."""
+    try:
+        u = urlparse(url or "")
+    except ValueError:
+        return False
+    if re.match(r"/reel/\d+(/|$)", u.path):
+        return True
+    return u.path.rstrip("/") == "/watch" and _digitos((parse_qs(u.query).get("v") or [None])[0]) is not None
+
+
 def _abrir_panel_reel(ctx: Contexto, url: str) -> None:
-    """En un reel (/reel/<id>) los comentarios no salen hasta pulsar «Comentar» (11 dic). Si ya se ven comentarios o
-    el filtro, no se pulsa nada. Pulsar «Comentar» solo abre el panel: no publica nada."""
-    if "/reel/" not in (url or ""):
+    """En un reel (/reel/<id> o /watch/?v=<id>) los comentarios no salen hasta pulsar «Comentar» (11 dic). Si ya se
+    ven comentarios o el filtro, no se pulsa nada. Pulsar «Comentar» solo abre el panel: no publica nada."""
+    if not es_reel(url):
         return
     ya = ctx.pagina.locator(f'{sel("comentario").css} a[href*="comment_id="], {sel("comentario_filtro").css}')
     boton = ctx.pagina.locator(sel("reel_comentar").css)
@@ -352,31 +366,53 @@ def _visible(loc) -> bool:
 # ---------------------------------------------------------------- leer
 
 
-def _poner_recientes(ctx: Contexto, recoger) -> bool:
-    """Pide «Más recientes» y espera a que llegue la lista nueva. True si llegó (o el filtro ya estaba puesto).
+def _elegir_orden(ctx: Contexto, opcion, recoger, cuentan: bool) -> bool:
+    """Pulsa la opción del menú del filtro y espera a que llegue la lista nueva. True si llegó."""
+    recoger(False)  # lo que llegó antes de cambiar el filtro: se guarda, pero no sirve para parar
+    opcion.first.click()
+    ctx.revisar()
+    fin = time.monotonic() + ctx.carga_ms / 1000
+    while time.monotonic() < fin:
+        if recoger(cuentan):
+            return True
+        ctx.pagina.wait_for_timeout(PASO_MS)
+    return False
+
+
+def _poner_recientes(ctx: Contexto, recoger) -> str:
+    """Pide «Más recientes» y espera a que llegue la lista nueva. Devuelve el orden en que quedó la lista (CONTRATOS
+    §40): «recientes» (llegó, o el filtro ya estaba puesto), «todos» (el menú no tiene «Más recientes» y se pidió
+    «Todos los comentarios», que no esconde comentarios pero no va por fecha) o «relevantes» (ni lo uno ni lo otro).
     `recoger(para_parar)` guarda lo que ha llegado; devuelve cuántas listas de comentarios había."""
     pagina = ctx.pagina
     botones = pagina.locator(sel("comentario_filtro").css)
     filtro = botones.filter(has_text=re.compile(RE_FILTRO_RELEVANTES, re.IGNORECASE))
     if not ctx.aparece(filtro, ESPERA_CARGA_MS):
         # Ya en «Más recientes»: lo que se cargue al pedir más sí va por fecha (lo de la página no cuenta igual).
-        return botones.filter(has_text=re.compile(RE_FILTRO_RECIENTES, re.IGNORECASE)).count() > 0
+        if botones.filter(has_text=re.compile(RE_FILTRO_RECIENTES, re.IGNORECASE)).count():
+            return "recientes"
+        if botones.filter(has_text=re.compile(RE_FILTRO_TODOS_COMENTARIOS, re.IGNORECASE)).count():
+            return "todos"
+        return "relevantes"
     filtro.first.click()
     ctx.revisar()
-    opcion = pagina.locator(sel("menu_opcion").css).filter(has_text=re.compile(RE_FILTRO_RECIENTES, re.IGNORECASE))
-    if not ctx.aparece(opcion):
-        log.warning("No aparece «Más recientes» en el filtro de comentarios: se lee todo")
-        return False
-    recoger(False)  # lo que llegó antes de cambiar el filtro: se guarda, pero no sirve para parar
-    opcion.first.click()
-    ctx.revisar()
-    fin = time.monotonic() + ctx.carga_ms / 1000
-    while time.monotonic() < fin:
-        if recoger(True):
-            return True
-        ctx.pagina.wait_for_timeout(PASO_MS)
-    log.warning("No llegó la lista de «Más recientes»: se lee todo")
-    return False
+    menu = pagina.locator(sel("menu_opcion").css)
+    opcion = menu.filter(has_text=re.compile(RE_FILTRO_RECIENTES, re.IGNORECASE))
+    if ctx.aparece(opcion):
+        if _elegir_orden(ctx, opcion, recoger, True):
+            return "recientes"
+        log.warning("No llegó la lista de «Más recientes»: se lee todo")
+        return "relevantes"
+    todos = menu.filter(has_text=re.compile(RE_FILTRO_TODOS_COMENTARIOS, re.IGNORECASE))
+    if todos.count() and _visible(todos.first):
+        log.warning("No aparece «Más recientes» en el filtro de comentarios: se piden «Todos los comentarios» y se "
+                    "lee todo")
+        if _elegir_orden(ctx, todos, recoger, False):
+            return "todos"
+        log.warning("No llegó la lista de «Todos los comentarios»: se lee todo en «Más relevantes»")
+        return "relevantes"
+    log.warning("No aparecen «Más recientes» ni «Todos los comentarios» en el filtro: se lee todo en «Más relevantes»")
+    return "relevantes"
 
 
 def dueno_reel(html: str) -> str | None:
@@ -387,7 +423,7 @@ def dueno_reel(html: str) -> str | None:
 
 def _reel_ajeno(ctx: Contexto, url: str) -> bool:
     """¿Es un reel de OTRA cuenta? Solo cuando se sabe seguro: sin dato del dueño o sin cuenta, no."""
-    if "/reel/" not in (url or "") or not ctx.cuenta_id:
+    if not es_reel(url) or not ctx.cuenta_id:
         return False
     try:
         dueno = dueno_reel(ctx.pagina.content())
@@ -430,7 +466,8 @@ def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False,
                         para_parar.add(c["id"])
             return listas
 
-        filtro = _poner_recientes(ctx, recoger)
+        orden = _poner_recientes(ctx, recoger)
+        filtro = orden == "recientes"
         if not filtro:
             completo = True  # sin el orden por fecha, parar en uno conocido podría dejar fuera comentarios nuevos
         ctx.pagina.wait_for_timeout(500)
@@ -473,7 +510,7 @@ def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False,
                            "fecha": None, "respuesta_a": rid and cid}
     ctx.revisar()
     return {"comentarios": list(vistos.values()), "filtro": filtro, "fin": fin, "conocido": conocido,
-            "origen": origen}
+            "origen": origen, "orden": orden}
 
 
 # ---------------------------------------------------------------- responder
@@ -499,9 +536,56 @@ def _abrir_comentario(ctx: Contexto, url: str, cid: str):
         ctx.pagina.wait_for_timeout(PASO_MS)
 
 
+# Lo que dice una caja de sí misma: aria-label y textos de ejemplo (placeholder), unidos con « | ».
+_ETIQUETA_JS = """const etiqueta = e => ['aria-label', 'aria-placeholder', 'placeholder', 'data-placeholder']
+    .map(x => (e.getAttribute(x) || '').trim()).filter(Boolean).join(' | ');"""
 # Antes de pulsar «Responder», las cajas que ya hay (la de «Escribe un comentario…» de la publicación, entre otras)
-# quedan marcadas: la de la respuesta es la que aparece DESPUÉS (CONTRATOS §32).
-_MARCAR_CAJAS = """(s) => { document.querySelectorAll(s).forEach(e => e.setAttribute('data-bot-previa', '1')); }"""
+# quedan marcadas: la de la respuesta es la que aparece DESPUÉS (CONTRATOS §32). Se guarda también cómo eran (su
+# etiqueta, su texto y si tenían el foco), para ver si «Responder» las convirtió en la de responder (§40).
+_MARCAR_CAJAS = """(s) => { %s
+  const f = document.activeElement;
+  document.querySelectorAll(s).forEach(e => { e.setAttribute('data-bot-previa', '1');
+    e.setAttribute('data-bot-etiqueta', etiqueta(e)); e.setAttribute('data-bot-texto', (e.innerText || '').slice(0, 300));
+    if (f && (e === f || e.contains(f))) e.setAttribute('data-bot-foco', '1'); else e.removeAttribute('data-bot-foco');
+  }); }""" % _ETIQUETA_JS
+# CONTRATOS §40 (reel real, 15 dic): la caja de responder puede estar FUERA del comentario (la fija de abajo, que
+# «Reply» convierte en la de responder, o una nueva lejos). Vale una caja visible con alguna señal de que responde a
+# ESE comentario: (E) su etiqueta dice «Reply to / Replying to / Responder a…» y, si se sabe el nombre, el suyo (en
+# una caja de antes, la etiqueta tiene que haber cambiado); (M) lleva ahora la mención de la persona y antes no; (F)
+# tiene el foco y antes no. Una etiqueta de respuesta con OTRO nombre la descarta. Si hay UNA candidata, se marca;
+# ninguna o varias → no se elige (nunca a ciegas). Devuelve además un resumen para el diagnóstico.
+_CAJA_GLOBAL = """([s, nombre, patron, marca]) => { %s
+  const re = new RegExp(patron, 'i');
+  const norm = t => (t || '').normalize('NFC').replace(/\\s+/g, ' ').trim().toLowerCase();
+  const n = norm(nombre), f = document.activeElement;
+  const info = Array.from(document.querySelectorAll(s)).filter(e => {
+      const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).map(e => {
+    const previa = e.hasAttribute('data-bot-previa'), et = etiqueta(e), antes = e.getAttribute('data-bot-etiqueta') || '';
+    const tx = norm(e.innerText), txAntes = norm(e.getAttribute('data-bot-texto'));
+    const foco = !!f && (e === f || e.contains(f)), focoAntes = e.hasAttribute('data-bot-foco');
+    const deRespuesta = et.split(' | ').some(x => re.test(x));
+    const aOtro = deRespuesta && !!n && !norm(et).includes(n);
+    const E = deRespuesta && !aOtro && (!previa || et !== antes);
+    const M = !!n && tx.includes(n) && !txAntes.includes(n);
+    const F = foco && (!previa || !focoAntes);
+    return {e, previa, et, cambio: previa && (et !== antes || tx !== txAntes || foco !== focoAntes),
+            candidata: !aOtro && (E || M || F), senal: (E ? 'E' : '') + (M ? 'M' : '') + (F ? 'F' : '')};
+  });
+  const candidatas = info.filter(x => x.candidata);
+  if (candidatas.length === 1) candidatas[0].e.setAttribute('data-bot-caja', marca);
+  return {elegida: candidatas.length === 1, cajas: info.length, nuevas: info.filter(x => !x.previa).length,
+          candidatas: candidatas.length, cambio: info.some(x => x.cambio), foco: info.some(x => x.senal.includes('F')),
+          etiquetas: info.slice(0, 4).map(x =>
+            (x.previa ? '' : '+') + x.et.slice(0, 40) + (x.senal ? '(' + x.senal + ')' : ''))};
+}""" % _ETIQUETA_JS
+# Nombre del autor del comentario: el texto del primer enlace propio del artículo que no es su enlace permanente.
+_NOMBRE_AUTOR = """(a) => { for (const l of Array.from(a.querySelectorAll('a[href]'))) {
+    if (l.closest('[role="article"]') !== a) continue;
+    let u; try { u = new URL(l.href, location.href); } catch (e) { continue; }
+    if (/^\\d+$/.test(u.searchParams.get('comment_id') || '') || u.searchParams.get('reply_comment_id')) continue;
+    const t = (l.innerText || '').replace(/\\s+/g, ' ').trim(); if (t) return t.slice(0, 80); }
+  return ''; }"""
+MAX_RESUMEN = 300
 # La caja nueva más cercana al artículo, subiendo por sus contenedores mientras no lleven otro comentario de primer
 # nivel. Una sola caja nueva → se marca con `marca`; ninguna o varias → false (nunca se elige a ciegas).
 _CAJA_CERCANA = """(a, [cid, s, marca]) => {
@@ -526,14 +610,38 @@ def _marcar_cajas(ctx: Contexto) -> None:
         raise ctx.error(f"No se pudieron marcar las cajas de texto antes de responder: {e}") from e
 
 
-def _editor(ctx: Contexto, articulo, cid: str = ""):
-    """El cuadro de respuesta de ESE comentario (CONTRATOS §28 y §32). Primero, dentro de su artículo. Si no, el que
-    apareció al pulsar «Responder» justo debajo del artículo (así lo pinta el Facebook real, 14 dic), dentro de un
-    contenedor sin ningún otro comentario de primer nivel. Nunca otro: el que tenga el foco puede ser «Write a
-    comment…» de la publicación, y lo escrito ahí sale como comentario suelto (auditoría H1)."""
+def nombre_autor(articulo) -> str:
+    """Nombre del autor del comentario, tal como sale en su artículo ("" si no se puede leer)."""
+    try:
+        return normalizar(str(articulo.evaluate(_NOMBRE_AUTOR) or ""))
+    except Exception:  # noqa: BLE001 — sin nombre solo quedan las señales que no lo necesitan
+        return ""
+
+
+def resumen_cajas(datos: dict | None) -> str:
+    """Resumen corto (≤ MAX_RESUMEN) de las cajas que había, para calibrar con el Facebook real (CONTRATOS §40)."""
+    if not isinstance(datos, dict):
+        return "sin datos de las cajas"
+    texto = (f"cajas={datos.get('cajas', '?')} nuevas={datos.get('nuevas', '?')} "
+             f"candidatas={datos.get('candidatas', '?')} cambió={'sí' if datos.get('cambio') else 'no'} "
+             f"foco={'sí' if datos.get('foco') else 'no'}")
+    etiquetas = [normalizar(str(e)) for e in datos.get("etiquetas") or []]
+    if etiquetas:
+        texto += "; " + "; ".join(f"«{e}»" for e in etiquetas)
+    return texto[:MAX_RESUMEN]
+
+
+def _editor(ctx: Contexto, articulo, cid: str = "", nombre: str = ""):
+    """El cuadro de respuesta de ESE comentario (CONTRATOS §28, §32 y §40). Primero, dentro de su artículo. Si no, el
+    que apareció al pulsar «Responder» justo debajo del artículo (así lo pinta el Facebook real, 14 dic), dentro de
+    un contenedor sin ningún otro comentario de primer nivel. Si no, en un reel (15 dic), la ÚNICA caja de la página
+    que «Responder» convirtió en la de responder a ese comentario (`_CAJA_GLOBAL`). Nunca otra: «Write a comment…»
+    sin cambios publica un comentario suelto (auditoría H1). Si falla, el error lleva un resumen de las cajas."""
     css = sel("comentario_editor").css
     dentro = articulo.locator(css)
     marca = f"r{cid}-{time.monotonic_ns()}"
+    caja = ctx.pagina.locator(f'[data-bot-caja="{marca}"]')
+    datos: dict | None = None
     fin = time.monotonic() + ctx.elemento_ms / 1000
     while True:
         if dentro.count() and dentro.first.is_visible():
@@ -543,14 +651,24 @@ def _editor(ctx: Contexto, articulo, cid: str = ""):
                 cerca = articulo.evaluate(_CAJA_CERCANA, [cid, css, marca])
             except Exception:  # noqa: BLE001 — el artículo se repinta: se vuelve a mirar
                 cerca = False
-            if cerca:
-                caja = ctx.pagina.locator(f'[data-bot-caja="{marca}"]')
-                if caja.count() and caja.first.is_visible():
-                    return caja.first
+            if cerca and caja.count() and caja.first.is_visible():
+                return caja.first
+            try:
+                datos = ctx.pagina.evaluate(_CAJA_GLOBAL, [css, nombre, RE_CAJA_RESPUESTA, marca])
+            except Exception as e:  # noqa: BLE001 — la página se repinta: se vuelve a mirar
+                log.debug("No se pudieron mirar las cajas de la página: %s", e)
+                datos = None
+            if isinstance(datos, dict) and datos.get("elegida") and caja.count() and caja.first.is_visible():
+                log.info("Caja de respuesta del comentario %s fuera de su artículo: %s", cid, resumen_cajas(datos))
+                return caja.first
         if time.monotonic() >= fin:
             break
         ctx.pagina.wait_for_timeout(PASO_MS)
-    raise ctx.error("No apareció el cuadro para responder en ese comentario: no se escribe en ningún otro")
+    resumen = resumen_cajas(datos)
+    if isinstance(datos, dict) and (datos.get("candidatas") or 0) > 1:
+        raise ctx.error(f"Hay {datos['candidatas']} cajas que podrían ser la de responder a ese comentario: no se "
+                        f"escribe en ninguna [{resumen}]")
+    raise ctx.error(f"No apareció el cuadro para responder en ese comentario: no se escribe en ningún otro [{resumen}]")
 
 
 _OTROS_COMENTARIOS = """(a, cid) => Array.from(a.querySelectorAll('a[href]')).some(l => {
@@ -593,10 +711,11 @@ def responder(ctx: Contexto, url: str, cid: str, texto: str, cuenta_alias: str |
             raise NoDisponible(f"No se puede responder al comentario {cid}")
         raise ctx.error(f"No aparece «Responder» en el comentario {cid}")
     _solo_suyo(ctx, articulo, cid)
+    nombre = nombre_autor(articulo)
     _marcar_cajas(ctx)
     boton.first.click()
     ctx.revisar()
-    editor = _editor(ctx, articulo, cid)
+    editor = _editor(ctx, articulo, cid, nombre)
     _escribir(ctx, editor, texto)
     with Escucha(ctx.pagina, RUTA_GRAPHQL) as escucha:
         pulsar_intro(ctx)  # ← desde aquí, la respuesta pudo publicarse

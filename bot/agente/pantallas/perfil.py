@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 import time
 from urllib.parse import parse_qs, urljoin, urlparse
@@ -29,7 +30,9 @@ from bot.agente.selectores import (
 
 log = logging.getLogger("bot.agente.pantallas.perfil")
 
-DESPLAZAMIENTOS = 4  # veces que se baja por la biografía para que cargue más
+DESPLAZAMIENTOS = 4  # veces que se baja por la biografía para que cargue más (con `maximo` = MAXIMO_BASE)
+MAXIMO_BASE = 30
+MAXIMO_PUBLICACIONES = 100  # CONTRATOS §40: tope de `maximo` por página
 RE_COMENTO = re.compile(r"coment|comment", re.IGNORECASE)
 RE_NOTIF_ID = re.compile(r"[?&]notif_id=(\d{1,30})")
 RE_TUYA = re.compile(r"\b(?:your|tu|tus)\b", re.IGNORECASE)
@@ -137,9 +140,21 @@ def _ids(enlaces: list[dict]) -> list[dict]:
     return salida
 
 
-def publicaciones(ctx: Contexto, cuenta_id: str, reels: bool = True, maximo: int = 30) -> list[dict]:
-    """Ids de la pestaña de reels y de la biografía, `maximo` como mucho de CADA una (CONTRATOS §32). Antes se
-    juntaban y se cortaba en `maximo`, con los reels al final: con la biografía llena, un reel nuevo no entraba."""
+def _enlaces_propios(ctx: Contexto) -> list[dict]:
+    return ctx.pagina.evaluate(_ENLACES_PROPIOS, sel("publicacion_enlace").css)
+
+
+def bajadas(maximo: int) -> int:
+    """Cuántas veces se baja como mucho por cada página (CONTRATOS §40): DESPLAZAMIENTOS con el `maximo` de siempre
+    (30) y, por encima, en proporción (100 → 14). Nunca menos que antes."""
+    return max(DESPLAZAMIENTOS, math.ceil(DESPLAZAMIENTOS * min(maximo, MAXIMO_PUBLICACIONES) / MAXIMO_BASE))
+
+
+def publicaciones(ctx: Contexto, cuenta_id: str, reels: bool = True, maximo: int = MAXIMO_BASE) -> list[dict]:
+    """Ids de la pestaña de reels y de la biografía, `maximo` (hasta 100) como mucho de CADA una (CONTRATOS §32).
+    Antes se juntaban y se cortaba en `maximo`, con los reels al final: con la biografía llena, un reel nuevo no
+    entraba. §40: se baja más cuanto mayor es `maximo`; las bajadas de más paran en cuanto ya hay `maximo`."""
+    maximo = max(1, min(int(maximo), MAXIMO_PUBLICACIONES))
     paginas = ([url_reels(cuenta_id)] if reels else []) + [url_perfil(cuenta_id)]
     todas: list[dict] = []
     vistos: set[str] = set()
@@ -147,11 +162,13 @@ def publicaciones(ctx: Contexto, cuenta_id: str, reels: bool = True, maximo: int
         propias = 0
         ctx.ir(url)
         ctx.aparece(ctx.loc(sel("publicacion_enlace")), ctx.elemento_ms)
-        for _ in range(DESPLAZAMIENTOS):
+        for i in range(bajadas(maximo)):
+            if i >= DESPLAZAMIENTOS and len(_ids(_enlaces_propios(ctx))) >= maximo:
+                break  # las de siempre se hacen todas; las de más, solo mientras falten
             ctx.pagina.mouse.wheel(0, 2_000)
             ctx.pagina.wait_for_timeout(600)
             ctx.revisar()
-        for p in _ids(ctx.pagina.evaluate(_ENLACES_PROPIOS, sel("publicacion_enlace").css)):
+        for p in _ids(_enlaces_propios(ctx)):
             if propias >= maximo:
                 break
             if p["id"] not in vistos:

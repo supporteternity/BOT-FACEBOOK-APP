@@ -371,7 +371,8 @@ def test_sin_mas_recientes_en_el_menu_se_lee_todo(fb, falso):
     falso.sin_recientes = True
     r = fb.leer_comentarios(f"{B}/5", {"9008"}, completo=False)
     assert r["filtro"] is False
-    assert "todos" not in falso.ordenes  # nunca se elige «Todos los comentarios» en su lugar
+    # CONTRATOS §40 (cambia la regla de antes): «Todos los comentarios» es el plan B; no va por fecha: se lee todo.
+    assert r["orden"] == "todos" and r["fin"] is True
 
 
 # ---------------------------------------------------------------- respuestas propias con alias (§15.1)

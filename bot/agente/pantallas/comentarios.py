@@ -636,7 +636,8 @@ def _editor(ctx: Contexto, articulo, cid: str = "", nombre: str = ""):
     que apareció al pulsar «Responder» justo debajo del artículo (así lo pinta el Facebook real, 14 dic), dentro de
     un contenedor sin ningún otro comentario de primer nivel. Si no, en un reel (15 dic), la ÚNICA caja de la página
     que «Responder» convirtió en la de responder a ese comentario (`_CAJA_GLOBAL`). Nunca otra: «Write a comment…»
-    sin cambios publica un comentario suelto (auditoría H1). Si falla, el error lleva un resumen de las cajas."""
+    sin cambios publica un comentario suelto (auditoría H1). Si falla, el error lleva un resumen de las cajas.
+    Devuelve (caja, fuera): `fuera` = es la caja de la página (§40.7: no se borra su mención)."""
     css = sel("comentario_editor").css
     dentro = articulo.locator(css)
     marca = f"r{cid}-{time.monotonic_ns()}"
@@ -645,14 +646,14 @@ def _editor(ctx: Contexto, articulo, cid: str = "", nombre: str = ""):
     fin = time.monotonic() + ctx.elemento_ms / 1000
     while True:
         if dentro.count() and dentro.first.is_visible():
-            return dentro.first
+            return dentro.first, False
         if cid:
             try:
                 cerca = articulo.evaluate(_CAJA_CERCANA, [cid, css, marca])
             except Exception:  # noqa: BLE001 — el artículo se repinta: se vuelve a mirar
                 cerca = False
             if cerca and caja.count() and caja.first.is_visible():
-                return caja.first
+                return caja.first, False
             try:
                 datos = ctx.pagina.evaluate(_CAJA_GLOBAL, [css, nombre, RE_CAJA_RESPUESTA, marca])
             except Exception as e:  # noqa: BLE001 — la página se repinta: se vuelve a mirar
@@ -660,7 +661,7 @@ def _editor(ctx: Contexto, articulo, cid: str = "", nombre: str = ""):
                 datos = None
             if isinstance(datos, dict) and datos.get("elegida") and caja.count() and caja.first.is_visible():
                 log.info("Caja de respuesta del comentario %s fuera de su artículo: %s", cid, resumen_cajas(datos))
-                return caja.first
+                return caja.first, True
         if time.monotonic() >= fin:
             break
         ctx.pagina.wait_for_timeout(PASO_MS)
@@ -689,6 +690,28 @@ def _solo_suyo(ctx: Contexto, articulo, cid: str) -> None:
         raise ctx.error(f"El artículo del comentario {cid} lleva otros comentarios: no se responde ahí")
 
 
+_AL_FINAL = """el => { el.focus(); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false);
+  const s = window.getSelection(); s.removeAllRanges(); s.addRange(r); }"""
+
+
+def _escribir_tras_mencion(ctx: Contexto, editor, texto: str, nombre: str) -> str:
+    """CONTRATOS §40.7: en la caja de fuera del comentario (la fija del reel) NO se borra la mención que puso
+    Facebook: borrarla puede quitar el modo respuesta y la respuesta saldría suelta. Se escribe detrás. Solo si la
+    caja está vacía o lleva únicamente la mención de esa persona; si no, no se escribe. Devuelve el texto final."""
+    crudo = editor.inner_text()
+    previo = normalizar(crudo)
+    propio = normalizar(nombre).lstrip("@").casefold()
+    if previo and not (propio and previo.lstrip("@").casefold() == propio):
+        raise ctx.error(f"La caja de responder ya tenía otro texto («{previo[:40]}»): no se escribe")
+    editor.evaluate(_AL_FINAL)
+    teclear(ctx, editor, (" " if previo and not crudo[-1:].isspace() else "") + texto, clic=False)
+    ctx.revisar()
+    final = normalizar(f"{previo} {texto}")
+    if normalizar(editor.inner_text()) != final:
+        raise ctx.error("El texto de la respuesta no coincide con el que había que escribir")
+    return final
+
+
 def _escribir(ctx: Contexto, editor, texto: str) -> None:
     for intento in range(2):
         vaciar(ctx, editor)  # fuera la mención «@Nombre» que pone Facebook (§3.4 paso 3)
@@ -715,8 +738,12 @@ def responder(ctx: Contexto, url: str, cid: str, texto: str, cuenta_alias: str |
     _marcar_cajas(ctx)
     boton.first.click()
     ctx.revisar()
-    editor = _editor(ctx, articulo, cid, nombre)
-    _escribir(ctx, editor, texto)
+    editor, fuera = _editor(ctx, articulo, cid, nombre)
+    if fuera:
+        escrito = _escribir_tras_mencion(ctx, editor, texto, nombre)
+    else:
+        _escribir(ctx, editor, texto)
+        escrito = texto
     with Escucha(ctx.pagina, RUTA_GRAPHQL) as escucha:
         pulsar_intro(ctx)  # ← desde aquí, la respuesta pudo publicarse
         fin = time.monotonic() + ctx.verificar_ms / 1000
@@ -738,7 +765,7 @@ def responder(ctx: Contexto, url: str, cid: str, texto: str, cuenta_alias: str |
     # Plan B: recargar y buscar nuestra respuesta bajo el comentario. Si no se sabe el alias de la cuenta y la
     # respuesta sale con un alias, no se puede confirmar: queda incierta (nunca se da por buena a ciegas).
     ctx.pagina.wait_for_timeout(ctx.asentar_ms)
-    hecho, _dudoso = _buscar_propia(ctx, url, cid, cuenta_alias, normalizar(texto)[:PREFIJO_VERIFICAR])
+    hecho, _dudoso = _buscar_propia(ctx, url, cid, cuenta_alias, normalizar(escrito)[:PREFIJO_VERIFICAR])
     if hecho:
         return "ok", hecho if hecho != "?" else None
     return "no_confirmado", None

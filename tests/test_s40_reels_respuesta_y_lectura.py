@@ -121,3 +121,13 @@ def test_biografia_baja_mas_cuando_se_piden_mas_publicaciones(fb, falso):
     # Por defecto (30) sigue como antes.
     pubs = pantalla_perfil.publicaciones(fb.contexto(), "100", reels=True)
     assert len([p for p in pubs if p["tipo"] == "reel"]) == 30
+
+
+def test_reel_caja_fija_no_borra_la_mencion(fb, falso):
+    """§40.7: en la caja de fuera del comentario no se borra la mención «Nombre» que pone Facebook (borrarla puede
+    quitar el modo respuesta y la respuesta saldría suelta → parada). Se escribe detrás de ella y cuelga del suyo."""
+    falso.publicaciones["43"] = reel("43", "caja_fija_estricta")
+    estado, nuevo = fb.responder(f"{B}/reel/43", "8802", TEXTO, Pulsar())
+    assert estado == "ok" and nuevo
+    assert [p["padre"] for p in falso.publicados] == ["8802"]
+    assert falso.publicados[0]["texto"].replace("\xa0", " ").split() == ["La", "Buena", *TEXTO.split()]

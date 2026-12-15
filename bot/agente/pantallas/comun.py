@@ -77,10 +77,11 @@ def normalizar(texto: str) -> str:
     return re.sub(r"\s+", " ", texto or "").strip()
 
 
-def teclear(ctx: Contexto, campo: Locator, texto: str) -> None:
+def teclear(ctx: Contexto, campo: Locator, texto: str, clic: bool = True) -> None:
     """Escribe con el teclado, carácter a carácter a ritmo humano. Los saltos de línea van con Mayús+Intro
-    (Intro solo enviaría). Nunca pulsa Intro sin Mayús."""
-    campo.click()
+    (Intro solo enviaría). Nunca pulsa Intro sin Mayús. `clic=False`: el cursor ya está donde hay que escribir."""
+    if clic:
+        campo.click()
     pagina = ctx.pagina
     texto = texto.replace("\r\n", "\n").replace("\r", "\n")
     for i, linea in enumerate(texto.split("\n")):

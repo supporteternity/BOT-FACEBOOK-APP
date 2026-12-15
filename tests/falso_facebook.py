@@ -115,7 +115,8 @@ class Publicacion:
     # de «Responder» sale debajo del artículo, fuera de él, y la publicación tiene su «Escribe un comentario…»).
     # CONTRATOS §40 (reel real, 15 dic): caja_fija («Reply» reutiliza la caja fija de abajo, que pasa a «Replying to
     # <nombre>» con la mención) | caja_fija_mencion (solo la mención) | caja_fija_foco (solo el foco) | caja_abajo
-    # (caja NUEVA «Reply to <nombre>» al final de la página, fuera de la lista) | caja_doble (las dos: ambigua).
+    # (caja NUEVA «Reply to <nombre>» al final de la página, fuera de la lista) | caja_doble (las dos: ambigua) | caja_fija_estricta
+    # (borrar la mención quita el modo respuesta, §40.7).
     rara: str | None = None
 
 
@@ -616,7 +617,7 @@ let FIJA = null;  // caja fija de abajo del reel («Write a comment…»), como 
 function responder(a, n, nombre) {
   if (FIJA) {  // «Reply» no abre caja nueva: reutiliza la fija de abajo (fuera del artículo)
     FIJA._a = a; FIJA._n = n;
-    if (RARA === 'caja_fija' || RARA === 'caja_doble') FIJA.setAttribute('aria-label', 'Replying to ' + nombre);
+    if (['caja_fija', 'caja_doble', 'caja_fija_estricta'].includes(RARA)) FIJA.setAttribute('aria-label', 'Replying to ' + nombre);
     if (RARA !== 'caja_fija_foco') FIJA.innerHTML = '<span>' + nombre + '</span>&nbsp;';
     FIJA.focus();
     if (RARA !== 'caja_doble') return;
@@ -673,14 +674,16 @@ if (filtro) filtro.onclick = () => {
 const OP_LISTA = %(op_lista)s, INICIAL = %(inicial)s, SIN_RECIENTES = %(sin_recientes)s, SIN_TODOS = %(sin_todos)s;
 function iniciar() {
 if (RARA === 'sin_articulo') { lista.setAttribute('role', 'article'); lista.setAttribute('aria-label', 'Comentarios'); }
-if (['caja_fija', 'caja_fija_mencion', 'caja_fija_foco', 'caja_doble'].includes(RARA)) {
+if (['caja_fija', 'caja_fija_mencion', 'caja_fija_foco', 'caja_doble', 'caja_fija_estricta'].includes(RARA)) {
   // Reel real (15 dic): una sola caja fija abajo, «Write a comment…». Tras «Reply», la misma caja responde a ESE
   // comentario (y, según la variante, cambia su aria-label y/o lleva la mención). Sin «Reply», primer nivel.
   FIJA = document.createElement('div'); FIJA.setAttribute('role', 'textbox'); FIJA.setAttribute('contenteditable', 'true');
   FIJA.setAttribute('aria-label', 'Write a comment…'); lista.after(FIJA);
   FIJA.addEventListener('keydown', async (e) => {
     if (e.key !== 'Enter' || e.shiftKey) return;
-    e.preventDefault(); const texto = FIJA.innerText, a = FIJA._a, n = FIJA._n;
+    e.preventDefault(); const texto = FIJA.innerText, a = FIJA._a;
+    // caja_fija_estricta: como puede hacer el real, borrar la mención quita el modo respuesta (sale suelta, §40.7)
+    const n = (RARA === 'caja_fija_estricta' && !FIJA.querySelector('span')) ? null : FIJA._n;
     FIJA._a = FIJA._n = null; FIJA.innerHTML = ''; FIJA.setAttribute('aria-label', 'Write a comment…');
     const d = await gql('CrearComentario', {post: POST, padre: n ? n.legacy_fbid : null, texto});
     if (d.errors) return;

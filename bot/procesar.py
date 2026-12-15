@@ -1604,9 +1604,15 @@ def confirmaciones_colgadas(conn: sqlite3.Connection, ahora: datetime, canal: Ca
                          "AND (confirmacion_en IS NULL OR confirmacion_en < ?)",
                          (canal.plataforma, iso(ahora - CONFIRMACION_COLGADA))).rowcount
         info = conn.execute("UPDATE contactos SET resultado = 'info_incierta' WHERE plataforma = ? "
-                            "AND resultado IN ('info_enviando', 'info_antigua_enviando') "
-                            "AND (contactado_en IS NULL OR contactado_en < ?)",
+                            "AND resultado = 'info_enviando' AND (contactado_en IS NULL OR contactado_en < ?)",
                             (canal.plataforma, iso(ahora - CONFIRMACION_COLGADA))).rowcount
+        # §38: la información antigua a medias también; cuenta para el tope de lo antiguo (evento `antiguo`).
+        antiguas = conn.execute("UPDATE contactos SET resultado = 'info_incierta' WHERE plataforma = ? "
+                                "AND resultado = 'info_antigua_enviando' AND (contactado_en IS NULL OR contactado_en < ?)",
+                                (canal.plataforma, iso(ahora - CONFIRMACION_COLGADA))).rowcount
+        info += antiguas
+        for _ in range(antiguas):
+            _evento(conn, "antiguo", "información a un chat antiguo (a medias: el proceso se cortó)", ahora, canal)
         # §38: un DM antiguo que quedó a medias (el proceso se cortó) → en el aire, con aviso de atención.
         dms = conn.execute("SELECT id, nombre FROM comentarios WHERE plataforma = ? AND estado = 'saltado' "
                            "AND motivo = 'antiguo_enviando' AND actualizado_en < ?",
@@ -1616,6 +1622,8 @@ def confirmaciones_colgadas(conn: sqlite3.Connection, ahora: datetime, canal: Ca
                      ultimo_error="mensaje privado antiguo a medias (el proceso se cortó)")
             _atencion(conn, d["id"], d["nombre"], "no se sabe si le llegó el mensaje privado (comentario antiguo)",
                       ahora, canal)
+            _evento(conn, "antiguo", "mensaje privado a un comentario antiguo (a medias: el proceso se cortó)", ahora,
+                    canal)
     if n:
         _evento(conn, "error", f"{n} confirmación(es) del número quedaron a medias (el proceso se cortó): no se "
                                "repiten", ahora, canal)

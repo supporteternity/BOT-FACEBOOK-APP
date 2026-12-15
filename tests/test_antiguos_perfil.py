@@ -532,7 +532,8 @@ def test_limite_o_permisos_vuelve_a_esperar_y_para_el_perfil(base, canal, error)
     cid = antiguo(base, 1)
     assert atender(base, canal) is True
     c = fila(base, cid)
-    assert (c["estado"], c["motivo"], c["dm_texto_id"], c["intentos"]) == ("saltado", "anterior", None, 1)
+    # El freno es del perfil, no del comentario: no gasta intento (auditoría del 15 dic).
+    assert (c["estado"], c["motivo"], c["dm_texto_id"], c["intentos"]) == ("saltado", "anterior", None, 0)
     assert base.execute("SELECT modo FROM estado_bot WHERE id = 2").fetchone()[0] != "activo"
     assert atender(base, canal) is False and len(canal.de("enviar_dm_comentario")) == 1
 
@@ -688,3 +689,87 @@ def test_dm_antiguo_cortado_pasa_a_en_el_aire_con_aviso(base, canal):
     procesar.confirmaciones_colgadas(base, AHORA + timedelta(minutes=11), PERFIL)
     assert (fila(base, cid)["estado"], fila(base, cid)["motivo"]) == ("fallido", "dm_incierto")
     assert base.execute("SELECT 1 FROM eventos WHERE tipo = 'atencion'").fetchone()
+
+
+# ---------------------------------------------------------------- auditoría del 15 dic (puntos 2 a 6)
+
+
+def test_sin_landing_en_el_dm_los_chats_siguen_y_se_avisa_una_vez(base, canal):
+    """Punto 2: un comentario cuyo DM no se puede preparar no frena lo demás ni se queda callado."""
+    with base:
+        base.execute("UPDATE textos SET contenido = 'Hola {nombre}, te paso la información' WHERE tipo = 'dm'")
+    cid = antiguo(base, 1)
+    chat(base, "301", [(False, "info")])
+    assert atender(base, canal) is True
+    assert [m for m, _ in canal.llamadas] == ["enviar_mensaje"]
+    assert (fila(base, cid)["motivo"], fila(base, cid)["intentos"]) == ("anterior", 0)
+    assert atender(base, canal, AHORA + timedelta(minutes=5)) is False
+    avisos = base.execute("SELECT detalle FROM eventos WHERE tipo = 'falta_texto'").fetchall()
+    assert len(avisos) == 1 and "{landing}" in avisos[0][0]
+
+
+def test_el_tope_cuenta_tambien_lo_que_quedo_en_el_aire(base, canal):
+    """Punto 3: con todo «en el aire», el tope de lo antiguo frena igual."""
+    config.guardar(base, "perfil_antiguos_dia", 2)
+    canal.poner("enviar_dm_comentario", ErrorRed("enviar_dm: tras_enviar", quiza_enviado=True))
+    for n in range(1, 6):
+        antiguo(base, n, hace_dias=n)
+    while atender(base, canal):
+        pass
+    assert len(canal.de("enviar_dm_comentario")) == 2
+    assert antiguos.enviados_24h(base, AHORA) == 2
+
+
+def test_lo_que_seguro_no_salio_no_cuenta_para_el_tope(base, canal):
+    config.guardar(base, "perfil_antiguos_dia", 1)
+    canal.poner("enviar_dm_comentario", ErrorPerfil("destinatario_restringido", "perfil/cerrado"), {"message_id": "x"})
+    antiguo(base, 1, hace_dias=1)
+    otro = antiguo(base, 2, hace_dias=2)
+    assert atender(base, canal) and atender(base, canal)
+    assert fila(base, otro)["motivo"] == "antiguo"
+    assert antiguos.enviados_24h(base, AHORA) == 1
+
+
+def test_tres_frenos_no_pierden_el_comentario(base, canal):
+    """Punto 4: el límite de Facebook no gasta los intentos del comentario."""
+    canal.poner("enviar_dm_comentario", LIMITE, LIMITE, LIMITE, {"message_id": "x"})
+    cid = antiguo(base, 1)
+    for _ in range(3):
+        assert atender(base, canal) is True
+        perfil_activo(base)  # la persona reanuda tras cada freno
+    assert fila(base, cid)["motivo"] == "anterior"
+    assert atender(base, canal) is True
+    assert fila(base, cid)["motivo"] == "antiguo"
+
+
+@pytest.mark.parametrize("error", [ErrorPerfil("destinatario_restringido", "perfil/cerrado"),
+                                   ErrorRed("enviar_dm: antes_de_enviar", quiza_enviado=False)],
+                         ids=["no_deja", "tres_fallos"])
+def test_no_se_insiste_por_otro_comentario(base, canal, error):
+    """Punto 5: a quien Facebook no deja escribir (o ya falló 3 veces) no se le intenta por sus otros comentarios."""
+    canal.poner("enviar_dm_comentario", error)
+    for n, post in enumerate(("perfil:500", "perfil:700", "perfil:800"), start=1):
+        antiguo(base, n, persona="42", post=post, hace_dias=n)
+    while atender(base, canal):
+        pass
+    # Cerrado: 1 intento. Tres fallos sin enviar: los 3 intentos del primer comentario y nada más.
+    assert len(canal.de("enviar_dm_comentario")) == (1 if isinstance(error, ErrorPerfil) else 3)
+    assert base.execute("SELECT COUNT(*) FROM comentarios WHERE user_id = 'perfil:42' AND motivo = 'anterior'"
+                        ).fetchone()[0] == 2
+
+
+def test_el_registro_explica_lo_antiguo(conn):
+    """Punto 6: el Registro enseña textos, no códigos, y el evento `antiguo` tiene nombre."""
+    from test_panel_perfil import CLAVE, entrar, meter, nuevo_cliente, perfil
+
+    from panel import admin
+
+    (config.carpeta_datos() / ".env").write_text(f"PANEL_CONTRASENA={CLAVE}\n", encoding="utf-8")
+    c = nuevo_cliente()
+    assert entrar(c).status_code == 303
+    meter(conn, "1", "anaantigua", plataforma="facebook_perfil", estado="completado", motivo="antiguo")
+    meter(conn, "2", "pepeantiguo", plataforma="facebook_perfil", estado="saltado", motivo="antiguo_no_enviado")
+    html = perfil(c).get("/registro").text
+    assert "sin respuesta en el comentario" in html and "Facebook no deja escribirle por privado" in html
+    assert "antiguo_no_enviado" not in html
+    assert "antiguo" in admin.EVENTOS

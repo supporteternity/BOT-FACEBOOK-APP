@@ -12,6 +12,12 @@ Orden de cada vuelta:
    aviso nuevo) → un paso de la cola (un comentario) → bandeja → mensajes (como mucho uno por paso). Con `frenado`,
    solo el desborde. §31: el DM va antes que la bandeja (leerla puede tardar minutos y lo retrasaba).
 6. Una `ParadaCanal` en cualquier punto → `freno.aplicar` y la vuelta se corta.
+
+§42 (decisión del usuario, 15 dic): con `perfil_publicaciones = 'todas'`, la ventana de `perfil_dias_publicaciones`
+cuenta desde la última actividad de cada publicación (último comentario guardado, última vez en la biografía o en un
+aviso, o `primera_vez`). Un aviso de una caducada la vuelve a leer ya; el de una propia desconocida la da de alta con
+la dirección del aviso. Lo antiguo (§38) no cuenta para el descanso largo y no retrasa lo nuevo: con un comentario
+nuevo en la cola, el paso siguiente va a los 30 s del antiguo.
 """
 
 from __future__ import annotations
@@ -57,6 +63,10 @@ PLAZO_NOTIFICACIONES = timedelta(seconds=90)
 NO_DISPONIBLE_PAUSA = timedelta(hours=12)  # §33: una publicación que el agente ya no puede abrir
 PUBLICACIONES_POR_AVISO = timedelta(minutes=5)  # §30: una publicación propia que aún no conocemos, como mucho así
 MAX_AVISOS = 50
+CADA_EVENTO_ORDEN = timedelta(hours=1)  # §42: «Más recientes» falló en una publicación, como mucho un evento por hora
+# §42: el último momento de actividad de una publicación (ISO UTC, se comparan como texto).
+ACTIVIDAD = ("MAX(p.primera_vez, COALESCE(p.vista_en, ''), COALESCE((SELECT MAX(c.recibido_en) FROM comentarios c "
+             "WHERE c.post_id = p.id), ''))")
 CADA_COLGADAS = timedelta(minutes=1)
 # §15, punto 3: si `comprobar_sesion` no da una respuesta válida 15 min seguidos, `computadora_con_problemas`; mientras
 # falle, se prueba otra vez como mucho una vez por minuto y el correo sale como mucho una vez al día.
@@ -106,6 +116,12 @@ class Cerebro:
         # cuando entra, se lee ya.
         self.biografia_urgente = False
         self.por_dar_de_alta: set[str] = set()
+        # §42: publicaciones dadas de alta por un aviso de comentario nuevo, hasta su primera lectura buena.
+        self.por_aviso: set[str] = set()
+        self.orden_avisado: dict[str, datetime] = {}  # §42: último evento «se leyó con Más relevantes» por publicación
+        # §42: hora del último mensaje antiguo que salió; con un comentario nuevo en la cola, el paso siguiente puede
+        # ir a los 30 s (pausa mínima) aunque la pausa de «Cada cuánto escribe» no haya acabado.
+        self.antiguo_en: datetime | None = None
         self.proxima_lenta: datetime | None = None  # §35: la vuelta lenta, repartida en la hora
         self.sesion_en: datetime | None = None
         self.sesion_falla_desde: datetime | None = None  # primera comprobación de sesión fallida seguida (§15.3)
@@ -259,12 +275,15 @@ class Cerebro:
         log.info("Perfil: sesión de Facebook recuperada")
 
     def _posts(self, ahora: datetime) -> list[sqlite3.Row]:
-        sql = "SELECT * FROM publicaciones WHERE plataforma = ? AND activa = 1"
+        """Las publicaciones que se leen. Con «todas», solo las que tuvieron actividad en los últimos
+        `perfil_dias_publicaciones` días (§42: antes contaba `primera_vez`, cuándo las descubrió el bot, y a la semana
+        de instalarlo dejaba de leerlas todas)."""
+        sql = "SELECT p.* FROM publicaciones p WHERE p.plataforma = ? AND p.activa = 1"
         args: tuple = (PERFIL.plataforma,)
         if config.leer(self.conn, "perfil_publicaciones") == "todas":
-            sql += " AND primera_vez > ?"
+            sql += f" AND {ACTIVIDAD} > ?"
             args += (iso(ahora - timedelta(days=config.leer(self.conn, "perfil_dias_publicaciones"))),)
-        return self.conn.execute(sql + " ORDER BY primera_vez DESC", args).fetchall()
+        return self.conn.execute(sql + " ORDER BY p.primera_vez DESC", args).fetchall()
 
     def _con_movimiento(self, post: sqlite3.Row, ahora: datetime) -> bool:
         if ahora - _fecha(post["primera_vez"]) < MOVIMIENTO_POST:
@@ -292,9 +311,10 @@ class Cerebro:
 
     def _avisos(self, lista, ahora: datetime) -> None:
         """Un aviso cuya firma cambió desde la última lectura = comentario nuevo en esa publicación: se lee la
-        primera. En la primera lectura solo se apuntan (lo de antes lo trae la vuelta lenta). Solo publicaciones que
-        ya conocemos y están activas; si el aviso es de una publicación propia que no conocemos, se vuelve a leer la
-        biografía (como mucho cada 5 min). Nunca se guarda nada de un aviso: solo dice qué leer."""
+        primera. En la primera lectura solo se apuntan (lo de antes lo trae la vuelta lenta). Solo publicaciones
+        activas. §42: una conocida que quedó fuera de la ventana vuelve a entrar (`vista_en`) y se lee ya; una propia
+        que no conocemos se da de alta con la dirección del aviso y se lee ya (y se vuelve a leer la biografía, como
+        mucho cada 5 min). Nunca se guarda un comentario de un aviso: solo dice qué leer."""
         if not isinstance(lista, list):
             return
         primera = self.firmas is None
@@ -312,20 +332,34 @@ class Cerebro:
             vistas[pid] = firma
             if primera or antes == firma:
                 continue
-            if pid in activas:
-                if pid not in self.urgentes:
-                    self.urgentes.append(pid)
-                    log.info("Aviso nuevo en %s: se lee ya", pid)
-            elif a.get("tuya") is True and self.conn.execute("SELECT 1 FROM publicaciones WHERE id = ?",
-                                                             (pid,)).fetchone() is None:
+            fila = None if pid in activas else self.conn.execute(
+                "SELECT activa FROM publicaciones WHERE id = ?", (pid,)).fetchone()
+            if pid in activas or (fila is not None and fila["activa"] == 1):
+                if pid not in activas:  # §42: conocida pero fuera de la ventana: el aviso la vuelve a meter
+                    detector.marcar_vista(self.conn, pid, ahora)
+                    log.info("Aviso nuevo en %s (fuera de la ventana): vuelve a entrar", pid)
+                self._urgente(pid)
+            elif fila is None and a.get("tuya") is True:
                 desconocida = True
-                self.por_dar_de_alta.add(pid)
+                # §42: el reel puede ser más antiguo que los 30 primeros de la biografía: se da de alta con el aviso.
+                detector.alta_por_aviso(self.conn, a, ahora)
+                if self.conn.execute("SELECT 1 FROM publicaciones WHERE id = ? AND activa = 1",
+                                     (pid,)).fetchone():
+                    self.por_aviso.add(pid)
+                    self._urgente(pid)
+                else:
+                    self.por_dar_de_alta.add(pid)
         self.firmas = vistas
         if desconocida and (self.publicaciones_por_aviso is None
                             or ahora - self.publicaciones_por_aviso >= PUBLICACIONES_POR_AVISO):
             self.publicaciones_por_aviso = ahora
             self.proximas_publicaciones = ahora
             self.biografia_urgente = True
+
+    def _urgente(self, pid: str) -> None:
+        if pid not in self.urgentes:
+            self.urgentes.append(pid)
+            log.info("Aviso nuevo en %s: se lee ya", pid)
 
     def _lectura(self, ahora: datetime) -> bool:
         """Como mucho una lectura de contenido por vuelta, primero la que pidió un aviso nuevo (§30). True si leyó
@@ -391,11 +425,32 @@ class Cerebro:
             log.warning("La publicación %s no se puede abrir (%s): no se vuelve a leer en 12 h", pid, e)
             self.proxima_lectura[pid] = ahora + NO_DISPONIBLE_PAUSA
             return True
-        detector.guardar_comentarios(self.conn, pid, leido.get("comentarios"), self.reloj())
+        relevantes = leido.get("orden") == "relevantes"
+        # §42: la primera lectura de una publicación dada de alta por un aviso: el comentario del aviso (el primero
+        # sin fecha, con «Más recientes» puesto) no es `anterior`.
+        aviso_nuevo = pid in self.por_aviso and leido.get("filtro") is True and not relevantes
+        detector.guardar_comentarios(self.conn, pid, leido.get("comentarios"), self.reloj(), aviso_nuevo=aviso_nuevo)
+        self.por_aviso.discard(pid)
+        if relevantes:
+            self._orden_relevantes(pid, ahora)
         if completo:
             self.completo_en[pid] = ahora
         self.proxima_lectura[pid] = ahora + ritmo_perfil.cada_comentarios(self._con_movimiento(post, ahora), self.rng)
         return True
+
+    def _orden_relevantes(self, pid: str, ahora: datetime) -> None:
+        """§42: el agente no pudo poner «Más recientes» y leyó con «Más relevantes» (puede esconder comentarios). Un
+        evento en el Registro, como mucho uno por publicación y hora."""
+        antes = self.orden_avisado.get(pid)
+        if antes is not None and ahora - antes < CADA_EVENTO_ORDEN:
+            return
+        self.orden_avisado[pid] = ahora
+        log.warning("Publicación %s leída con «Más relevantes» (no se pudo poner «Más recientes»)", pid)
+        with db.junto(self.conn):
+            self.conn.execute("INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES "
+                              "('perfil_orden_relevantes', ?, ?, ?)",
+                              (f"{pid}: no se pudo poner «Más recientes»; se leyó con «Más relevantes», que puede "
+                               "esconder comentarios", iso(ahora), PERFIL.plataforma))
 
     def _bandeja(self, ahora: datetime) -> bool:
         if self.proxima_bandeja is not None and ahora < self.proxima_bandeja:
@@ -419,16 +474,21 @@ class Cerebro:
                                  ).fetchone()[0]
 
     def _paso(self, ahora: datetime, modo: str) -> bool:
-        """Un comentario de la cola, respetando el ritmo. True si hizo algo."""
+        """Un comentario de la cola, respetando el ritmo. True si hizo algo. §42: tras un mensaje antiguo, un
+        comentario nuevo no espera la pausa entera (`_adelantar`)."""
+        adelantado = False
         if self.proximo_paso is not None and ahora < self.proximo_paso:
-            return False
+            if not self._adelantar(ahora):
+                return False
+            adelantado = True
         solo_desborde = modo != "activo" or procesar.circuito_abierto(self.conn, ahora, PERFIL) is not None
         if solo_desborde and procesar.desborde_por_modo(self.conn, ahora, PERFIL) is None:
             return False
         antes, salidas = self._acciones(), self.remoto().salidas
         atendidos = procesar.procesar_lote(self.conn, self.remoto(), ahora, self.rng, maximo=1, reloj=self.reloj,
                                            solo_desborde=solo_desborde, canal=PERFIL)
-        if not atendidos and not solo_desborde and self._acciones() == antes:
+        antiguo = False
+        if not adelantado and not atendidos and not solo_desborde and self._acciones() == antes:
             # §38: sin nada nuevo, un mensaje antiguo con palabra clave (si está encendido y queda cupo).
             try:
                 antiguos.atender(self.conn, self.remoto(), self.reloj(), self.rng)
@@ -438,24 +498,42 @@ class Cerebro:
                 log.exception("Fallo al atender lo antiguo del perfil")
                 if self.conn.in_transaction:
                     self.conn.rollback()
+            antiguo = self._acciones() != antes
         if self._acciones() == antes:
             return bool(atendidos)  # reglas (saltado, simulado…): sin pausa
-        self._tras_acciones(salidas, solo_desborde)
+        self._tras_acciones(salidas, solo_desborde, antiguo=antiguo)
         return True
 
-    def _tras_acciones(self, salidas_antes: int, solo_desborde: bool) -> None:
+    def _adelantar(self, ahora: datetime) -> bool:
+        """§42: la pausa en curso es la de un mensaje antiguo, ya pasó la mínima (30 s) y hay un comentario nuevo
+        listo en la cola: el paso va ya. Lo antiguo nunca retrasa lo nuevo."""
+        if self.antiguo_en is None or ahora < self.antiguo_en + ritmo_perfil.PAUSA_MINIMA:
+            return False
+        marcas = ",".join("?" * len(procesar.EN_COLA))
+        return self.conn.execute(
+            f"SELECT 1 FROM comentarios WHERE plataforma = ? AND estado IN ({marcas}) "
+            "AND (listo_desde IS NULL OR listo_desde <= ?) LIMIT 1",
+            (PERFIL.plataforma, *procesar.EN_COLA, iso(ahora))).fetchone() is not None
+
+    def _tras_acciones(self, salidas_antes: int, solo_desborde: bool, antiguo: bool = False) -> None:
         """Si algo pudo salir en Facebook, la pausa de siempre. Si no (p. ej. la pública no encontró el comentario),
-        30–60 s: un intento fallido no gasta el turno de los DMs de detrás (CONTRATOS §22)."""
+        30–60 s: un intento fallido no gasta el turno de los DMs de detrás (CONTRATOS §22). `antiguo` (§42): lo que
+        salió es un mensaje antiguo (§38)."""
         if self.remoto().salidas != salidas_antes:
-            self._pausar(solo_desborde)
+            self._pausar(solo_desborde, antiguo)
         else:
             self.proximo_paso = self.reloj() + ritmo_perfil.pausa_sin_salida(self.rng)
+        self.antiguo_en = self.reloj() if antiguo else None
 
-    def _pausar(self, solo_desborde: bool) -> None:
-        """La pausa tras una acción que sale (DM, respuesta o mensaje por Messenger), con su descanso largo."""
+    def _pausar(self, solo_desborde: bool, antiguo: bool = False) -> None:
+        """La pausa tras una acción que sale (DM, respuesta o mensaje por Messenger), con su descanso largo. §42: lo
+        antiguo lleva la pausa de «Cada cuánto escribe» (los antiguos siguen espaciados) pero no cuenta para el
+        descanso largo."""
         momento = self.reloj()
         if solo_desborde:
             espera = ritmo_perfil.pausa_desborde(self.rng)
+        elif antiguo:
+            espera = ritmo_perfil.pausa(self.conn, momento, self.rng)
         else:
             espera = ritmo_perfil.pausa(self.conn, momento, self.rng)
             largo = self.contador.accion()

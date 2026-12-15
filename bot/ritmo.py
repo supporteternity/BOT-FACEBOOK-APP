@@ -68,8 +68,9 @@ def dm_24h(conn: sqlite3.Connection, ahora: datetime, canal: Canal = PAGINA) -> 
     return conn.execute(f"SELECT COUNT(*) {_filtro_24h(canal)}", _args_24h(canal, ahora)).fetchone()[0]
 
 
-# Calentamiento del perfil (respuesta del dueño, 1 dic): (días desde el primer DM, tope máximo). Después, el elegido.
-CALENTAMIENTO = ((timedelta(days=7), 100), (timedelta(days=14), 250))
+# Calentamiento del perfil: (días desde el primer DM, tope máximo). Era 100 la 1.ª semana y 250 la 2.ª (respuesta del
+# dueño, 1 dic). Quitado por decisión del usuario (15 dic, CONTRATOS §37): vale siempre el tope elegido en el panel.
+CALENTAMIENTO: tuple[tuple[timedelta, int], ...] = ()
 
 
 def tope_dm(conn: sqlite3.Connection, ahora: datetime, canal: Canal = PAGINA) -> int:

@@ -289,7 +289,7 @@ def test_en_el_bucle_un_mensaje_por_paso_con_la_pausa(conn, vps, monkeypatch):
 
 
 def test_publicaciones_cada_20_min():
-    assert bucle.CADA_PUBLICACIONES == timedelta(minutes=20)
+    assert bucle.CADA_PUBLICACIONES == timedelta(minutes=5)  # §36 (antes 20 min)
 
 
 # ---------------------------------------------------------------- 8. DM sin la marca

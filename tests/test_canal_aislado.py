@@ -171,7 +171,8 @@ def test_el_tope_de_cada_canal_cuenta_solo_sus_dms(base):
     assert not ritmo.cupo_dm(base, AHORA).ok
     assert ritmo.cupo_dm(base, AHORA, PERFIL).ok
     assert ritmo.dm_24h(base, AHORA) == 3 and ritmo.dm_24h(base, AHORA, PERFIL) == 0
-    _acciones(base, 100, plataforma="facebook_perfil")  # primera semana del perfil: tope 100
+    config.guardar(base, "perfil_tope_diario_dm", 100)  # §37: sin calentamiento, vale el tope elegido
+    _acciones(base, 100, plataforma="facebook_perfil")
     assert not ritmo.cupo_dm(base, AHORA, PERFIL).ok
     config.guardar(base, "tope_diario_dm", 4)
     assert ritmo.cupo_dm(base, AHORA).ok  # los 100 del perfil no cuentan para la Página

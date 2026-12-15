@@ -60,6 +60,7 @@ from bot import (
 from bot.canal import (
     CODIGO_CERRADO_TRAS_PULSAR,
     PAGINA,
+    PERFIL,
     Canal,
     ParadaCanal,
     ajustes,
@@ -1479,6 +1480,8 @@ def _pide_info(conn: sqlite3.Connection, k: sqlite3.Row, texto: str, canal: Cana
         return False
     if not canal.sigue_solo and not _leer(conn, "desborde", canal):
         return False
+    if canal.plataforma == PERFIL.plataforma:
+        return True  # §36 (decisión del usuario, 15 dic): en el perfil, cualquier mensaje recibe la información una vez
     return k["resultado"] == "desborde" or escribio_palabra(texto, config.leer(conn, "palabras_clave"))
 
 

@@ -248,3 +248,21 @@ def test_la_primera_lectura_por_tandas_no_contesta_chats_viejos(conn):
 def test_sin_pendientes_en_el_resultado_no_se_da_por_leida(conn):
     bandeja.guardar(conn, {"chats": [chat("111", [("z1", False, "hola")])]}, AHORA)
     assert bandeja.guardar(conn, {"chats": [chat("222", [("y1", False, "academia")])]}, AHORA) == 0
+
+
+def test_cualquier_mensaje_recibe_la_informacion_una_vez(conn):
+    """§36 (decisión del usuario, 15 dic): en el perfil, quien escribe cualquier cosa por Messenger (sin teléfono ni
+    palabra clave) recibe la información una vez. Nunca otra vez, ni a quien ya tuvo el DM."""
+    config.guardar(conn, "perfil_modo_prueba", False)
+    ya_leida(conn)
+    bandeja.guardar(conn, {"chats": [chat("999", [("a1", False, "Hola, buenas tardes")])]}, AHORA)
+    procesar.procesar_mensajes(conn, None, AHORA, canal=PERFIL)
+    assert conn.execute("SELECT resultado FROM contactos WHERE user_id = 'perfil:999'").fetchone()[0] == \
+        "info_pendiente"
+    # Quien ya recibió el DM del comentario no recibe otra cosa por escribir.
+    with conn:
+        conn.execute("INSERT INTO contactos (user_id, usuario, plataforma, resultado) VALUES ('perfil:998', 'x', ?, 'dm')",
+                     (PERFIL.plataforma,))
+    bandeja.guardar(conn, {"chats": [chat("998", [("b1", False, "gracias!")])]}, AHORA)
+    procesar.procesar_mensajes(conn, None, AHORA, canal=PERFIL)
+    assert conn.execute("SELECT resultado FROM contactos WHERE user_id = 'perfil:998'").fetchone()[0] == "dm"

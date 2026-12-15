@@ -23,7 +23,7 @@ from datetime import datetime, timedelta
 
 from bot.canal import CODIGO_CERRADO_TRAS_PULSAR, ErrorPerfil, ParadaCanal
 from bot.graph import ErrorRed
-from bot.perfil import trabajos
+from bot.perfil import computadora, trabajos
 
 log = logging.getLogger("bot.perfil.remoto")
 
@@ -71,6 +71,14 @@ class PerfilRemoto:
                     self.salidas += 1
                 return interpretar(tipo, resultado)
             if t["estado"] in ("pendiente", "entregado") and self.reloj() < vence:
+                if tipo not in trabajos.ESCRITURA and computadora.estado(self.conn, self.reloj()) == "desconectada":
+                    # §36: con lecturas seguidas casi siempre hay una en curso; si la computadora deja de dar
+                    # señales, no se esperan sus 5 min (una lectura no escribe nada: dejarla es seguro).
+                    estado = trabajos.vencer(self.conn, tid, self.reloj())
+                    if estado != "hecho":
+                        raise ErrorRed(f"trabajo {tipo}: la computadora del perfil dejó de dar señales",
+                                       quiza_enviado=False)
+                    continue
                 self.dormir(self.sondeo_s)
                 continue
             estado = t["estado"]

@@ -427,13 +427,13 @@ def test_el_equipo_no_ve_el_boton_conectar_facebook(conn, equipo):
 # ---------------------------------------------------------------- calentamiento
 
 
-@pytest.mark.parametrize("primero, texto, tope", [
-    (None, "Semana 1 de calentamiento: hasta 100 al día (después, 250 y luego tu tope)", 100),
-    (timedelta(days=3), "Semana 1 de calentamiento: hasta 100 al día", 100),
-    (timedelta(days=8), "Semana 2 de calentamiento: hasta 250 al día", 250),
-    (timedelta(days=20), "Calentamiento terminado: hasta 750 al día", 750),
+@pytest.mark.parametrize("primero, texto, tope", [  # §37: sin calentamiento, siempre el tope elegido
+    (None, "Hasta 750 al día (tu tope)", 750),
+    (timedelta(days=3), "Hasta 750 al día (tu tope)", 750),
+    (timedelta(days=8), "Hasta 750 al día (tu tope)", 750),
+    (timedelta(days=20), "Hasta 750 al día (tu tope)", 750),
 ])
-def test_calentamiento_100_250_y_tope(dueno, conn, primero, texto, tope):
+def test_sin_calentamiento_el_tope_elegido(dueno, conn, primero, texto, tope):
     config.guardar(conn, "perfil_tope_diario_dm", 750)
     if primero:
         dm(conn, primero)
@@ -459,7 +459,7 @@ def test_ajustes_del_perfil_tres_botones_y_sin_lo_fijado(dueno):
         assert f'name="perfil_tope_diario_dm" value="{valor}"' in html
     assert 'name="perfil_tope_diario_dm" value="500" checked' in html and "Recomendado" in html
     assert html.count("opcion-riesgo") == 2 and 'name="entiendo_riesgo"' in html
-    assert "100 al día la primera semana y 250 la segunda" in html
+    assert "100 al día la primera semana y 250 la segunda" not in html  # §37: sin calentamiento
     assert "perfil_publicaciones" not in html and "perfil_bandeja" not in html
     assert 'name="tope_diario_dm"' not in html  # los de la Página, en la vista de la Página
 

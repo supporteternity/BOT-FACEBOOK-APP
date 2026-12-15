@@ -45,7 +45,7 @@ def _correo_listo() -> bool:
 
 ARCHIVO_CANDADO = "perfil.lock"
 CADA_SESION = timedelta(minutes=30)
-CADA_PUBLICACIONES = timedelta(minutes=20)  # §15, punto 7 (antes, 3 h)
+CADA_PUBLICACIONES = timedelta(minutes=5)  # §36: los reels nuevos entran antes (antes 20 min; §15.7: antes, 3 h)
 REPASO_COMPLETO = timedelta(hours=12)
 MOVIMIENTO_POST = timedelta(hours=3)
 MOVIMIENTO_COMENTARIO = timedelta(minutes=30)

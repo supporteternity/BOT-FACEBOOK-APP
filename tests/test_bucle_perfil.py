@@ -511,8 +511,8 @@ def test_un_reel_nuevo_avisado_entra_y_se_lee_aunque_la_vuelta_lenta_gastara_su_
 
 
 def test_la_vuelta_lenta_reparte_sus_lecturas_en_la_hora(conn, vps):
-    """§35 (log del cliente, 14 dic): las 20 lecturas de la hora se gastaban en ~10 min y luego ~45 min sin leer: un
-    comentario esperaba a la siguiente ráfaga. Ahora, una cada ~3 min, sin pasar de 20 por hora."""
+    """§35 (log del cliente, 14 dic): las lecturas de la hora se gastaban en ráfaga y luego ~45 min sin leer: un
+    comentario esperaba a la siguiente ráfaga. Ahora, repartidas (§36: 120 por hora, ~cada 30 s), sin pasar del tope."""
     _, agente, reloj = vps
     _muchas_publicaciones(conn, agente, 35)
     c = cerebro(conn, agente, reloj)
@@ -521,6 +521,6 @@ def test_la_vuelta_lenta_reparte_sus_lecturas_en_la_hora(conn, vps):
         "SELECT creado_en FROM trabajos_perfil WHERE tipo IN ('leer_publicaciones', 'leer_comentarios') ORDER BY id")]
     assert len(horas) >= 30
     huecos = [(b - a).total_seconds() for a, b in itertools.pairwise(horas)]
-    assert max(huecos) <= 5 * 60 and min(huecos) >= 2 * 60
+    assert max(huecos) <= 5 * 60 and min(huecos) >= 20  # §36: separación de 3600/120 s ±25 %
     for i, h in enumerate(horas):
         assert sum(1 for x in horas[i:] if x - h < timedelta(hours=1)) <= ritmo_perfil.LECTURAS_HORA

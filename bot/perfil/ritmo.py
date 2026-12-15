@@ -30,8 +30,8 @@ LARGO_CADA = (12, 20)
 LARGO_DURA = (5 * 60, 15 * 60)
 PAUSA_DESBORDE = (20.0, 40.0)
 PAUSA_SIN_SALIDA = (30.0, 60.0)  # tras un intento que no sacó nada (CONTRATOS §22)
-LECTURAS_HORA = 20
-LECTURAS_HORA_AVISO = 40  # §30: con las que pide un aviso nuevo
+LECTURAS_HORA = 120  # §36 (decisión del usuario, 15 dic): cada publicación ~cada 60 s; antes 20
+LECTURAS_HORA_AVISO = 150  # §30 y §36: con las que pide un aviso nuevo
 NOTIFICACIONES_HORA = 90  # §31 (decisión del usuario, 14 dic): el DM en ~1,5 min; antes 45
 NOTIFICACIONES_CADA = (30, 60)  # antes (60, 120)
 BANDEJA_HORA = 20
@@ -133,5 +133,7 @@ def cada_bandeja(rng: random.Random) -> timedelta:
 
 
 def cada_comentarios(con_movimiento: bool, rng: random.Random) -> timedelta:
-    """Cada 3–5 min si la publicación tiene movimiento; si no, cada 6–12 min (§3.1)."""
-    return timedelta(seconds=rng.uniform(180, 300) if con_movimiento else rng.uniform(360, 720))
+    """§36 (decisión del usuario, 15 dic): cada publicación, cada ~60 s (50–70 s), tenga o no movimiento. Cada lectura
+    tarda ~25 s en el Facebook real: con muchas publicaciones, el navegador lee sin parar y cada una vuelve a tocar
+    cuando le llega el turno. Antes: 3–5 min con movimiento, 6–12 min sin él."""
+    return timedelta(seconds=rng.uniform(50, 70))

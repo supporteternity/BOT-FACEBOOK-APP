@@ -39,7 +39,7 @@
       </fieldset>
       <fieldset class="ritmo-grupo">
         <legend><span class="ritmo-num">2</span>Máximo de mensajes al día</legend>
-        <p class="ayuda">Quien no entra hoy espera a mañana, en su sitio, o recibe la respuesta pública del extra.{% if es_perfil %} Durante el calentamiento el máximo real es más bajo: 100 al día la primera semana y 250 la segunda.{% endif %}</p>
+        <p class="ayuda">Quien no entra hoy espera a mañana, en su sitio, o recibe la respuesta pública del extra.</p>
         {% for t in topes_dia %}
         <label class="velocidad{% if t > tope_recomendado %} velocidad-riesgo{% elif t == tope_recomendado %} velocidad-recomendada{% endif %}">
           <input type="radio" name="tope" value="{{ t }}" {% if t == tope_elegido %}checked{% endif %}>

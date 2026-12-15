@@ -462,6 +462,8 @@ def calentamiento(conn: sqlite3.Connection, momento: datetime) -> dict:
     primero = conn.execute("SELECT MIN(hecho_en) FROM acciones WHERE plataforma = ? AND tipo = 'dm' AND resultado = 'ok'",
                            (PERFIL.plataforma,)).fetchone()[0]
     edad = momento - _fecha(primero) if primero else timedelta(0)
+    if len(ritmo.CALENTAMIENTO) < 2:  # §37: sin calentamiento (decisión del usuario, 15 dic)
+        return {"semana": None, "tope": elegido, "texto": f"Hasta {elegido} al día (tu tope)"}
     (hasta1, tope1), (hasta2, tope2) = ritmo.CALENTAMIENTO
     if edad < hasta1:
         return {"semana": 1, "tope": min(elegido, tope1),

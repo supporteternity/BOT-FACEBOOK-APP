@@ -46,23 +46,23 @@ def test_por_defecto_cada_2_minutos_y_medio(conn):
 
 @pytest.mark.parametrize("dias", [0, 6, 9, 13])
 @pytest.mark.parametrize("cada", [450, 150, 40])
-def test_en_el_calentamiento_tambien_la_elegida(conn, dias, cada):
-    """CONTRATOS §21: el calentamiento limita el tope del día, no la pausa."""
+def test_desde_el_primer_dia_tope_y_pausa_elegidos(conn, dias, cada):
+    """§37 (decisión del usuario, 15 dic): sin calentamiento. Desde el primer día valen el tope y la pausa elegidos."""
     config.guardar(conn, "perfil_cada_dm", cada)
     dm_ok(conn, AHORA - timedelta(days=dias))
-    assert ritmo_base.tope_dm(conn, AHORA, PERFIL) < config.leer(conn, "perfil_tope_diario_dm")
+    assert ritmo_base.tope_dm(conn, AHORA, PERFIL) == config.leer(conn, "perfil_tope_diario_dm")
     assert ritmo.pausa_media(conn, AHORA).total_seconds() == pytest.approx(cada)
 
 
-@pytest.mark.parametrize("dias,tope", [(0, 100), (6, 100), (8, 250), (13, 250), (15, 1000)])
-def test_calentamiento_100_250_y_despues_el_elegido(conn, dias, tope):
+@pytest.mark.parametrize("dias,tope", [(0, 1000), (6, 1000), (8, 1000), (13, 1000), (15, 1000)])
+def test_sin_calentamiento_siempre_el_elegido(conn, dias, tope):
     config.guardar(conn, "perfil_tope_diario_dm", 1000)
     dm_ok(conn, AHORA - timedelta(days=dias))
     assert ritmo_base.tope_dm(conn, AHORA, PERFIL) == tope
 
 
-def test_sin_ningun_dm_es_la_primera_semana(conn):
-    assert ritmo_base.tope_dm(conn, AHORA, PERFIL) == 100
+def test_sin_ningun_dm_ya_vale_el_elegido(conn):
+    assert ritmo_base.tope_dm(conn, AHORA, PERFIL) == config.leer(conn, "perfil_tope_diario_dm")
     assert ritmo.pausa_media(conn, AHORA).total_seconds() == pytest.approx(150)  # §21: la elegida
 
 
@@ -120,21 +120,23 @@ def test_desborde_frenado_de_20_a_40_s():
     assert all(20 <= ritmo.pausa_desborde(rng).total_seconds() <= 40 for _ in range(100))
 
 
-def test_como_mucho_20_lecturas_por_hora(conn):
-    for i in range(20):
-        trabajos.crear(conn, "leer_comentarios", {}, AHORA - timedelta(minutes=50 - i), trabajos.PLAZO_LECTURA)
+def test_como_mucho_120_lecturas_por_hora(conn):
+    """§36: 120 por hora (antes 20)."""
+    for i in range(ritmo.LECTURAS_HORA):
+        trabajos.crear(conn, "leer_comentarios", {}, AHORA - timedelta(minutes=50, seconds=-i),
+                       trabajos.PLAZO_LECTURA)
     assert not ritmo.cupo_lecturas(conn, AHORA)
     assert ritmo.cupo_bandeja(conn, AHORA)  # la bandeja va aparte
     assert ritmo.cupo_lecturas(conn, AHORA + timedelta(minutes=11))
 
 
-def test_lecturas_con_movimiento_mas_seguidas():
+def test_cada_publicacion_cada_60_s():
+    """§36 (decisión del usuario, 15 dic): cada publicación ~cada 60 s, con o sin movimiento."""
     rng = random.Random(1)
-    assert all(180 <= ritmo.cada_comentarios(True, rng).total_seconds() <= 300 for _ in range(50))
-    assert all(360 <= ritmo.cada_comentarios(False, rng).total_seconds() <= 720 for _ in range(50))
+    assert all(50 <= ritmo.cada_comentarios(m, rng).total_seconds() <= 70 for m in (True, False) for _ in range(50))
 
 
-def test_notificaciones_aparte_y_lecturas_por_aviso_hasta_40(conn):
+def test_notificaciones_aparte_y_lecturas_por_aviso_aparte(conn):
     """CONTRATOS §30 y §31: las notificaciones (cada 30–60 s, 90 por hora) no gastan las 20 lecturas de la vuelta
     lenta, y una lectura que pide un aviso nuevo puede llegar a 40."""
     for i in range(89):
@@ -144,12 +146,12 @@ def test_notificaciones_aparte_y_lecturas_por_aviso_hasta_40(conn):
     assert ritmo.cupo_lecturas(conn, AHORA)
     trabajos.crear(conn, "leer_notificaciones", {}, AHORA - timedelta(minutes=1), trabajos.PLAZO_LECTURA)
     assert not ritmo.cupo_notificaciones(conn, AHORA)
-    for i in range(20):
-        trabajos.crear(conn, "leer_comentarios", {}, AHORA - timedelta(minutes=40 - i), trabajos.PLAZO_LECTURA)
+    for i in range(ritmo.LECTURAS_HORA):
+        trabajos.crear(conn, "leer_comentarios", {}, AHORA - timedelta(minutes=40, seconds=-i), trabajos.PLAZO_LECTURA)
     assert not ritmo.cupo_lecturas(conn, AHORA)
     assert ritmo.cupo_lecturas(conn, AHORA, por_aviso=True)
-    for i in range(20):
-        trabajos.crear(conn, "leer_comentarios", {}, AHORA - timedelta(minutes=20 - i), trabajos.PLAZO_LECTURA)
+    for i in range(ritmo.LECTURAS_HORA_AVISO - ritmo.LECTURAS_HORA):
+        trabajos.crear(conn, "leer_comentarios", {}, AHORA - timedelta(minutes=20, seconds=-i), trabajos.PLAZO_LECTURA)
     assert not ritmo.cupo_lecturas(conn, AHORA, por_aviso=True)
     rng = random.Random(3)
     assert all(30 <= ritmo.cada_notificaciones(rng).total_seconds() <= 60 for _ in range(50))  # §31

@@ -401,9 +401,9 @@ def test_calentamiento_y_tope_del_perfil(base):
     from bot import ritmo
 
     assert config.leer(base, "perfil_tope_diario_dm") == 500
-    assert ritmo.tope_dm(base, AHORA, PERFIL) == 100  # sin ningún DM aún: primera semana
+    assert ritmo.tope_dm(base, AHORA, PERFIL) == 500  # §37: sin calentamiento, desde el primer día
     _dms_hechos(base, 1, hace=timedelta(days=8))
-    assert ritmo.tope_dm(base, AHORA, PERFIL) == 250
+    assert ritmo.tope_dm(base, AHORA, PERFIL) == 500
     _dms_hechos(base, 1, hace=timedelta(days=15))
     assert ritmo.tope_dm(base, AHORA, PERFIL) == 500
     config.guardar(base, "perfil_tope_diario_dm", 1000)
@@ -430,7 +430,8 @@ def test_tope_del_perfil_solo_admite_los_botones():
 
 
 def test_desborde_por_tope_en_el_perfil(base, canal):
-    _dms_hechos(base, 100)  # primera semana: tope 100, lleno
+    config.guardar(base, "perfil_tope_diario_dm", 100)  # §37: sin calentamiento, el tope elegido (aquí 100, lleno)
+    _dms_hechos(base, 100)
     cid = meter_perfil(base, 1)
     assert lote(base, canal) == 1
     assert fila(base, cid)["estado"] == "completado_desborde"
@@ -466,6 +467,7 @@ def test_si_el_freno_vino_del_desborde_se_para_todo(base, canal):
 
 
 def test_ritmo_propio_del_desborde_del_perfil(base, canal):
+    config.guardar(base, "perfil_tope_diario_dm", 100)
     _dms_hechos(base, 100)
     meter_perfil(base, 1)
     meter_perfil(base, 2, persona="888")

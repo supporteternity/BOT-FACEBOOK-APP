@@ -30,7 +30,7 @@ from bot import alertas, config, db, procesar, redaccion
 from bot.canal import PERFIL, ErrorPerfil, ParadaCanal
 from bot.freno import Alerta, Freno
 from bot.graph import ErrorRed
-from bot.perfil import bandeja, computadora, detector, trabajos
+from bot.perfil import antiguos, bandeja, computadora, detector, trabajos
 from bot.perfil import freno as freno_perfil
 from bot.perfil import ritmo as ritmo_perfil
 from bot.perfil.remoto import PerfilRemoto
@@ -428,6 +428,16 @@ class Cerebro:
         antes, salidas = self._acciones(), self.remoto().salidas
         atendidos = procesar.procesar_lote(self.conn, self.remoto(), ahora, self.rng, maximo=1, reloj=self.reloj,
                                            solo_desborde=solo_desborde, canal=PERFIL)
+        if not atendidos and not solo_desborde and self._acciones() == antes:
+            # §38: sin nada nuevo, un mensaje antiguo con palabra clave (si está encendido y queda cupo).
+            try:
+                antiguos.atender(self.conn, self.remoto(), self.reloj(), self.rng)
+            except ParadaCanal:
+                raise
+            except Exception:  # un fallo de lo antiguo nunca corta la vuelta (bandeja y mensajes van después)
+                log.exception("Fallo al atender lo antiguo del perfil")
+                if self.conn.in_transaction:
+                    self.conn.rollback()
         if self._acciones() == antes:
             return bool(atendidos)  # reglas (saltado, simulado…): sin pausa
         self._tras_acciones(salidas, solo_desborde)

@@ -1450,7 +1450,9 @@ def _fallo_mensaje(conn: sqlite3.Connection, mensaje_id: int, e: Exception, ahor
 # ---------------------------------------------------------------- información por Messenger (modo desborde)
 
 # Quien ya la tiene, la está recibiendo o quizá la recibió: nunca se le vuelve a mandar.
-SIN_INFO_OTRA_VEZ = ("dm", "info", "info_pendiente", "info_enviando", "info_incierta", "info_simulada")
+# `info_antigua_enviando`: la información antigua (§38) está saliendo o quedó a medias: nunca otra vez.
+SIN_INFO_OTRA_VEZ = ("dm", "info", "info_pendiente", "info_enviando", "info_incierta", "info_simulada",
+                     "info_antigua_enviando")
 
 
 def _sin_acentos(texto: str) -> str:
@@ -1602,15 +1604,25 @@ def confirmaciones_colgadas(conn: sqlite3.Connection, ahora: datetime, canal: Ca
                          "AND (confirmacion_en IS NULL OR confirmacion_en < ?)",
                          (canal.plataforma, iso(ahora - CONFIRMACION_COLGADA))).rowcount
         info = conn.execute("UPDATE contactos SET resultado = 'info_incierta' WHERE plataforma = ? "
-                            "AND resultado = 'info_enviando' AND (contactado_en IS NULL OR contactado_en < ?)",
+                            "AND resultado IN ('info_enviando', 'info_antigua_enviando') "
+                            "AND (contactado_en IS NULL OR contactado_en < ?)",
                             (canal.plataforma, iso(ahora - CONFIRMACION_COLGADA))).rowcount
+        # §38: un DM antiguo que quedó a medias (el proceso se cortó) → en el aire, con aviso de atención.
+        dms = conn.execute("SELECT id, nombre FROM comentarios WHERE plataforma = ? AND estado = 'saltado' "
+                           "AND motivo = 'antiguo_enviando' AND actualizado_en < ?",
+                           (canal.plataforma, iso(ahora - CONFIRMACION_COLGADA))).fetchall()
+        for d in dms:
+            _cambiar(conn, d["id"], ahora, estado="fallido", motivo=DM_INCIERTO,
+                     ultimo_error="mensaje privado antiguo a medias (el proceso se cortó)")
+            _atencion(conn, d["id"], d["nombre"], "no se sabe si le llegó el mensaje privado (comentario antiguo)",
+                      ahora, canal)
     if n:
         _evento(conn, "error", f"{n} confirmación(es) del número quedaron a medias (el proceso se cortó): no se "
                                "repiten", ahora, canal)
     if info:
         _evento(conn, "error", f"{info} información(es) por Messenger quedaron a medias (el proceso se cortó): no se "
                                "repiten", ahora, canal)
-    return n + info
+    return n + info + len(dms)
 
 
 def _nombre_conocido(conn: sqlite3.Connection, psid: str) -> str:

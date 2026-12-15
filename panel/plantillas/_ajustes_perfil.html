@@ -47,6 +47,24 @@
     </div>
   </section>
 
+  <section class="tarjeta" id="antiguos" aria-labelledby="t-antiguos">
+    <h2 id="t-antiguos">Lo antiguo</h2>
+    <div class="campo">
+      <label class="interruptor"><input type="checkbox" name="perfil_antiguos" value="1" {% if cfg.perfil_antiguos %}checked{% endif %}>
+        <span>Atender lo antiguo con palabra clave<span class="ayuda">Comentarios de antes de conectar el perfil y chats de Messenger sin contestar que llevan una de las palabras de abajo: el perfil les manda el mensaje privado, sin respuesta en el comentario. Solo cuando no queda nada nuevo, del más reciente al más viejo y un solo mensaje por persona.</span></span></label>
+    </div>
+    <div class="campo">
+      <label for="antiguos-dia">Máximo de mensajes antiguos al día</label>
+      <input id="antiguos-dia" class="corto" type="number" min="1" max="200" name="perfil_antiguos_dia" value="{{ cfg.perfil_antiguos_dia }}" inputmode="numeric">
+      <p class="ayuda">Entre 1 y 200. Cuentan también para el máximo de mensajes privados al día. Para empezar, 10, y mira el <a href="/registro">Registro</a>.</p>
+    </div>
+    <div class="campo">
+      <label for="palabras-antiguos">Palabras para lo antiguo</label>
+      <textarea id="palabras-antiguos" name="perfil_palabras_antiguos" rows="4" spellcheck="false">{{ cfg.perfil_palabras_antiguos | join('\n') }}</textarea>
+      <p class="ayuda">Una por línea. Basta con que aparezca la palabra entera, sin importar mayúsculas ni acentos. No cambia la palabra clave de los textos.</p>
+    </div>
+  </section>
+
   <section class="tarjeta" aria-labelledby="t-descanso">
     <h2 id="t-descanso">Descanso diario</h2>
     <div class="campo campo-franja">

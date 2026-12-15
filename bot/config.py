@@ -79,6 +79,11 @@ DEFAULTS: dict[str, Any] = {
     "perfil_dias_publicaciones": 7,
     "perfil_descanso": "02:00-06:00",  # 4 h cada noche, hora del cliente
     "perfil_zona": ZONA_HORARIA,
+    # Lo antiguo con palabra clave (CONTRATOS §38, decisión del usuario, 15 dic): comentarios `saltado/anterior` y
+    # chats sin contestar que llevan una de estas palabras reciben la información, solo con la cola nueva vacía.
+    "perfil_antiguos": False,
+    "perfil_antiguos_dia": 50,  # mensajes antiguos (comentarios + chats) en 24 h
+    "perfil_palabras_antiguos": ["ventas", "venta", "info", "información"],
     # Fase P2 (CONTRATOS §9.2): versión mínima del agente de la computadora. Vacío = la que pide el código del VPS.
     "perfil_version_minima_agente": "",
 }
@@ -183,7 +188,7 @@ def validar(clave: str, valor: Any) -> Any:
         raise ErrorConfig(f"{clave!r} solo admite {', '.join(map(str, OPCIONES[clave]))}, llegó {valor!r}")
     if clave == "descanso" and valor and not _franja_valida(valor):
         raise ErrorConfig(f"{clave!r} tiene que ser «HH:MM-HH:MM» (o vacío: sin descanso), llegó {valor!r}")
-    if clave == "palabras_clave" and (motivo := _motivo_palabras(valor)):
+    if clave in ("palabras_clave", "perfil_palabras_antiguos") and (motivo := _motivo_palabras(valor)):
         raise ErrorConfig(motivo)
     if clave == "perfil_descanso" and not _franja_valida(valor):
         raise ErrorConfig(f"{clave!r} tiene que ser «HH:MM-HH:MM», llegó {valor!r}")
@@ -241,6 +246,7 @@ RANGOS: dict[str, tuple[int, int]] = {
     "cola_alerta": (1, 1_000_000),
     "perfil_tope_diario_desborde": (0, 1000),
     "perfil_dias_publicaciones": (1, 30),
+    "perfil_antiguos_dia": (1, 200),
 }
 # Máximo de mensajes privados al día que se elige con botones, como en el bot de TikTok (CONTRATOS §14, 7 dic):
 # clave → (opciones, recomendada). Las de más de la recomendada van en rojo y piden «Entiendo el riesgo».

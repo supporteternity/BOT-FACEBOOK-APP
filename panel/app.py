@@ -1724,6 +1724,11 @@ def crear_app() -> FastAPI:
                                                            "\n".join(cfg["perfil_usuarios_prueba"])))),
             "perfil_descanso": f"{desde}-{hasta}" if desde or hasta else cfg["perfil_descanso"],
             "perfil_zona": str(form.get("perfil_zona", cfg["perfil_zona"])).strip(),
+            # §38: lo antiguo con palabra clave
+            "perfil_antiguos": form.get("perfil_antiguos") == "1",
+            "perfil_antiguos_dia": str(form.get("perfil_antiguos_dia", cfg["perfil_antiguos_dia"])).strip(),
+            "perfil_palabras_antiguos": _lineas(str(form.get("perfil_palabras_antiguos",
+                                                             "\n".join(cfg["perfil_palabras_antiguos"])))),
             **compartidos_del_form(form, cfg),
         }
         riesgo = form.get("entiendo_riesgo") == "1"
@@ -1753,7 +1758,17 @@ def crear_app() -> FastAPI:
             if not config._zona_valida(escrito["perfil_zona"]):
                 raise ValueError(f"«{escrito['perfil_zona']}» no es una zona horaria conocida. Escríbela como "
                                  "America/Denver o Europe/Madrid.")
-            nuevos = {**escrito, "perfil_tope_diario_dm": tope, "perfil_tope_diario_desborde": desborde}
+            try:
+                antiguos_dia = int(escrito["perfil_antiguos_dia"])
+            except ValueError:
+                raise ValueError("«Máximo de mensajes antiguos al día» tiene que ser un número.") from None
+            minimo, maximo = config.RANGOS["perfil_antiguos_dia"]
+            if not minimo <= antiguos_dia <= maximo:
+                raise ValueError(f"«Máximo de mensajes antiguos al día» tiene que estar entre {minimo} y {maximo}.")
+            if motivo := config._motivo_palabras(escrito["perfil_palabras_antiguos"]):
+                raise ValueError(f"palabras para lo antiguo: {motivo[:1].lower()}{motivo[1:]}")
+            nuevos = {**escrito, "perfil_tope_diario_dm": tope, "perfil_tope_diario_desborde": desborde,
+                      "perfil_antiguos_dia": antiguos_dia}
             validar_compartidos(nuevos)
             for clave, valor in nuevos.items():
                 config.validar(clave, valor)

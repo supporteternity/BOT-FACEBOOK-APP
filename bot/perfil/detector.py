@@ -7,6 +7,10 @@ agente; guardar y decidir, el VPS. Todo con `INSERT OR IGNORE`: un resultado rep
 - Respuesta a otro comentario → `es_respuesta = 1` (procesar la salta).
 - Lo comentado antes de vincular el perfil → `saltado/anterior`. Sin fecha, en la primera lectura de una publicación,
   también: nunca se escribe a quien comentó antes de vincular. Así esos comentarios cuentan como conocidos.
+  §42: si la publicación entró por un aviso «comentó tu publicación» nuevo (`aviso_nuevo`), el primero sin fecha de la
+  lista («Más recientes» puesto) es el del aviso y queda pendiente; el resto sin fecha, `anterior`.
+- `vista_en` (§42): última vez que la publicación salió en la biografía o en un aviso. La ventana de
+  `perfil_dias_publicaciones` cuenta desde ahí (o desde su último comentario), no desde `primera_vez`.
 """
 
 from __future__ import annotations
@@ -52,11 +56,42 @@ def guardar_publicaciones(conn: sqlite3.Connection, lista, ahora: datetime) -> i
             url = _texto(p.get("url"), 500)
             url = url if re.match(r"https://(www\.|m\.)?facebook\.com/", url) else None
             tipo = "reel" if p.get("tipo") == "reel" else "post"
+            pid = f"perfil:{p['id']}"
             nuevas += conn.execute(
-                "INSERT OR IGNORE INTO publicaciones (id, tipo, enlace, primera_vez, activa, plataforma) "
-                "VALUES (?, ?, ?, ?, ?, ?)", (f"perfil:{p['id']}", tipo, url, iso(ahora), activa,
-                                              PERFIL.plataforma)).rowcount
+                "INSERT OR IGNORE INTO publicaciones (id, tipo, enlace, primera_vez, activa, plataforma, vista_en) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)", (pid, tipo, url, iso(ahora), activa, PERFIL.plataforma,
+                                                 iso(ahora))).rowcount
+            # §42: sigue en la biografía → sigue viva. Una dada de alta por un aviso coge aquí su enlace si no tenía.
+            conn.execute("UPDATE publicaciones SET vista_en = ?, enlace = COALESCE(enlace, ?) WHERE id = ?",
+                         (iso(ahora), url, pid))
     return nuevas
+
+
+def alta_por_aviso(conn: sqlite3.Connection, aviso: dict, ahora: datetime) -> bool:
+    """§42: una publicación propia que aún no conocemos (p. ej. un reel más antiguo que los 30 primeros de la
+    biografía) se da de alta con el id y la dirección que trae el propio aviso. True si es nueva."""
+    numero = str(aviso.get("id") or "")
+    if not RE_ID.fullmatch(numero):
+        return False
+    url = _texto(aviso.get("url"), 500)
+    url = url if re.match(r"https://(www\.|m\.)?facebook\.com/", url) else None
+    tipo = "reel" if url and "/reel/" in url else "post"
+    activa = 0 if config.leer(conn, "perfil_publicaciones") == "activadas" else 1
+    with db.junto(conn, inmediata=True):
+        nueva = conn.execute(
+            "INSERT OR IGNORE INTO publicaciones (id, tipo, enlace, primera_vez, activa, plataforma, vista_en) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)", (f"perfil:{numero}", tipo, url, iso(ahora), activa, PERFIL.plataforma,
+                                             iso(ahora))).rowcount
+        if nueva:
+            _evento(conn, "perfil_alta_aviso", f"perfil:{numero}: publicación propia dada de alta por un aviso "
+                    "de comentario (no estaba en la biografía)", ahora)
+    return bool(nueva)
+
+
+def marcar_vista(conn: sqlite3.Connection, post_id: str, ahora: datetime) -> None:
+    """§42: un aviso nuevo de una publicación conocida la vuelve a poner dentro de la ventana."""
+    with db.junto(conn):
+        conn.execute("UPDATE publicaciones SET vista_en = ? WHERE id = ?", (iso(ahora), post_id))
 
 
 def conocidos(conn: sqlite3.Connection, post_id: str, maximo: int = CONOCIDOS) -> list[str]:
@@ -81,8 +116,11 @@ def _en_otra_publicacion(conn: sqlite3.Connection, cid: str, numero: str) -> boo
                         (PERFIL.plataforma, f"perfil:%\\_{numero}", cid)).fetchone() is not None
 
 
-def guardar_comentarios(conn: sqlite3.Connection, post_id: str, lista, ahora: datetime) -> int:
-    """Comentarios de una publicación (`post_id` = `perfil:<id>`). Devuelve cuántos son nuevos y quedan pendientes."""
+def guardar_comentarios(conn: sqlite3.Connection, post_id: str, lista, ahora: datetime,
+                        aviso_nuevo: bool = False) -> int:
+    """Comentarios de una publicación (`post_id` = `perfil:<id>`). Devuelve cuántos son nuevos y quedan pendientes.
+    `aviso_nuevo` (§42): la publicación se dio de alta por un aviso de comentario nuevo y la lista viene con «Más
+    recientes» puesto. Solo cuenta en su primera lectura y si ningún comentario trae fecha posterior a vincular."""
     if not isinstance(lista, list) or not post_id.startswith("perfil:"):
         return 0
     vinculado = vinculo.vinculado_en(conn)
@@ -95,6 +133,10 @@ def guardar_comentarios(conn: sqlite3.Connection, post_id: str, lista, ahora: da
                       PERFIL.plataforma))
         primera_lectura = conn.execute("SELECT 1 FROM comentarios WHERE post_id = ? LIMIT 1",
                                        (post_id,)).fetchone() is None
+        # §42: el comentario del aviso. Si alguno trae fecha posterior a vincular, ese es el del aviso: nada más.
+        del_aviso = aviso_nuevo and primera_lectura and vinculado is not None and not any(
+            isinstance(c, dict) and (f := _fecha(c.get("fecha"))) is not None and f >= vinculado
+            for c in lista[:MAX_COMENTARIOS])
         for c in lista[:MAX_COMENTARIOS]:
             if not isinstance(c, dict) or not RE_ID.fullmatch(str(c.get("id") or "")):
                 sin_id += 1
@@ -114,9 +156,11 @@ def guardar_comentarios(conn: sqlite3.Connection, post_id: str, lista, ahora: da
             fecha = _fecha(c.get("fecha"))
             respuesta = c.get("respuesta_a") not in (None, "", False)
             estado, motivo = "pendiente", None
-            if vinculado is None or (fecha is not None and fecha < vinculado) or (fecha is None and primera_lectura):
+            if fecha is None and del_aviso and not respuesta:
+                del_aviso = False  # solo el primero (el más reciente): el resto sin fecha, `anterior`
+            elif vinculado is None or (fecha is not None and fecha < vinculado) or (fecha is None and primera_lectura):
                 estado, motivo = "saltado", "anterior"
-            elif user_id is None:
+            if estado == "pendiente" and user_id is None:
                 estado, motivo = "saltado", "sin_autor"
             n = conn.execute(
                 "INSERT OR IGNORE INTO comentarios (id, post_id, user_id, nombre, texto, plataforma, comentado_en, "

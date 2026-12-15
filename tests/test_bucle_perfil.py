@@ -455,15 +455,20 @@ def test_avisos_solo_dicen_que_leer(conn, vps):
     c._avisos([_aviso("998", "1", tuya=False)], ahora)
     c._avisos([_aviso("998", "2", tuya=False)], ahora)
     assert c.proximas_publicaciones > ahora
-    # Propia y aún desconocida: se vuelve a leer la biografía, como mucho cada 5 min.
+    # Propia y aún desconocida: se vuelve a leer la biografía, como mucho cada 5 min. §42: además se da de alta con
+    # la dirección del aviso y se lee ya; desde entonces es conocida (sus avisos la leen sin pasar por la biografía).
     c._avisos([_aviso("999", "2")], ahora)
     assert c.proximas_publicaciones == ahora
+    assert c.urgentes == [f"perfil:{POST}", "perfil:999"]
     c.proximas_publicaciones = ahora + timedelta(hours=1)
-    c._avisos([_aviso("999", "3")], ahora + timedelta(minutes=2))
+    c._avisos([_aviso("997", "1")], ahora + timedelta(minutes=2))
     assert c.proximas_publicaciones == ahora + timedelta(hours=1)
-    c._avisos([_aviso("999", "4")], ahora + timedelta(minutes=6))
+    c._avisos([_aviso("999", "3")], ahora + timedelta(minutes=6))  # ya conocida: no pide la biografía
+    assert c.proximas_publicaciones == ahora + timedelta(hours=1)
+    c._avisos([_aviso("996", "1")], ahora + timedelta(minutes=6))
     assert c.proximas_publicaciones == ahora + timedelta(minutes=6)
-    assert conn.execute("SELECT COUNT(*) FROM comentarios").fetchone()[0] == 0  # un aviso nunca guarda nada
+    assert c.urgentes == [f"perfil:{POST}", "perfil:999", "perfil:997", "perfil:996"]
+    assert conn.execute("SELECT COUNT(*) FROM comentarios").fetchone()[0] == 0  # un aviso nunca guarda un comentario
 
 
 # ---------------------------------------------------------------- CONTRATOS §33 (auditoría del 14 dic, noche)

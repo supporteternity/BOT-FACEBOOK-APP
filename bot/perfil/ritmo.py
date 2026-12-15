@@ -8,6 +8,8 @@ solo añade el tecleo humano.
   (100 → 250 → elegido, `bot.ritmo.tope_dm`), no la pausa.
 - Descanso largo de 5–15 min cada 12–20 acciones.
 - Tras un intento que no sacó nada (CONTRATOS §22): 30–60 s, sin gastar el turno ni contar para el descanso largo.
+- Lo antiguo (CONTRATOS §38 y §42): la misma pausa entre antiguos, pero no cuenta para el descanso largo; si entra un
+  comentario nuevo durante esa pausa, el siguiente paso va a los 30 s (`PAUSA_MINIMA`).
 - Desborde con el perfil frenado: 20–40 s entre respuestas (el mínimo de 20 s lo pone también `procesar`).
 - Lecturas de publicaciones y comentarios en la vuelta lenta: 20 por hora como mucho. Las que pide un aviso nuevo
   (CONTRATOS §30) pueden llegar a 40 por hora entre todas. Bandeja: cada 3–6 min, 20 por hora como mucho.

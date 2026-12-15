@@ -39,6 +39,8 @@
                       'resumen': 'La computadora del perfil está encendida, pero lleva más de 15 minutos sin poder usar Facebook (Chrome no abre o se quedó colgado). El perfil no escribe a nadie.', 'pasos': 'En la computadora del bot, cierra Chrome del bot y, si sigue igual, reinicia la computadora. El bot lo prueba solo cada minuto y sigue en cuanto funcione.'},
   'sin_trabajar':    {'clase': 'rojo',  'icono': 'alerta', 'titulo': 'Lleva 1 hora sin trabajar', 'corto': 'Sin trabajar',
                       'resumen': 'El perfil debería estar trabajando, pero lleva más de 1 hora sin leer comentarios ni mandar mensajes.', 'pasos': 'En la computadora del bot, cierra Chrome del bot y, si sigue igual, reinicia la computadora. Si en 15 minutos no vuelve a «Trabajando», avisa a soporte.'},
+  'sin_completados': {'clase': 'rojo', 'icono': 'alerta', 'titulo': '24 h sin ninguna respuesta completa', 'corto': 'Sin respuestas completas',
+                      'resumen': 'En las últimas 24 horas el perfil vio comentarios nuevos, pero a ninguno le llegó el mensaje privado con su «ya te lo mandé».', 'pasos': 'Revisa el Registro para ver qué les pasó. Si no lo entiendes, avisa a soporte.', 'enlace': ('/registro', 'Ir al Registro')},
   'ventana_sesion_abierta': {'clase': 'ambar', 'icono': 'alerta', 'titulo': 'Ventana de inicio de sesión abierta', 'corto': 'Ventana abierta',
                       'resumen': 'En la computadora del perfil está abierta la ventana para entrar en Facebook. Mientras siga abierta, el perfil no trabaja.', 'pasos': 'Cuando hayas entrado, cierra esa ventana de Chrome (o pulsa «Ya entré» en Computadora del perfil). El perfil sigue solo.', 'enlace': ('/admin/perfil#t-sesion', 'Ir a Computadora del perfil')},
 } -%}

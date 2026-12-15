@@ -231,6 +231,11 @@ MIGRACIONES: list[str] = [
     );
     CREATE INDEX trabajos_perfil_cola ON trabajos_perfil(estado, id);
     """,
+    # v3 — perfil: última vez que la publicación salió en la biografía o en un aviso de Facebook (CONTRATOS §42). La
+    # ventana de `perfil_dias_publicaciones` cuenta desde la última actividad, no desde que el bot la descubrió.
+    """
+    ALTER TABLE publicaciones ADD COLUMN vista_en TEXT;
+    """,
 ]
 VERSION_ESQUEMA = len(MIGRACIONES)
 

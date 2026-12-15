@@ -136,7 +136,7 @@ def test_migracion_concurrente_web_y_trabajar(tmp_path, monkeypatch):
         h.join()
     assert not errores
     c = db.conectar(ruta)
-    assert c.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert c.execute("PRAGMA user_version").fetchone()[0] == db.VERSION_ESQUEMA
     assert c.execute("SELECT COUNT(*) FROM comentarios").fetchone()[0] == 50
     assert c.execute("SELECT COUNT(DISTINCT plataforma) FROM acciones").fetchone()[0] == 1
     assert c.execute("SELECT COUNT(*) FROM eventos WHERE plataforma = 'facebook'").fetchone()[0] == 50

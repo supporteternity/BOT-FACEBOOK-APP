@@ -127,6 +127,7 @@ NOMBRES_MODO = {
     "computadora_con_problemas": "La computadora no puede trabajar",  # §15, punto 3
     "ventana_sesion_abierta": "Ventana de inicio de sesión abierta",
     "sin_trabajar": "Lleva 1 hora sin trabajar",  # §39: solo lo pone el panel
+    "sin_completados": "24 h sin ninguna respuesta completa",  # §42: solo lo pone el panel
 }
 # Selector de canal del panel (P5): cookie del navegador, no de la sesión. Sin cookie o con un valor raro, la Página.
 COOKIE_CANAL = "panel_canal"
@@ -183,6 +184,12 @@ _VUELTA_A_ACTIVO = ("SELECT MAX(creado_en) FROM eventos WHERE plataforma = ? AND
                     "'reintento_meta', 'encendido') OR (tipo = 'perfil_estado' AND detalle LIKE '%→ activo'))")
 
 
+# §42 (decisión del usuario, 15 dic): 24 h con comentarios nuevos y ninguna respuesta completa → alarma en rojo.
+SIN_COMPLETADOS = timedelta(hours=24)
+MIN_SIN_COMPLETADOS = 3
+MARGEN_SIN_COMPLETADOS = timedelta(minutes=30)
+
+
 def ahora() -> datetime:
     return datetime.now(UTC)
 
@@ -206,6 +213,21 @@ def sin_trabajar(conn: sqlite3.Connection, momento: datetime) -> bool:
         if r.get("ok") is True and "error" not in r:
             return False
     return True
+
+
+def sin_completados(conn: sqlite3.Connection, momento: datetime) -> bool:
+    """§42: en las últimas 24 h el perfil detectó al menos `MIN_SIN_COMPLETADOS` comentarios nuevos (ni saltados ni del
+    modo de prueba) y ninguno acabó en `completado` (DM + «ya te lo mandé»). Los de los últimos 30 min no cuentan
+    todavía: aún pueden estar en la cola."""
+    desde = iso(momento - SIN_COMPLETADOS)
+    if conn.execute("SELECT 1 FROM comentarios WHERE plataforma = ? AND estado = 'completado' "
+                    "AND COALESCE(publica_en, actualizado_en) > ? LIMIT 1", (PERFIL.plataforma, desde)).fetchone():
+        return False
+    detectados = conn.execute(
+        "SELECT COUNT(*) FROM comentarios WHERE plataforma = ? AND recibido_en > ? AND recibido_en <= ? "
+        "AND estado NOT IN ('saltado', 'simulado')",
+        (PERFIL.plataforma, desde, iso(momento - MARGEN_SIN_COMPLETADOS))).fetchone()[0]
+    return detectados >= MIN_SIN_COMPLETADOS
 
 
 def _firma(clave_sesion: str, uid: int, resumen: str, expira: int) -> str:
@@ -587,6 +609,8 @@ def crear_app() -> FastAPI:
                 modo_bot = "sin_computadora"
         if modo_bot == "activo" and canal is PERFIL and sin_trabajar(conn, ahora()):
             modo_bot = "sin_trabajar"  # §39
+        if modo_bot == "activo" and canal is PERFIL and sin_completados(conn, ahora()):
+            modo_bot = "sin_completados"  # §42
         cabecera = {"modo_bot": modo_bot, "pausado_bot": config.leer(conn, clave_canal(canal, "orden_pausa")),
                     "sin_senal_bot": sin_senal, "usuario": getattr(request.state, "usuario", None),
                     "canal": canal.nombre, "ruta_actual": request.url.path}
@@ -1077,6 +1101,8 @@ def crear_app() -> FastAPI:
             datos["estado"]["modo"] = "sin_computadora"
         if datos["estado"]["modo"] == "activo" and canal is PERFIL and sin_trabajar(conn, ahora()):
             datos["estado"]["modo"] = "sin_trabajar"  # §39
+        if datos["estado"]["modo"] == "activo" and canal is PERFIL and sin_completados(conn, ahora()):
+            datos["estado"]["modo"] = "sin_completados"  # §42
         return pagina(request, "inicio.html", conn, falta_correo=not alertas.correo_configurado(), pasos=pasos,
                       pasos_pendientes=pendientes, aviso_tope=request.query_params.get("tope"),
                       cfg_desborde=config.leer(conn, clave_canal(canal, "desborde")), **datos)
@@ -1920,8 +1946,9 @@ def crear_app() -> FastAPI:
 
     # ------------------------------------------------------------ registro
 
+    # §42: `comentado_en` (cuándo comentó la persona, si Facebook lo da) al final: las columnas de antes no se mueven.
     COLUMNAS_REGISTRO = ("id", "post_id", "nombre", "texto", "estado", "motivo", "intentos", "codigo_error",
-                         "ultimo_error", "recibido_en", "actualizado_en")
+                         "ultimo_error", "recibido_en", "actualizado_en", "comentado_en")
 
     def filas_registro(conn: sqlite3.Connection, estado: str | None, limite: int | None = 500,
                        buscar: str = "", canal: Canal = PAGINA) -> list:

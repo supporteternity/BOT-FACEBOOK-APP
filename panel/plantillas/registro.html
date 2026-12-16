@@ -66,6 +66,10 @@
       {%- elif f.estado == 'fallido' %}
         <form method="post" action="/registro/{{ f.id | urlencode }}/reintentar">
           <button class="secundario" data-ocupado="Reintentando…" aria-label="Reintentar el comentario de {{ f.nombre or 'esta persona' }}">{{ c.icono('play') }}<span>{{ 'Reintentar la respuesta pública' if f.dm_en else 'Reintentar' }}</span></button>
+        </form>
+      {%- elif f.estado == 'saltado' and f.motivo == 'lote_sospechoso' %}
+        <form method="post" action="/registro/{{ f.id | urlencode }}/reintentar">
+          <button class="secundario" data-ocupado="Reintentando…" aria-label="Reintentar el comentario de {{ f.nombre or 'esta persona' }}">{{ c.icono('play') }}<span>Reintentar</span></button>
         </form>{% endif %}</td>
     </tr>
     {% endfor %}

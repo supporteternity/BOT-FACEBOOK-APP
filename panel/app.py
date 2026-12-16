@@ -2015,9 +2015,13 @@ def crear_app() -> FastAPI:
         tenía el mensaje privado, solo se rehace la respuesta pública: el DM nunca se manda dos veces."""
         from bot import procesar
 
-        fila = conn.execute("SELECT estado FROM comentarios WHERE id = ?", (comment_id,)).fetchone()
+        fila = conn.execute("SELECT estado, motivo FROM comentarios WHERE id = ?", (comment_id,)).fetchone()
         if not fila:
             return Response("Ese comentario no existe.", status_code=404, media_type="text/plain; charset=utf-8")
+        if fila["estado"] == "saltado" and fila["motivo"] == "lote_sospechoso":  # §44.5 a: soltarlo de la cuarentena
+            if not procesar.reintentar(conn, comment_id, ahora()):
+                return RedirectResponse("/registro?fallo=no-se-pudo", status_code=303)
+            return RedirectResponse("/registro?hecho=reintentar", status_code=303)
         if fila["estado"] != "fallido":
             return RedirectResponse("/registro?fallo=no-fallido", status_code=303)
         try:

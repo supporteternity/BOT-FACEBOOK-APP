@@ -30,6 +30,10 @@ log = logging.getLogger("bot.perfil.detector")
 RE_ID = re.compile(r"\d{1,30}")
 RE_ALIAS = re.compile(r"[A-Za-z0-9.\-_]{1,100}")
 MAX_COMENTARIOS = 2000
+# §44.5 a: más comentarios nuevos que esto, en una lectura de una publicación que ya tenía comentarios guardados, es
+# sospechoso (16 dic: una lectura metió 236 de otro reel). Ese lote no entra en la cola: `saltado/lote_sospechoso`.
+LOTE_SOSPECHOSO = 30
+LOTE = "lote_sospechoso"
 MAX_PUBLICACIONES = 500
 CONOCIDOS = 200
 
@@ -120,11 +124,14 @@ def guardar_comentarios(conn: sqlite3.Connection, post_id: str, lista, ahora: da
                         aviso_nuevo: bool = False) -> int:
     """Comentarios de una publicación (`post_id` = `perfil:<id>`). Devuelve cuántos son nuevos y quedan pendientes.
     `aviso_nuevo` (§42): la publicación se dio de alta por un aviso de comentario nuevo y la lista viene con «Más
-    recientes» puesto. Solo cuenta en su primera lectura y si ningún comentario trae fecha posterior a vincular."""
+    recientes» puesto. Solo cuenta en su primera lectura y si ningún comentario trae fecha posterior a vincular.
+    §44.5 a: si la publicación ya tenía comentarios y esta lectura deja más de `LOTE_SOSPECHOSO` nuevos en la cola,
+    ninguno entra: quedan `saltado/lote_sospechoso` (el dueño los libera con «Reintentar») y un evento
+    `lote_sospechoso`. En la primera lectura no cuenta: ahí ya está la regla de `anterior`."""
     if not isinstance(lista, list) or not post_id.startswith("perfil:"):
         return 0
     vinculado = vinculo.vinculado_en(conn)
-    pendientes = 0
+    pendientes = []
     sin_id = 0
     repetidos = 0
     with db.junto(conn, inmediata=True):
@@ -168,12 +175,22 @@ def guardar_comentarios(conn: sqlite3.Connection, post_id: str, lista, ahora: da
                 (cid, post_id, user_id, _texto(c.get("autor_nombre"), 200) or None, _texto(c.get("texto"), 5000),
                  PERFIL.plataforma, iso(fecha) if fecha else None, iso(ahora), estado, motivo, int(respuesta),
                  iso(ahora))).rowcount
-            pendientes += n if estado == "pendiente" else 0
+            if n and estado == "pendiente":
+                pendientes.append(cid)
+        if not primera_lectura and len(pendientes) > LOTE_SOSPECHOSO:
+            conn.executemany(
+                "UPDATE comentarios SET estado = 'saltado', motivo = ? WHERE id = ? AND estado = 'pendiente'",
+                [(LOTE, cid) for cid in pendientes])
+            _evento(conn, LOTE, f"{post_id}: {len(pendientes)} comentario(s) nuevos de golpe en una publicación ya "
+                                f"leída: no entran en la cola (Registro → «Reintentar» para soltarlos)", ahora)
+            log.warning("Publicación %s: %s comentario(s) nuevos de golpe: lote sospechoso, no entran en la cola",
+                        post_id, len(pendientes))
+            pendientes = []
         if repetidos:
             log.info("Publicación %s: %s comentario(s) ya guardados en otra publicación (la misma con otro id): no se "
                      "guardan otra vez", post_id, repetidos)
         if sin_id:
             _evento(conn, "perfil_sin_id", f"{post_id}: {sin_id} comentario(s) sin id numérico: no se guardan", ahora)
     if pendientes:
-        log.info("Publicación %s: %s comentario(s) nuevo(s)", post_id, pendientes)
-    return pendientes
+        log.info("Publicación %s: %s comentario(s) nuevo(s)", post_id, len(pendientes))
+    return len(pendientes)

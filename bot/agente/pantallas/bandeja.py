@@ -52,7 +52,7 @@ def leer_lista(ctx: Contexto, url: str) -> list[dict]:
             continue
         vistos.add(m.group(1))
         salida.append({"numero": m.group(1), "nombre": normalizar(item.get("nombre") or "")[:200],
-                       "vista": resumen(item.get("texto") or "")})
+                       "vista": resumen(item.get("texto") or ""), "href": item.get("href") or ""})
     return salida
 
 
@@ -105,6 +105,10 @@ def leer(ctx: Contexto, firmas_vps: dict[str, str], recuerdo: dict[str, dict], m
             saltados.append({"numero": hilo, "motivo": "no_abre"})
             log.warning("No se pudo abrir el chat %s de la bandeja: %s", hilo, e.detalle)
             continue
+        # §43: su chat cifrado, ya confirmado como suyo, sirve después para el DM (si «Continue» no lleva a él).
+        # Vale la dirección abierta si es la del chat cifrado; si no, el enlace de la lista (el mismo hilo abierto).
+        abierta = ctx.pagina.url
+        chat.recordar_de_bandeja(numero, abierta if chat._es_chat_cifrado(abierta) else item.get("href") or "")
         ctx.aparece(ctx.loc(sel("chat_mensaje")), chat.ESPERA_LISTA_MS)
         mensajes = chat.leer_mensajes(ctx)
         ctx.revisar()

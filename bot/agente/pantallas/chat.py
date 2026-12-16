@@ -341,6 +341,16 @@ def _recordar_cifrado(ctx: Contexto, numero: str) -> None:
             _guardar_recuerdos()
 
 
+def recordar_de_bandeja(numero: str, url: str) -> None:
+    """§43: chat cifrado de la bandeja ya confirmado como de esa persona (`persona_del_chat`). Así el DM lo abre
+    directo aunque su «Continue» no lleve a ninguna parte. Al abrirlo se vuelve a confirmar que es suyo."""
+    if numero and numero.isdigit() and _es_chat_cifrado(url):
+        _leer_recuerdos()
+        if _CIFRADOS.get(numero) != url:
+            _CIFRADOS[numero] = url
+            _guardar_recuerdos()
+
+
 def _olvidar_cifrado(numero: str) -> None:
     if _CIFRADOS.pop(numero, None) is not None:
         _guardar_recuerdos()
@@ -736,6 +746,10 @@ def _guardado(ctx: Contexto, numero: str, prefijo: str, antes: int, alias: str =
     try:
         if not _reabrir_cifrado(ctx, donde, numero, alias, confiar=True):
             abrir(ctx, numero, alias=alias)  # §34: primero su chat cifrado recordado, si lo hay
+            if _es_mensaje_nuevo(ctx):
+                # §43 (8 de 34 antiguos, 16 dic): Facebook lleva otra vez a un «New message» vacío. No es el chat
+                # donde se escribió y no puede tener el mensaje: es no poder volver a abrirlo, no «no está».
+                raise ErrorPantalla(f"Al volver a abrir el chat de {numero}, Facebook lleva a «New message»")
     except AvisoFacebook:
         raise
     except Exception as e:  # noqa: BLE001

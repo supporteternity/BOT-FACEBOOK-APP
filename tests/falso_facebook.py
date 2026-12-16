@@ -85,6 +85,9 @@ class Persona:
     perfil_con_alias: bool = False
     continue_muerto: bool = False
     roto_tras_enviar: bool = False
+    # CONTRATOS §43 (CSV del cliente, 16 dic: 7 de 7 «… y su perfil tampoco»). En el Facebook real, «Message» del
+    # perfil de otra persona abre la ventanita de chat de abajo y NO cambia de dirección.
+    perfil_ventanita: bool = False
 
 
 @dataclass
@@ -214,6 +217,8 @@ class FalsoFacebook:
         if m and m.group(1) in self.personas and self.personas[m.group(1)].hilo \
                 and not self.personas[m.group(1)].antes_del_cifrado:
             return f"{BASE}/messages/e2ee/t/{self.personas[m.group(1)].hilo}/"
+        if m and any(p.hilo == m.group(1) for p in self.personas.values()):
+            return f"{BASE}/messages/e2ee/t/{m.group(1)}/"  # §43: el número de un chat cifrado lleva a ese chat
         q = parse_qs(u.query)
         if self.alias_cuenta and u.path.rstrip("/") == "/profile.php" and q.get("id") == [self.cuenta] \
                 and "sk" not in q and not self.alias_sin_redirigir:
@@ -530,6 +535,10 @@ if (sol) {
             destino = f"{BASE}/messages/t/{p.numero}/"
         boton = (f'<div role="button" aria-label="Message" tabindex="0" onclick="location.href=\'{destino}\'">'
                  '<span>Message</span></div>')
+        if p.perfil_ventanita:  # §43: abre la ventanita de chat de abajo, sin cambiar de dirección
+            boton = ('<div role="button" aria-label="Message" tabindex="0" onclick="document.body.insertAdjacentHTML('
+                     '\'beforeend\', \'<div role=dialog aria-label=Chat><div role=textbox contenteditable=true>'
+                     '</div></div>\')"><span>Message</span></div>')
         return self._pagina(f'<script type="application/json">{datos}</script><div role="main"><h1>'
                             f'{escape(p.nombre)}</h1><a href="{BASE}/messages/t/{p.numero}">Enviar mensaje</a>{boton}'
                             '</div>')

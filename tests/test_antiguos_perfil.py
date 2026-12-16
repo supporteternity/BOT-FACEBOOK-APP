@@ -773,3 +773,16 @@ def test_el_registro_explica_lo_antiguo(conn):
     assert "sin respuesta en el comentario" in html and "Facebook no deja escribirle por privado" in html
     assert "antiguo_no_enviado" not in html
     assert "antiguo" in admin.EVENTOS
+
+
+def test_confirmacion_sin_texto_activo_no_frena_lo_antiguo(base, canal):
+    """CONTRATOS §43.5: un lead que espera `confirmar_numero` sin ningún texto activo de ese tipo no puede salir (se
+    queda «pendiente» hasta 24 h). Antes frenaba todo lo antiguo ese tiempo."""
+    cid = antiguo(base, 1)
+    with base:
+        base.execute("INSERT INTO leads (user_id, usuario, telefono, creado_en, confirmacion, plataforma) "
+                     "VALUES ('perfil:1', 'X', '8015551234', ?, 'pendiente', ?)", (iso(AHORA), PLATAFORMA))
+        base.execute("UPDATE textos SET activo = 0 WHERE tipo = 'confirmar_numero'")
+    assert not antiguos.hay_nuevo(base, AHORA)
+    assert atender(base, canal) is True
+    assert [a[0] for a in canal.de("enviar_dm_comentario")] == [cid]

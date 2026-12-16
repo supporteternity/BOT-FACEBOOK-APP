@@ -52,7 +52,10 @@ def hay_nuevo(conn: sqlite3.Connection, ahora: datetime) -> bool:
          "AND (listo_desde IS NULL OR listo_desde <= ?) LIMIT 1", (p, *procesar.EN_COLA, iso(ahora))),
         ("SELECT 1 FROM mensajes WHERE plataforma = ? AND de = 'persona' AND procesado = 0 LIMIT 1", (p,)),
         ("SELECT 1 FROM contactos WHERE plataforma = ? AND resultado = 'info_pendiente' LIMIT 1", (p,)),
-        ("SELECT 1 FROM leads WHERE plataforma = ? AND confirmacion = 'pendiente' LIMIT 1", (p,)),
+        # §43.5: una confirmación sin ningún texto `confirmar_numero` activo no puede salir (se queda «pendiente»
+        # hasta 24 h): no frena lo antiguo.
+        ("SELECT 1 FROM leads WHERE plataforma = ? AND confirmacion = 'pendiente' AND EXISTS (SELECT 1 FROM textos "
+         "WHERE tipo = 'confirmar_numero' AND activo = 1) LIMIT 1", (p,)),
     )
     return any(conn.execute(sql, args).fetchone() for sql, args in consultas)
 

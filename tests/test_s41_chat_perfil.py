@@ -200,6 +200,8 @@ class RemotoDirecto(PerfilRemoto):
         if tipo == "responder":
             self.publicadas.append(datos["texto"])
             return {"respuesta_id": str(len(self.publicadas))}
+        if tipo == "ya_respondido":  # §44.5 b, antes del DM: aquí se prueba el chat; el comentario está
+            return {"respondido": False, "existe": True}
         pulsado = []
         try:
             resultado = self.ejecutor.hacer(Trabajo(len(self.tipos), tipo, {**datos, "cuenta_id": "100"}),

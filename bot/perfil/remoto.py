@@ -165,6 +165,23 @@ class PerfilRemoto:
             raise ErrorRed("no se pudo saber si ya se respondió", quiza_enviado=False)
         return respondido
 
+    def comentario_en_publicacion(self, comment_id: str) -> bool:
+        """CONTRATOS §44.5 b: ¿el comentario está en su publicación? Se mira antes del DM con el mismo trabajo que
+        `pagina_ya_respondio` (`ya_respondido`, que abre el comentario): una carga de página más por DM.
+        - `existe` true/false (agente de §44.5 b) manda;
+        - sin `existe` (agente anterior): si pudo mirar las respuestas (`respondido` true/false), el comentario se
+          abrió, así que está;
+        - si no se sabe, ErrorRed (fallo temporal): nunca vale como permiso para mandar el DM."""
+        post, numero_c, c = self._comentario(comment_id)
+        r = self.encargar("ya_respondido", {"comentario_id": numero_c, "post_id": post, **self._url(c["enlace"])},
+                          trabajos.PLAZO_LECTURA, comment_id)
+        existe = r.get("existe")
+        if isinstance(existe, bool):
+            return existe
+        if "existe" not in r and isinstance(r.get("respondido"), bool):
+            return True
+        raise ErrorRed("no se pudo comprobar que el comentario está en su publicación", quiza_enviado=False)
+
     def enviar_mensaje(self, persona: str, texto: str) -> dict:
         r = self.encargar("enviar_mensaje", {**self._destino(persona), "texto": texto, "marca": ""},
                           trabajos.PLAZO_DM)

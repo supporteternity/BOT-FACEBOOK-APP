@@ -13,7 +13,7 @@ PAGE_ID = f"perfil:{CUENTA}"
 
 class CanalFalso:
     METODOS = ("enviar_dm_comentario", "enviar_mensaje", "responder_comentario", "me_gusta", "pagina_ya_respondio",
-               "nombre_de", "comentario_existe", "comprobar_token", "dm_ya_enviado")
+               "nombre_de", "comentario_existe", "comprobar_token", "dm_ya_enviado", "comentario_en_publicacion")
 
     def __init__(self, page_id: str = PAGE_ID):
         self.page_id = page_id
@@ -70,6 +70,9 @@ class CanalFalso:
 
     def comentario_existe(self, comment_id: str) -> bool:
         return self._resultado("comentario_existe", (comment_id,), True)
+
+    def comentario_en_publicacion(self, comment_id: str) -> bool:  # CONTRATOS §44.5 b: por defecto, está
+        return self._resultado("comentario_en_publicacion", (comment_id,), True)
 
     def comprobar_token(self) -> dict:
         return self._resultado("comprobar_token", (), {"id": CUENTA})

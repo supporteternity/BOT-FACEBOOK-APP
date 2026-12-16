@@ -82,6 +82,7 @@ EVENTOS: dict[str, tuple[str, str]] = {
     "perfil_alta_aviso": ("Perfil: publicación nueva dada de alta por un aviso de Facebook", "info"),  # §42
     "lote_ajeno": ("Perfil: comentarios de otra publicación descartados", "aviso"),  # §44
     "lote_sospechoso": ("Perfil: muchos comentarios nuevos de golpe, en cuarentena", "aviso"),  # §44.5 a
+    "comentario_no_esta": ("Perfil: el comentario no está en su publicación: sin mensaje privado", "aviso"),  # §44.5 b
     "perfil_orden_relevantes": ("Perfil: no se pudo poner «Más recientes» (comentarios nuevos podrían no leerse)", "aviso"),  # §42
     "perfil_arranque": ("Perfil: el proceso del perfil arrancó", "info"),
     "perfil_codigo": ("Perfil: código de vinculación pedido", "info"),

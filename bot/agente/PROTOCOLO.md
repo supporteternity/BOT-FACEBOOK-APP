@@ -58,7 +58,7 @@ Códigos:
 | `enviar_mensaje` | `numero`, `texto`, `marca` opcional | igual que `enviar_dm` |
 | `dm_ya_enviado` | `numero`, `marca`, `alias` opcional | `enviado: true \| false \| null` |
 | `responder` | `post_id`, `comentario_id`, `texto`, `url` opcional, `cuenta_alias` opcional | `respuesta_id: str \| null` |
-| `ya_respondido` | `post_id`, `comentario_id`, `url` opcional, `cuenta_alias` opcional | `respondido: true \| false \| null` |
+| `ya_respondido` | `post_id`, `comentario_id`, `url` opcional, `cuenta_alias` opcional | `respondido: true \| false \| null`, `existe: true \| false \| null` (CONTRATOS §44.5 b: el VPS lo mira antes de cada DM del perfil; `false` = la publicación dice «no disponible» o cargó con otros comentarios y ese no está) |
 | `leer_comentarios` | `post_id`, `url` opcional, `conocidos: [ids]`, `completo: bool` | `post_id`, `comentarios: [...]`, `filtro`, `fin`, `conocido`, `origen` |
 | `leer_publicaciones` | `cuenta_id` opcional, `reels: bool` | `publicaciones: [{id, url, tipo}]` |
 | `leer_notificaciones` | — | `publicaciones: [{id, url}]` |

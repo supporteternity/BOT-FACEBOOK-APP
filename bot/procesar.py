@@ -892,7 +892,38 @@ def _procesar(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime,
                     ahora, canal)
         _cambiar(conn, cid, ahora, listo_desde=iso(ahora + ESPERA_SIN_TEXTOS))
         return c["estado"], "textos"
+    if not canal.reintento_dm_seguro and c["motivo"] != DM_INCIERTO:
+        estado = _comprobar_comentario(conn, graph, c, ahora, canal)
+        if estado is not None:
+            return estado, None
     return _dm(conn, graph, c, texto_id, texto, ahora, rng, cfg, canal), None
+
+
+NO_ESTA = "no_esta"  # CONTRATOS §44.5 b: el comentario no está en su publicación (p. ej. de otro reel)
+
+
+def _comprobar_comentario(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: datetime,
+                          canal: Canal) -> str | None:
+    """Perfil, antes del DM de un comentario (CONTRATOS §44.5 b): ¿está en su publicación? None = sí, sigue el DM.
+    Si no está → `saltado/no_esta` (sin DM ni respuesta pública) y evento `comentario_no_esta`. Si no se pudo saber
+    → fallo temporal del DM, con su intento (nunca vale como permiso para mandarlo). Un DM «en el aire» no pasa por
+    aquí: ese ya se mira en el chat (`_comprobar_dm`)."""
+    cid = c["id"]
+    try:
+        if graph.comentario_en_publicacion(cid):
+            return None
+    except Exception as e:  # sin saberlo, se vuelve a mirar más tarde
+        log.warning("No se pudo comprobar que el comentario %s está en su publicación: %s", cid, _detalle(e))
+        if not _reclamar(conn, c, ahora):
+            return _estado(conn, cid)
+        estado = _reintento(conn, cid, e, ahora, "dm", c["motivo"])
+        if isinstance(e, ParadaCanal):
+            raise
+        return estado
+    log.warning("Comentario %s: no está en su publicación; sin mensaje privado", cid)
+    _evento(conn, "comentario_no_esta", f"{cid} ({c['nombre'] or 'sin nombre'}): no está en su publicación al "
+                                        "abrirlo; no se le manda el mensaje privado ni se le responde", ahora, canal)
+    return _caducar(conn, c, ahora, NO_ESTA)
 
 
 def _antes_de_su_turno(conn: sqlite3.Connection, ahora: datetime, canal: Canal) -> bool:

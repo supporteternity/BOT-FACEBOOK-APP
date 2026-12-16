@@ -229,8 +229,10 @@ class Ejecutor:
         return {"error": "tras_enviar", "detalle": "no se pudo confirmar la respuesta"}
 
     def _ya_respondido(self, t: Trabajo, _antes) -> dict:
+        """`respondido` y, desde CONTRATOS §44.5 b, `existe` (¿el comentario está en su publicación?)."""
         cid = _numero(t.datos, "comentario_id")
-        return ok(respondido=self._p().ya_respondido(_url_post(t.datos), cid, _alias(t.datos)))
+        respondido, existe = self._p().estado_comentario(_url_post(t.datos), cid, _alias(t.datos))
+        return ok(respondido=respondido, existe=existe)
 
     def _leer_comentarios(self, t: Trabajo, _antes) -> dict:
         post_id = _numero(t.datos, "post_id")

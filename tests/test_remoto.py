@@ -103,6 +103,7 @@ def test_resultado_tardio_no_cambia_la_fila_del_comentario(conn, vps):
     _, agente, reloj = vps
     agente.cortar("enviar_dm", 1)
     cid = comentario_perfil(conn)
+    agente.posts[POST] = [comentario("1", "777", INICIO)]  # §44.5 b: está en su publicación
     r = remoto(conn, reloj, agente)
     textos.sembrar(conn)
     config.guardar(conn, "landing", "https://salvaje.example/info")

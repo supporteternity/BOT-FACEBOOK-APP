@@ -301,6 +301,16 @@ def test_ya_respondido(fb):
     assert fb.ya_respondido(f"{B}/5", "9007") is True
 
 
+def test_estado_comentario_dice_si_el_comentario_esta_en_su_publicacion(fb):
+    """CONTRATOS §44.5 b: el VPS lo mira antes del DM. Uno de otra publicación (16 dic: de otro reel) → False."""
+    assert fb.estado_comentario(f"{B}/5", "9200") == (True, True)
+    assert fb.estado_comentario(f"{B}/5", "9007")[1] is True
+    assert fb.estado_comentario(f"{B}/5", "9700") == (None, False)  # es del reel 12: aquí no está
+    assert fb.estado_comentario(f"{B}/reel/12", "9200") == (None, False)  # y al revés, en un reel
+    assert fb.estado_comentario(f"{B}/10", "1") == (None, False)  # «Este contenido no está disponible»
+    assert fb.estado_comentario(f"{B}/reel/12", "9700")[1] is True
+
+
 # ---------------------------------------------------------------- leer comentarios (§3.1)
 
 

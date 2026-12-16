@@ -91,6 +91,9 @@ class FacebookEnMemoria:
     def ya_respondido(self, url, cid, alias=""):
         return bool(self.respuestas.get(cid))
 
+    def estado_comentario(self, url, cid, alias=""):
+        return self.ya_respondido(url, cid, alias), True
+
     def leer_publicaciones(self, cuenta, reels=True):
         if self.tipo == "reel":  # un reel recién subido, con su enlace de reel
             return [{"id": p, "url": f"https://www.facebook.com/reel/{p}", "tipo": "reel"} for p in self.posts]

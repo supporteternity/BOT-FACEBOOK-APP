@@ -542,8 +542,26 @@ def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False,
 # ---------------------------------------------------------------- responder
 
 
+class ComentarioNoEncontrado(ErrorPantalla):
+    """CONTRATOS §44.5 b: la publicación pedida cargó con sus comentarios y ESE no está (p. ej. era de otro reel).
+    Sin esa seguridad (no cargó, pasó a otro reel…) es un ErrorPantalla normal: no se sabe."""
+
+
+def _publicacion_con_otros(ctx: Contexto, url: str) -> bool:
+    """¿Se ve la publicación pedida con comentarios cargados? Un reel tiene que seguir siendo el mismo (§44)."""
+    pedido = id_reel(url)
+    try:
+        actual = ctx.pagina.url
+        if pedido is not None and id_reel(actual) != pedido:
+            return False
+        return any(_id_de_articulo(a)[0] for a in articulos(ctx))
+    except Exception:  # noqa: BLE001 — sin poder mirarlo, no se sabe
+        return False
+
+
 def _abrir_comentario(ctx: Contexto, url: str, cid: str):
-    """Abre el enlace del comentario y devuelve su artículo. NoDisponible si ya no está."""
+    """Abre el enlace del comentario y devuelve su artículo. NoDisponible si ya no está; ComentarioNoEncontrado si la
+    publicación cargó con otros comentarios y ese no aparece."""
     ctx.ir(url_comentario(url, cid))
     articulo = _articulo_por_id(ctx, cid)
     if not articulo.count() and not _no_disponible(ctx):
@@ -558,7 +576,8 @@ def _abrir_comentario(ctx: Contexto, url: str, cid: str):
             raise NoDisponible(f"El comentario {cid} no está disponible")
         if time.monotonic() >= fin:
             ctx.revisar()
-            raise ctx.error(f"No se encontró el comentario {cid} en su publicación")
+            clase = ComentarioNoEncontrado if _publicacion_con_otros(ctx, url) else ErrorPantalla
+            raise ctx.error(f"No se encontró el comentario {cid} en su publicación", clase)
         ctx.pagina.wait_for_timeout(PASO_MS)
 
 
@@ -897,20 +916,29 @@ def _respuesta_propia(ctx: Contexto, url: str, cid: str, cuenta_alias: str | Non
     return _buscar_propia(ctx, url, cid, cuenta_alias, prefijo)[0]
 
 
-def ya_respondido(ctx: Contexto, url: str, cid: str, cuenta_alias: str | None = "") -> bool | None:
-    """`ya_respondido` (§3.4): ¿hay una respuesta de la propia cuenta bajo el comentario? None = no se puede saber:
-    también si hay respuestas con alias y no se sabe el alias de la cuenta (CONTRATOS §15.1: nunca False a ciegas)."""
+def estado_comentario(ctx: Contexto, url: str, cid: str,
+                      cuenta_alias: str | None = "") -> tuple[bool | None, bool | None]:
+    """(respondido, existe) del trabajo `ya_respondido`.
+    `respondido` (§3.4): ¿hay una respuesta de la propia cuenta bajo el comentario? None = no se puede saber: también
+    si hay respuestas con alias y no se sabe el alias de la cuenta (CONTRATOS §15.1: nunca False a ciegas).
+    `existe` (CONTRATOS §44.5 b, lo mira el VPS antes del DM): True si se abrió el comentario; False si la publicación
+    dice que no está disponible o cargó con otros comentarios y ese no aparece; None si no se pudo saber."""
     try:
         propia, dudoso = _buscar_propia(ctx, url, cid, cuenta_alias)
-        if propia is not None:
-            return True
-        if dudoso:
-            log.warning("Comentario %s: hay respuestas que podrían ser nuestras y no se pueden comprobar: no se sabe",
-                        cid)
-            return None
-        return False
-    except NoDisponible:
-        return None
+    except (NoDisponible, ComentarioNoEncontrado) as e:
+        log.warning("El comentario %s no está en su publicación: %s", cid, e.detalle)
+        return None, False
     except ErrorPantalla as e:
-        log.warning("No se pudo comprobar si ya se respondió al comentario %s: %s", cid, e.detalle)
-        return None
+        log.warning("No se pudo abrir el comentario %s o mirar sus respuestas: %s", cid, e.detalle)
+        return None, None
+    if propia is not None:
+        return True, True
+    if dudoso:
+        log.warning("Comentario %s: hay respuestas que podrían ser nuestras y no se pueden comprobar: no se sabe", cid)
+        return None, True
+    return False, True
+
+
+def ya_respondido(ctx: Contexto, url: str, cid: str, cuenta_alias: str | None = "") -> bool | None:
+    """`ya_respondido` (§3.4): solo `respondido` de `estado_comentario`."""
+    return estado_comentario(ctx, url, cid, cuenta_alias)[0]

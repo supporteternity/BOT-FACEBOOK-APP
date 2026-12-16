@@ -51,6 +51,10 @@ class AgenteFalso:
         self.publicaciones: list[dict] = []
         self.notificaciones: list[dict] = []  # avisos «comentó tu publicación» (CONTRATOS §30)
         self.cerrados: set[str] = set()
+        # CONTRATOS §44.5 b: comentarios que la lectura devuelve pero que NO están en su publicación al abrirlos (los
+        # de otro reel que se colaron en la lectura). `viejo`: agente que aún no devuelve `existe` en `ya_respondido`.
+        self.ajenos: set[str] = set()
+        self.viejo = False
         self.empezados: set[int] = set()  # el diario: un id ya visto → ya_empezado
         self.hechos: list[tuple[int, str, dict]] = []  # (id, tipo, resultado) de lo que devolvió
         self.perdidos: list[tuple[int, str]] = []  # trabajos hechos cuyo resultado no llegó
@@ -178,15 +182,22 @@ class AgenteFalso:
             return {"ok": True, "enviado": None}
         return {"ok": True, "enviado": self.mensajes_con(d["numero"], d["marca"]) > 0}
 
+    def _esta(self, d: dict) -> bool:
+        cid = d["comentario_id"]
+        return cid not in self.ajenos and any(c["id"] == cid for c in self.posts.get(d["post_id"], []))
+
     def _responder(self, d: dict) -> dict:
         cid = d["comentario_id"]
-        if not any(c["id"] == cid for c in self.posts.get(d["post_id"], [])):
+        if not self._esta(d):
             return {"error": "no_disponible"}
         self.respuestas.setdefault(cid, []).append(d["texto"])
         return {"ok": True, "respuesta_id": f"r{cid}"}
 
     def _ya_respondido(self, d: dict) -> dict:
-        return {"ok": True, "respondido": bool(self.respuestas.get(d["comentario_id"]))}
+        if not self._esta(d):  # el agente de verdad no puede mirar sus respuestas: no sabe
+            return {"ok": True, "respondido": None} if self.viejo else {"ok": True, "respondido": None, "existe": False}
+        r = {"ok": True, "respondido": bool(self.respuestas.get(d["comentario_id"]))}
+        return r if self.viejo else {**r, "existe": True}
 
     def _leer_publicaciones(self, d: dict) -> dict:
         return {"ok": True, "publicaciones": list(self.publicaciones)}

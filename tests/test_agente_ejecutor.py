@@ -41,6 +41,10 @@ class PantallasFalsas:
         self.llamadas.append(("responder", url, cid))
         return "ok", "77"
 
+    def estado_comentario(self, url, cid, alias=""):
+        self.llamadas.append(("estado_comentario", url, cid))
+        return None, False
+
     def leer_bandeja(self, firmas, recuerdo, max_chats):
         self.llamadas.append(("leer_bandeja", firmas, max_chats))
         recuerdo["111"] = {"vista": "v", "firma": "f"}
@@ -131,6 +135,13 @@ def test_responder_y_cuenta_del_vps(ej, pf):
     assert r == {"ok": True, "respuesta_id": "77"}
     assert pf.llamadas[-1] == ("responder", "https://www.facebook.com/5", "9")
     assert ej.cuenta_id == "100" and pf.cuenta_id == "100"
+
+
+def test_ya_respondido_devuelve_tambien_si_el_comentario_esta(ej, pf):
+    """CONTRATOS §44.5 b: `existe` va en el resultado de `ya_respondido` (el VPS lo mira antes del DM)."""
+    r = ej.hacer(T("ya_respondido", post_id="5", comentario_id="9"), nada)
+    assert r == {"ok": True, "respondido": None, "existe": False}
+    assert pf.llamadas[-1] == ("estado_comentario", "https://www.facebook.com/5", "9")
 
 
 def test_leer_comentarios_conocidos_sin_prefijo(ej, pf):

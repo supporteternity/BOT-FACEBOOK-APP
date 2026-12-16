@@ -63,7 +63,8 @@ def de_fabrica(tipo, nombre="Ana"):
 def test_dm_confirmado_y_respuesta_publica(base, canal):
     cid = meter_perfil(base, 1)
     assert uno(base, canal, cid) == "completado"
-    assert [m for m, _ in canal.llamadas] == ["enviar_dm_comentario", "responder_comentario"]
+    assert [m for m, _ in canal.llamadas] == ["comentario_en_publicacion", "enviar_dm_comentario",
+                                              "responder_comentario"]  # §44.5 b: antes del DM, ¿está?
     texto = canal.enviados[0][1]
     url = next(t for t in texto.split() if t.startswith("https://"))
     q = parse_qs(urlsplit(url).query)
@@ -235,7 +236,7 @@ def test_parada_tras_pulsar_intro_corta_el_lote_y_deja_la_marca(base, canal):
         lote(base, canal)
     assert fila(base, c1)["motivo"] == "dm_incierto" and fila(base, c1)["estado"] == "reintentar"
     assert fila(base, c2)["estado"] == "pendiente" and fila(base, c2)["intentos"] == 0
-    assert len(canal.llamadas) == 1
+    assert [m for m, _ in canal.llamadas] == ["comentario_en_publicacion", "enviar_dm_comentario"]
     assert base.execute("SELECT resultado FROM acciones").fetchone()[0] == "parada"
     # Al reanudar: se comprueba, nunca se reenvía.
     canal.poner("enviar_dm_comentario", {"recipient_id": "perfil:888", "message_id": "f"})

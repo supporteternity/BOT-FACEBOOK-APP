@@ -292,6 +292,29 @@ def es_reel(url: str) -> bool:
     return u.path.rstrip("/") == "/watch" and _digitos((parse_qs(u.query).get("v") or [None])[0]) is not None
 
 
+def id_reel(url: str) -> str | None:
+    """Número del reel de la dirección (/reel/<id> o /watch/?v=<id>), o None si no es un reel. Las publicaciones
+    normales no se comparan: Facebook redirige su número a /posts/pfbid… y la comparación daría falsos cambios."""
+    if not es_reel(url):
+        return None
+    u = urlparse(url)
+    m = re.match(r"/reel/(\d+)", u.path)
+    return m.group(1) if m else _digitos((parse_qs(u.query).get("v") or [None])[0])
+
+
+def _sigue_en(ctx: Contexto, url: str) -> None:
+    """CONTRATOS §44: el visor de reels pasa solo al reel siguiente (otra cuenta) y lo que llega después son SUS
+    comentarios (16 dic: 236 de otro reel guardados como del cliente y un DM a un desconocido). Si la dirección ya es
+    la de otro reel, la lectura entera se descarta: error con captura, sin devolver nada."""
+    pedido = id_reel(url)
+    if pedido is None:
+        return
+    actual = ctx.pagina.url
+    if es_reel(actual) and id_reel(actual) != pedido:
+        raise ctx.error(f"La página pasó sola a otra publicación ({actual}) mientras se leía el reel {pedido}: "
+                        "lectura descartada")
+
+
 def _abrir_panel_reel(ctx: Contexto, url: str) -> None:
     """En un reel (/reel/<id> o /watch/?v=<id>) los comentarios no salen hasta pulsar «Comentar» (11 dic). Si ya se
     ven comentarios o el filtro, no se pulsa nada. Pulsar «Comentar» solo abre el panel: no publica nada."""
@@ -448,10 +471,12 @@ def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False,
             ctx.revisar()
             return {"comentarios": [], "filtro": False, "fin": True, "conocido": False, "origen": "ajena"}
         _abrir_panel_reel(ctx, url)
+        _sigue_en(ctx, url)
         paginas, fin, conocido = 0, False, False
 
         def recoger(cuentan: bool = True) -> int:
             """Guarda los comentarios de las respuestas nuevas. Devuelve cuántas listas de comentarios llegaron."""
+            _sigue_en(ctx, url)  # §44: nada de lo que llegue con la página en otro reel
             listas = 0
             for op, datos in escucha.nuevos():
                 if not _es_lista_comentarios(op, datos):
@@ -495,6 +520,7 @@ def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False,
                 ctx.pagina.wait_for_timeout(PASO_MS)
         recoger(filtro)
         conocido = any(c in conocidos for c in para_parar)
+    _sigue_en(ctx, url)
     origen = "json"
     if not vistos:
         # Plan B: el DOM (artículos con enlace permanente). Sin JSON no hay número de autor fiable: solo el enlace.

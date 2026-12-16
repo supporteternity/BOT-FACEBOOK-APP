@@ -134,6 +134,10 @@ class Publicacion:
     # (caja NUEVA «Reply to <nombre>» al final de la página, fuera de la lista) | caja_doble (las dos: ambigua) | caja_fija_estricta
     # (borrar la mención quita el modo respuesta, §40.7).
     rara: str | None = None
+    # Visor de reels real (CSV del cliente, 16 dic, CONTRATOS §44): a mitad de la lectura pasa solo al reel siguiente
+    # (la dirección cambia a /reel/<pasa_a>) y lo que se carga después son los comentarios de ESE reel.
+    pasa_a: str | None = None
+    pasa_ms: int = 300  # cuándo pasa, desde que se abren los comentarios
 
 
 @dataclass
@@ -605,7 +609,7 @@ if (sol) {
                   + ('<div style="position:absolute;top:3000px"><div role="button" id="otro" aria-expanded="false" '
                      'aria-label="Comment, 16 comments" tabindex="0"><span>💬</span></div></div>' if panel else ''))
         script = """<script>%(gql)s
-const POST = %(post)s, CERRADA = %(cerrada)s, FOCO = %(foco)s;
+const POST = %(post)s, CERRADA = %(cerrada)s, FOCO = %(foco)s, PASA_A = %(pasa_a)s, PASA_MS = %(pasa_ms)s;
 const RESPONDER_TARDE_MS = %(responder_tarde_ms)s, NUEVO_ARRIBA_MS = %(nuevo_arriba_ms)s, NUEVO_NODO = %(nuevo_nodo)s,
       PADRE_FALSO = %(padre_falso)s, RARA = %(rara)s;
 const lista = document.getElementById('lista'), mas = document.getElementById('mas');
@@ -695,13 +699,17 @@ function responder(a, n, nombre) {
 }
 async function cargar(reiniciar) {
   if (reiniciar) { lista.innerHTML = ''; cursor = 0; }
-  const d = await gql(OP_LISTA, {post: POST, orden, cursor});
+  const d = await gql(OP_LISTA, {post: LISTA_POST, orden, cursor});
   const c = d.data.node.comment_rendering_instance.comments;
   c.edges.forEach(e => lista.appendChild(articulo(e.node, null)));
   cursor = Number(c.page_info.end_cursor || 0);
   mas.style.display = c.page_info.has_next_page ? '' : 'none';
 }
+let LISTA_POST = POST;
 mas.onclick = () => cargar(false);
+function pasar() {  // el visor pasa solo al reel siguiente (acaba el vídeo): otra dirección y SUS comentarios
+  history.pushState({}, '', '/reel/' + PASA_A); LISTA_POST = PASA_A; cursor = 0; cargar(false);
+}
 const filtro = document.getElementById('filtro');
 if (filtro) filtro.onclick = () => {
   const m = document.createElement('div'); m.setAttribute('role', 'menu');
@@ -718,6 +726,7 @@ if (filtro) filtro.onclick = () => {
 };
 const OP_LISTA = %(op_lista)s, INICIAL = %(inicial)s, SIN_RECIENTES = %(sin_recientes)s, SIN_TODOS = %(sin_todos)s;
 function iniciar() {
+if (PASA_A) setTimeout(pasar, PASA_MS);
 if (RARA === 'sin_articulo') { lista.setAttribute('role', 'article'); lista.setAttribute('aria-label', 'Comentarios'); }
 if (['caja_fija', 'caja_fija_mencion', 'caja_fija_foco', 'caja_doble', 'caja_fija_estricta'].includes(RARA)) {
   // Reel real (15 dic): una sola caja fija abajo, «Write a comment…». Tras «Reply», la misma caja responde a ESE
@@ -769,6 +778,7 @@ if (ABRIR && (CARGA_FOCO_MS !== null || IGNORA_PRIMER_CLIC)) {
 } else if (ABRIR) ABRIR.onclick = () => { document.getElementById('zona').style.display = ''; ABRIR.remove(); iniciar(); };
 else iniciar();
 </script>""" % {"gql": self._gql_js(), "post": json.dumps(post), "cerrada": json.dumps(pub.cerrada),  # noqa: UP031
+                "pasa_a": json.dumps(pub.pasa_a), "pasa_ms": json.dumps(pub.pasa_ms),
                 "foco": json.dumps(self._nodo(c) if c else None),
                 "carga_foco_ms": json.dumps(pub.carga_foco_ms),
                 "ignora_primer_clic": json.dumps(pub.ignora_primer_clic), "op_lista": json.dumps(self.op_lista),

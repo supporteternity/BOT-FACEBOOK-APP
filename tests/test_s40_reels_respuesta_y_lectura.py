@@ -131,3 +131,36 @@ def test_reel_caja_fija_no_borra_la_mencion(fb, falso):
     assert estado == "ok" and nuevo
     assert [p["padre"] for p in falso.publicados] == ["8802"]
     assert falso.publicados[0]["texto"].replace("\xa0", " ").split() == ["La", "Buena", *TEXTO.split()]
+
+
+# ---------------------------------------------------------------- 5. el visor pasa solo a otro reel (§44)
+
+
+def _reel_que_pasa(falso) -> None:
+    """Reel 60 del cliente (muchos comentarios, «Más recientes» no se puede poner) cuyo visor pasa solo al reel 61
+    de otra cuenta al pedir más comentarios, como el 16 dic: 236 comentarios en inglés de otro reel guardados como
+    de la publicación del cliente y un DM a un desconocido."""
+    falso.sin_recientes = falso.sin_todos = True
+    propios = [Comentario(str(6000 + i), str(1600 + i), f"Cliente {i}", "Ventas", relevante=i < 2) for i in range(30)]
+    ajenos = [Comentario(str(6100 + i), str(1700 + i), f"Stranger {i}", "Iron sharpens iron", relevante=True)
+              for i in range(30)]
+    falso.publicaciones["60"] = Publicacion("60", propios, reel=True, panel_cerrado=True, pasa_a="61")
+    falso.publicaciones["61"] = Publicacion("61", ajenos, reel=True, dueno="61500000000000")
+
+
+def test_si_el_visor_pasa_a_otro_reel_la_lectura_se_descarta(fb, falso):
+    """CONTRATOS §44: si la dirección deja de ser la del reel pedido, no se devuelve NINGÚN comentario (ni los de
+    antes de pasar: la lectura entera queda en duda) y el error lo dice."""
+    _reel_que_pasa(falso)
+    with pytest.raises(ErrorPantalla) as e:
+        fb.leer_comentarios(f"{B}/reel/60", set(), completo=True)
+    assert "otra publicación" in e.value.detalle and "61" in e.value.detalle
+
+
+def test_id_de_publicacion_de_la_url():
+    from bot.agente.pantallas.comentarios import id_reel
+
+    assert id_reel(f"{B}/reel/60") == "60"
+    assert id_reel(f"{B}/reel/60/?s=notification&notif_id=3") == "60"
+    assert id_reel(f"{B}/watch/?v=12") == "12"
+    assert id_reel(f"{B}/cuenta/posts/5") is None  # una publicación normal no se compara (Facebook la redirige a pfbid)

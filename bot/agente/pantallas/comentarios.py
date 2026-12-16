@@ -315,6 +315,34 @@ def _sigue_en(ctx: Contexto, url: str) -> None:
                         "lectura descartada")
 
 
+# CONTRATOS §44.5 c: el vídeo del reel, en pausa y en bucle (un vídeo en bucle nunca dispara «ended», que es lo que
+# hace pasar al visor al reel siguiente). Sin autoplay, y si Facebook lo reanuda se vuelve a pausar.
+_PAUSAR_VIDEOS = """() => {
+  let n = 0;
+  for (const v of document.querySelectorAll('video')) {
+    try {
+      v.loop = true; v.autoplay = false; v.removeAttribute('autoplay'); v.pause(); n++;
+      if (!v.dataset.botPausa) {
+        v.dataset.botPausa = '1';
+        v.addEventListener('play', () => { try { v.loop = true; v.pause(); } catch (e) {} });
+      }
+    } catch (e) {}
+  }
+  return n;
+}"""
+
+
+def _pausar_video(ctx: Contexto, url: str) -> None:
+    """CONTRATOS §44.5 c: que el reel no pase solo al siguiente mientras se leen sus comentarios. Es una ayuda, no un
+    requisito: sin vídeo o si falla, no pasa nada (`_sigue_en` sigue siendo la red de seguridad)."""
+    if not es_reel(url):
+        return
+    try:
+        ctx.pagina.evaluate(_PAUSAR_VIDEOS)
+    except Exception as e:  # noqa: BLE001 — nunca debe romper la lectura
+        log.debug("No se pudo pausar el vídeo del reel %s: %s", url, e)
+
+
 def _abrir_panel_reel(ctx: Contexto, url: str) -> None:
     """En un reel (/reel/<id> o /watch/?v=<id>) los comentarios no salen hasta pulsar «Comentar» (11 dic). Si ya se
     ven comentarios o el filtro, no se pulsa nada. Pulsar «Comentar» solo abre el panel: no publica nada."""
@@ -465,18 +493,21 @@ def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False,
     para_parar: set[str] = set()  # ids que llegaron con «Más recientes» puesto (los únicos que dejan parar)
     with Escucha(ctx.pagina, RUTA_GRAPHQL) as escucha:
         ctx.ir(url)
+        _pausar_video(ctx, url)
         if _no_disponible(ctx):
             raise NoDisponible("La publicación no está disponible")
         if _reel_ajeno(ctx, url):
             ctx.revisar()
             return {"comentarios": [], "filtro": False, "fin": True, "conocido": False, "origen": "ajena"}
         _abrir_panel_reel(ctx, url)
+        _pausar_video(ctx, url)
         _sigue_en(ctx, url)
         paginas, fin, conocido = 0, False, False
 
         def recoger(cuentan: bool = True) -> int:
             """Guarda los comentarios de las respuestas nuevas. Devuelve cuántas listas de comentarios llegaron."""
             _sigue_en(ctx, url)  # §44: nada de lo que llegue con la página en otro reel
+            _pausar_video(ctx, url)  # §44.5 c: Facebook puede reanudar el vídeo
             listas = 0
             for op, datos in escucha.nuevos():
                 if not _es_lista_comentarios(op, datos):

@@ -225,3 +225,19 @@ tests/test_trabajador.py::test_en_pausa_registra_leads_pero_no_confirma
 tests/test_velocidad.py::test_pagina_al_momento_por_defecto
 tests/test_velocidad.py::test_pagina_espera_su_turno_en_la_cola
 tests/test_velocidad.py::test_pagina_dos_comentarios_seguidos_solo_sale_uno
+# Plan 2.0, tarea 5 (C1, §5): el DM ya no recarga el chat, no busca la marca, no confirma la cabecera ni aprende
+# alias, y cierra el PIN en vez de parar. Estos tests prueban lo que se quita; se borran o adaptan en la tarea 7-8.
+tests/test_pantallas_facebook.py::test_envia_dm_y_lo_confirma_tras_recargar
+tests/test_pantallas_facebook.py::test_ya_tiene_el_mensaje_de_esta_publicacion
+tests/test_pantallas_facebook.py::test_ya_estaba_con_chat_lento
+tests/test_pantallas_facebook.py::test_sale_pero_no_se_confirma_es_incierto[444]
+tests/test_pantallas_facebook.py::test_sale_pero_no_se_confirma_es_incierto[445]
+tests/test_pantallas_facebook.py::test_chat_que_no_es_de_esa_persona_no_se_escribe[666]
+tests/test_pantallas_facebook.py::test_chat_que_no_es_de_esa_persona_no_se_escribe[950]
+tests/test_pantallas_facebook.py::test_pin_de_chats_cifrados_para_antes_de_escribir
+tests/test_pantallas_facebook.py::test_cabecera_con_alias
+tests/test_pantallas_facebook.py::test_agente_de_punta_a_punta
+tests/test_pantallas_facebook.py::test_no_escribe_otra_vez_donde_ya_salio_cerrado
+tests/test_pantallas_facebook.py::test_dm_por_new_message_con_otro_nombre_no_se_escribe
+tests/test_s41_chat_perfil.py::test_cabecera_solo_con_alias_se_confirma_aprendiendo_su_alias
+tests/test_s41_chat_perfil.py::test_chat_cifrado_cuya_cabecera_deja_de_enlazar_se_confirma_y_se_comprueba

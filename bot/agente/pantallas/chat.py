@@ -37,7 +37,9 @@ from urllib.parse import urlparse
 from bot.agente.pantallas import AvisoFacebook, ChatSinConfirmar, ErrorPantalla
 from bot.agente.pantallas.comun import (
     Contexto,
+    cerrar_ventanas,
     escrito_bien,
+    ir_y_cerrar,
     normalizar,
     pulsar_intro,
     teclear,
@@ -55,6 +57,7 @@ from bot.agente.selectores import (
     RE_ID_MENSAJE,
     RE_MENSAJE_QUIEN,
     RE_RUTA_CHAT,
+    URL_BASE,
     es_de_facebook,
     sel,
     url_chat,
@@ -79,11 +82,55 @@ class Mensaje:
 
 @dataclass(frozen=True)
 class Envio:
-    """enviado | ya_estaba | cerrado | no_confirmado (se pulsó Intro pero no se pudo confirmar → incierto)."""
+    """enviado | ya_estaba | cerrado | no_confirmado (se pulsó Intro pero no se pudo confirmar → incierto).
+    Plan 2.0 (C1): `chat_url` = el chat donde se escribió (/messages/…), para ir directo la vez siguiente."""
 
     estado: str
     firma: str | None = None
     detalle: str = ""
+    chat_url: str | None = None
+
+
+# ---------------------------------------------------------------- Plan 2.0 (C4): escribir por trozos
+
+TECLEADOS_AL_EMPEZAR = (6, 14)  # los primeros caracteres, tecleados uno a uno
+TROZO_PEGADO = (36, 88)  # el resto, pegado en trozos de este tamaño
+PAUSA_ENTRE_TROZOS_MS = (80, 250)
+ESPERA_TRAS_ENVIAR_MS = 2_500  # C1: tras Intro, ~2,5 s, vigía y se da por enviado (sin recargar el chat)
+
+
+@dataclass(frozen=True)
+class Trozo:
+    texto: str
+    tecleado: bool
+
+
+def trozos_de(texto: str, rng) -> list[Trozo]:
+    """Los primeros 6-14 caracteres tecleados y el resto pegado en trozos de 36-88. Un trozo con salto de línea se
+    teclea (Mayús+Intro): pegado, podría enviar el mensaje a medias. Pura: une los trozos y sale el texto."""
+    if not texto:
+        return []
+    primero = rng.randint(*TECLEADOS_AL_EMPEZAR)
+    trozos = [Trozo(texto[:primero], True)]
+    i = primero
+    while i < len(texto):
+        n = rng.randint(*TROZO_PEGADO)
+        parte = texto[i:i + n]
+        trozos.append(Trozo(parte, "\n" in parte))
+        i += n
+    return trozos
+
+
+def teclear_por_trozos(ctx: Contexto, editor, texto: str, rng=None) -> None:
+    """Escribe `texto` en el cuadro: lo tecleado, a ritmo humano; lo pegado, de golpe. Nunca pulsa Intro sin Mayús."""
+    rng = rng or ctx.rng
+    editor.click()
+    for trozo in trozos_de(texto.replace("\r\n", "\n").replace("\r", "\n"), rng):
+        if trozo.tecleado:
+            teclear(ctx, editor, trozo.texto, clic=False)
+        else:
+            ctx.pagina.keyboard.insert_text(trozo.texto)
+        ctx.pagina.wait_for_timeout(rng.uniform(*PAUSA_ENTRE_TROZOS_MS))
 
 
 _LEER_MENSAJES = """([fila, texto, marca, aviso]) => Array.from(document.querySelectorAll(fila)).map(r => {
@@ -272,7 +319,7 @@ def _leer_recuerdos() -> None:
         return
     cifrados = datos.get("cifrados") if isinstance(datos.get("cifrados"), dict) else {}
     for n, url in cifrados.items():
-        if isinstance(n, str) and n.isdigit() and isinstance(url, str) and _es_chat_cifrado(url):
+        if isinstance(n, str) and n.isdigit() and isinstance(url, str) and _es_chat_conocido(url):
             _CIFRADOS.setdefault(n, url)
     alias = datos.get("alias") if isinstance(datos.get("alias"), dict) else {}
     for n, v in alias.items():
@@ -326,6 +373,11 @@ def _aprender_alias(ctx: Contexto, numero: str, vistos: set[str]) -> bool:
         ctx.revisar()
         raise ctx.error(f"No se abrió otra vez el chat con {numero}")
     return bool(alias) and alias.casefold() in {v.casefold() for v in vistos}
+
+
+def _es_chat_conocido(url: str) -> bool:
+    """Plan 2.0 (C1): un chat donde ya se le escribió, cifrado (/messages/e2ee/t/<n>) o no (/messages/t/<n>)."""
+    return bool(es_de_facebook(url) and RE_RUTA_CHAT.search(urlparse(url or "").path))
 
 
 def _es_chat_cifrado(url: str) -> bool:
@@ -681,57 +733,110 @@ def _buscar_nuevo(ctx: Contexto, prefijo: str, antes: int, ms: int) -> tuple[lis
         ctx.pagina.wait_for_timeout(PASO_MS)
 
 
-def enviar(ctx: Contexto, numero: str, texto: str, marca: str = "", alias: str = "") -> Envio:
-    """Pasos 2–10 de §3.3. Las excepciones antes de `pulsar_intro` significan «no se pulsó Intro»; las de después,
-    «pudo salir» (lo sabe el agente por el diario, no por la excepción)."""
+_EDITOR_VENTANITA = '[role="dialog"] [role="textbox"][contenteditable="true"]'
+
+
+def _url_de_chat(chat_url: str) -> str:
+    """El chat conocido como dirección de www.facebook.com/messages/… (lo que manda el VPS no es fiable)."""
+    url = chat_url if chat_url.startswith("https://") else URL_BASE + "/" + chat_url.lstrip("/")
+    if not es_de_facebook(url) or not urlparse(url).path.startswith("/messages/"):
+        raise ErrorPantalla(f"Chat no válido: {chat_url!r}")
+    return url
+
+
+def _editor_dm(ctx: Contexto, numero: str):
+    """El cuadro de escribir: el de la página de Messenger o el de la ventanita de abajo. None si el chat está
+    cerrado (no se le puede escribir). Acepta una solicitud de mensajes solo con el botón de texto EXACTO «Aceptar»."""
+    fin = time.monotonic() + ctx.carga_ms / 1000
+    aceptada = False
+    while True:
+        for css in (sel("chat_editor").css, _EDITOR_VENTANITA):
+            editor = ctx.pagina.locator(css)
+            if editor.count() and editor.last.is_visible():
+                ctx.revisar()
+                return editor.last
+        if any(f in _texto_principal(ctx) for f in CHAT_CERRADO):
+            ctx.revisar()
+            return None
+        boton = _boton_aceptar(ctx)
+        if not aceptada and boton.count() and boton.first.is_visible():
+            boton.first.click()
+            aceptada = True
+            log.info("Solicitud de mensajes de %s aceptada para poder contestarle", numero)
+        if time.monotonic() >= fin:
+            ctx.revisar()
+            raise ctx.error(f"No aparece el cuadro para escribir a {numero}")
+        ctx.pagina.wait_for_timeout(PASO_MS)
+
+
+def _por_message(ctx: Contexto, numero: str, alias: str) -> None:
+    """Sin chat conocido: su perfil → «Message» (lleva a Messenger o abre la ventanita, §4.3.5). Nunca escribe."""
+    ir_y_cerrar(ctx, url_perfil(numero or alias))
+    boton = ctx.loc(sel("perfil_mensaje"))
+    if not ctx.aparece(boton, ctx.elemento_ms):
+        raise ctx.error(f"No aparece «Message» en el perfil de {numero or alias}")
+    visible = _primero_visible(boton)
+    if visible is None:
+        raise ctx.error(f"El botón «Message» del perfil de {numero or alias} no se ve")
+    visible.click(timeout=3_000)
+    ctx.pagina.wait_for_timeout(ctx.asentar_ms)
+    cerrar_ventanas(ctx)
+    ctx.revisar()
+
+
+def enviar(ctx: Contexto, numero: str, texto: str, marca: str = "", alias: str = "",
+           chat_url: str | None = None) -> Envio:
+    """Plan 2.0 (§4.3, C1, C4): chat conocido (`chat_url` o el recordado) → directo; si no, su perfil → «Message».
+    Se cierran las ventanas (PIN: nunca se escribe), se escribe por trozos, Intro, ~2,5 s, vigía y `enviado`. Sin
+    recargar el chat: lo que impide un DM doble es el diario del agente. Antes de `pulsar_intro`, una excepción
+    quiere decir «no se pulsó Intro». `marca` ya no se busca en el chat (el VPS la sigue mandando)."""
     if not normalizar(texto):
         raise ErrorPantalla("Texto vacío: no se envía nada")
-    if abrir(ctx, numero, aceptar=True, alias=alias) == "cerrado":
+    _leer_recuerdos()
+    conocido = chat_url or _CIFRADOS.get(numero)
+    if conocido:
+        ir_y_cerrar(ctx, _url_de_chat(conocido))
+    else:
+        _por_message(ctx, numero, alias)
+    editor = _editor_dm(ctx, numero or alias)
+    if editor is None:
         return Envio("cerrado")
-    _esperar_mensajes(ctx, ESPERA_LISTA_MS)
-    mensajes = leer_mensajes(ctx)
-    if marca:
-        con_marca = _con_marca(mensajes, marca)
-        ya = [i for i in con_marca if not mensajes[i].aviso]
-        if ya:
-            log.info("Ya hay un mensaje nuestro con la marca de esta publicación para %s: no se escribe", numero)
-            return Envio("ya_estaba", firmas(numero, mensajes)[ya[-1]])
-        if con_marca and not _no_salio(mensajes[con_marca[-1]].aviso):
-            # CONTRATOS §29 (auditoría H4): ya se le escribió por esta publicación y salió un aviso debajo que no es
-            # «no se envió». Nunca se escribe otro: «cerrado» vuelve como cerrado (sin teclear) y cualquier otro
-            # aviso para el perfil. Con «No se pudo enviar» no le llegó: se escribe otra vez (como hasta ahora).
-            log.info("Ya hay un mensaje nuestro con la marca de esta publicación para %s, con aviso: no se escribe",
-                     numero)
-            if _por_aviso(ctx, numero, mensajes[con_marca[-1]]) == "cerrado":
-                return Envio("cerrado")
-    prefijo = normalizar(texto)[:PREFIJO_VERIFICAR]
-    antes = len(_con_prefijo(mensajes, prefijo))
-    editor = ctx.loc(sel("chat_editor")).first
-    _escribir(ctx, editor, texto)
+    ctx.pagina.wait_for_timeout(ASENTAR_ANTES_DE_ESCRIBIR_MS)
+    if normalizar(editor.inner_text()):
+        vaciar(ctx, editor)  # borrador de otra vez: fuera
+    teclear_por_trozos(ctx, editor, texto)
+    ctx.revisar()
+    if not escrito_bien(editor, texto):
+        quedo = len(normalizar(editor.inner_text()))
+        vaciar(ctx, editor)
+        raise ctx.error(f"El texto escrito no coincide con el que había que escribir (quedaron {quedo} caracteres de "
+                        f"{len(normalizar(texto))}): no se pulsa Intro")
 
     pulsar_intro(ctx)  # ← desde aquí, el mensaje pudo salir
 
-    if "/messages/new" in urlparse(ctx.pagina.url).path:
-        # §34: tras «New message», Facebook pasa solo al chat cifrado nuevo. Se espera a él: es el chat de verdad
-        # (el viejo de /messages/t/<n> ya no lleva aquí) y es el que se vuelve a abrir para confirmar.
-        try:
-            ctx.pagina.wait_for_url(lambda u: "/messages/e2ee/t/" in u, timeout=ctx.verificar_ms)
-        except AvisoFacebook:
-            raise
-        except Exception:  # noqa: BLE001 — si no pasa, lo dirá la confirmación de después
-            ctx.revisar()
-    mensajes, i = _buscar_nuevo(ctx, prefijo, antes, ctx.verificar_ms)
+    ctx.pagina.wait_for_timeout(ESPERA_TRAS_ENVIAR_MS)
     ctx.revisar()
-    if i is None:
-        log.warning("Enviado a %s sin confirmación visible", numero)
-        return Envio("no_confirmado", detalle="el mensaje no apareció en el chat tras pulsar Intro")
-    if _por_aviso(ctx, numero, mensajes[i]) == "cerrado":
+    # Vigía ligero (C1, C3): sin recargar, si debajo de nuestro mensaje ya sale un aviso de Facebook se hace caso
+    # («no se entregó» → cerrado; «vas demasiado rápido» y los demás → AvisoFacebook, el perfil para).
+    prefijo = normalizar(texto)[:PREFIJO_VERIFICAR]
+    try:
+        mensajes = leer_mensajes(ctx)
+    except AvisoFacebook:
+        raise
+    except Exception as e:  # noqa: BLE001 — p. ej. la ventanita no tiene la lista: vale el vigía de la página
+        log.warning("No se pudieron leer los mensajes tras enviar a %s: %s", numero, e)
+        mensajes = []
+    nuestros = _con_prefijo(mensajes, prefijo)
+    if nuestros and _por_aviso(ctx, numero, mensajes[nuestros[-1]]) == "cerrado":
         return Envio("cerrado")
-    # §41: se ve en SU chat (confirmado en `abrir`, o el cifrado al que llevó «New message to <nombre>»): se recuerda
-    # (en disco) y, si volver a abrirlo falla, vale lo visto.
-    _recordar_cifrado(ctx, numero)
-    visto = Envio("enviado", firmas(numero, mensajes)[i], detalle="visto en el chat tras pulsar Intro")
-    return _guardado(ctx, numero, prefijo, antes, alias, donde=ctx.pagina.url, visto=visto)
+    actual = urlparse(ctx.pagina.url or "")
+    donde = actual.path if actual.path.startswith("/messages/") and "/messages/new" not in actual.path else None
+    donde = donde or (urlparse(_url_de_chat(conocido)).path if conocido else None)
+    if numero and donde:
+        _CIFRADOS[numero] = URL_BASE + donde
+        _guardar_recuerdos()
+    firma = firmas(numero, mensajes)[nuestros[-1]] if nuestros else None  # la del mensaje visto, si se ve
+    return Envio("enviado", firma, detalle="Intro pulsado; sin recargar el chat (Plan 2.0, C1)", chat_url=donde)
 
 
 def _guardado(ctx: Contexto, numero: str, prefijo: str, antes: int, alias: str = "", donde: str = "",

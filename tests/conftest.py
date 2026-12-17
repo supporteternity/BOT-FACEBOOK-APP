@@ -121,5 +121,5 @@ def pytest_collection_modifyitems(config, items):
                   if linea.strip() and not linea.startswith("#")}
     for item in items:
         if item.nodeid in pendientes:
-            item.add_marker(pytest.mark.xfail(reason="Plan 2.0: orden viejo DM → pública; se adapta en la tarea 7-8",
+            item.add_marker(pytest.mark.xfail(reason="Plan 2.0: comportamiento viejo (ver v2_pendientes_tarea7.txt); se adapta en la tarea 7-8",
                                               strict=False))

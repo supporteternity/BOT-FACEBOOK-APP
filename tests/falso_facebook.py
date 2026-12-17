@@ -90,6 +90,17 @@ class Persona:
     perfil_ventanita: bool = False
 
 
+# Plan 2.0 (tarea 5): lo que se pulsa (botones por su aria-label e Intro), guardado en sessionStorage para que
+# sobreviva a los cambios de página. Los tests lo leen con `sessionStorage.__pulsados`.
+_PULSADOS_JS = """<script>(() => { const k = '__pulsados';
+  const poner = v => { const a = JSON.parse(sessionStorage.getItem(k) || '[]'); a.push(v);
+    sessionStorage.setItem(k, JSON.stringify(a)); };
+  document.addEventListener('click', e => { const b = e.target.closest('[role=button]');
+    if (b) poner(b.getAttribute('aria-label') || (b.innerText || '').trim()); }, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) poner('Enter'); }, true);
+})();</script>"""
+
+
 @dataclass
 class Comentario:
     cid: str | None  # None = sin id estable (no debe guardarse)
@@ -383,7 +394,7 @@ class FalsoFacebook:
 
     def _pagina(self, cuerpo: str, script: str = "", avisos: bool = True) -> str:
         return (f'<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Facebook</title></head><body>'
-                f'{self._avisos() if avisos else ""}{cuerpo}{script}</body></html>')
+                f'{_PULSADOS_JS}{self._avisos() if avisos else ""}{cuerpo}{script}</body></html>')
 
     def _gql_js(self) -> str:
         return """
@@ -550,9 +561,18 @@ if (sol) {
         boton = (f'<div role="button" aria-label="Message" tabindex="0" onclick="location.href=\'{destino}\'">'
                  '<span>Message</span></div>')
         if p.perfil_ventanita:  # §43: abre la ventanita de chat de abajo, sin cambiar de dirección
-            boton = ('<div role="button" aria-label="Message" tabindex="0" onclick="document.body.insertAdjacentHTML('
-                     '\'beforeend\', \'<div role=dialog aria-label=Chat><div role=textbox contenteditable=true>'
-                     '</div></div>\')"><span>Message</span></div>')
+            # Plan 2.0 (tarea 5): en la ventanita también se escribe; Intro manda el mensaje.
+            boton = ('<div role="button" aria-label="Message" tabindex="0" onclick="abrirVentanita()">'
+                     '<span>Message</span></div>'
+                     '<script>function abrirVentanita() { document.body.insertAdjacentHTML("beforeend", '
+                     '"<div role=dialog aria-label=Chat><div role=textbox contenteditable=true></div></div>");'
+                     ' const ed = document.querySelector("[role=dialog][aria-label=Chat] [role=textbox]");'
+                     ' ed.addEventListener("keydown", async (e) => { if (e.key !== "Enter" || e.shiftKey) return;'
+                     ' e.preventDefault(); const texto = ed.innerText; ed.innerHTML = "";'
+                     ' await fetch("/api/graphql/", {method: "POST", headers: {"content-type":'
+                     ' "application/x-www-form-urlencoded"}, body: new URLSearchParams({fb_api_req_friendly_name:'
+                     f' "EnviarMensaje", variables: JSON.stringify({{numero: {json.dumps(p.numero)}, texto}})}})}}); }}); }}'
+                     '</script>')
         return self._pagina(f'<script type="application/json">{datos}</script><div role="main"><h1>'
                             f'{escape(p.nombre)}</h1><a href="{BASE}/messages/t/{p.numero}">Enviar mensaje</a>{boton}'
                             '</div>')

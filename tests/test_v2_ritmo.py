@@ -46,3 +46,20 @@ def test_perfil_publica_5_s_dm_y_45_75_s_al_siguiente(conn, vps):
     (p1, d1), (p2, _) = [(_fecha(f["publica_en"]), _fecha(f["dm_en"])) for f in filas]
     assert 5 <= (d1 - p1).total_seconds() <= 15  # 5 s + lo que tarda el trabajo del DM en el agente falso
     assert 45 <= (p2 - d1).total_seconds() <= 75 + 15
+
+
+def test_varias_publicas_esperando_su_dm_salen_espaciados(conn, vps):
+    """Revisión de la fase 2: con varias respuestas públicas ya hechas esperando su DM (p. ej. «Reintentar» del panel
+    sobre varios fallidos), tras cada DM se espera la pausa entera (45-75 s), no los 5 s de después de una pública."""
+    from canal_falso import meter_perfil
+    _, agente, reloj = vps
+    activar_post(conn)
+    cids = [meter_perfil(conn, n, persona=str(800 + n), post=f"perfil:{POST}", estado="publica_enviada") for n in (1, 2, 3)]
+    with conn:
+        conn.execute(f"UPDATE comentarios SET publica_en = ? WHERE id IN ({','.join('?' * len(cids))})",
+                     (INICIO, *cids))
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 5 * 60)
+    dms = sorted(_fecha(f[0]) for f in conn.execute("SELECT dm_en FROM comentarios WHERE dm_en IS NOT NULL"))
+    assert len(dms) == 3
+    assert all((b - a).total_seconds() >= 45 for a, b in zip(dms, dms[1:]))

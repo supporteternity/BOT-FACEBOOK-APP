@@ -2,7 +2,8 @@
 
 Lo anterior a vincular el perfil se salta (`saltado/anterior`, §8 y §15.12). Con `perfil_antiguos` encendido, cuando
 no queda nada nuevo, el perfil atiende uno por paso:
-- un comentario `saltado/anterior` con una palabra de `perfil_palabras_antiguos` → el DM, sin respuesta pública;
+- un comentario `saltado/anterior` con una palabra de `perfil_palabras_antiguos` → el flujo nuevo del Plan 2.0 (D4):
+  respuesta pública → 5 s → DM por la cola de siempre (un reintento a los 5 min, un DM por persona y publicación);
 - un chat sin contestar cuyos últimos mensajes llevan la palabra → la información (texto `dm`).
 
 Un solo mensaje por persona en total, como mucho `perfil_antiguos_dia` en 24 h, del más reciente al más viejo. Lo
@@ -17,18 +18,19 @@ import sqlite3
 from datetime import datetime, timedelta
 
 from bot import config, db, procesar, reglas, ritmo, textos
-from bot.canal import CODIGO_CERRADO_TRAS_PULSAR, PERFIL, ParadaCanal
+from bot.canal import PERFIL, ParadaCanal
 from bot.graph import ErrorRed, GraphError
 from bot.ritmo import iso
 
 log = logging.getLogger("bot.perfil.antiguos")
 
 ANTERIOR = "anterior"  # lo pone el detector: lo comentado antes de vincular
-ENVIANDO = "antiguo_enviando"  # el DM está saliendo (o el proceso murió): cuenta como «ya se le escribió»
+# Marcas de los DMs antiguos de antes del Plan 2.0 (solo DM, sin pública). Ya no se ponen, pero las filas viejas
+# siguen contando como «ya se le escribió» (`_ya_escrito`).
+ENVIANDO = "antiguo_enviando"  # el DM estaba saliendo (o el proceso murió)
 HECHO = "antiguo"  # `completado/antiguo`: DM entregado, sin respuesta pública
-FALLIDO = "antiguo_fallido"  # no salió en `INTENTOS` intentos
+FALLIDO = "antiguo_fallido"  # no salió en 3 intentos
 NO_ENVIADO = "antiguo_no_enviado"  # Facebook dice que no se le puede escribir
-INTENTOS = 3
 CLASE_MENSAJE = "antigua"  # `mensajes.clase` de la información antigua que sale
 
 INFO_ENVIANDO = "info_antigua_enviando"
@@ -90,13 +92,16 @@ def atender(conn: sqlite3.Connection, graph, ahora: datetime, rng: random.Random
     """Un mensaje antiguo, si toca. True si se intentó algo (comentario o chat). Una `ParadaCanal` sale."""
     if not puede(conn, ahora) or hay_nuevo(conn, ahora):
         return False
+    if conn.execute("SELECT 1 FROM comentarios WHERE plataforma = ? AND estado = ? LIMIT 1",
+                    (PERFIL.plataforma, procesar.PUBLICA_ENVIADA)).fetchone():
+        return False  # D2: una respuesta pública espera sus 5 s para el DM; nada antes de ese DM
     cfg = procesar._cfg(conn, PERFIL)
     c = siguiente_comentario(conn, cfg, graph.page_id)
     if c is not None:
-        hecho = _dm(conn, graph, c, ahora, rng)
+        hecho = _publica(conn, graph, c, ahora, rng)
         if hecho is not None:
             return hecho
-        # El mensaje privado no se pudo preparar (falta texto, enlace o {landing}): vale para todos los comentarios.
+        # El mensaje privado no se podría preparar (falta texto, enlace o {landing}): vale para todos los comentarios.
         # Los chats no llevan la marca de una publicación y siguen.
     k = siguiente_chat(conn, cfg)
     if k is not None:
@@ -110,12 +115,13 @@ def atender(conn: sqlite3.Connection, graph, ahora: datetime, rng: random.Random
 def _ya_escrito(conn: sqlite3.Connection, user_id: str) -> bool:
     """Un solo mensaje por persona en total (§38.3): ¿ya tiene un DM o un intento en cualquier publicación, un
     comentario en la cola, la información o la atiende una persona? Tampoco se insiste con quien Facebook no deja
-    escribir o ya falló `INTENTOS` veces por otro comentario antiguo (auditoría del 15 dic)."""
+    escribir o cuyo DM ya falló por otro comentario (auditoría del 15 dic; Plan 2.0: `fallido/dm_fallido`)."""
     en_cola = ",".join("?" * len(procesar.EN_COLA))
     if conn.execute(
             f"SELECT 1 FROM comentarios WHERE user_id = ? AND (dm_en IS NOT NULL OR dm_texto_id IS NOT NULL "
-            f"OR estado IN ('dm_enviado', 'completado') OR motivo IN (?, ?, ?, ?) OR estado IN ({en_cola})) LIMIT 1",
-            (user_id, procesar.DM_INCIERTO, ENVIANDO, NO_ENVIADO, FALLIDO, *procesar.EN_COLA)).fetchone():
+            f"OR estado IN ('dm_enviado', 'completado') OR motivo IN (?, ?, ?, ?, ?) OR estado IN ({en_cola})) LIMIT 1",
+            (user_id, procesar.DM_INCIERTO, procesar.DM_FALLIDO, ENVIANDO, NO_ENVIADO, FALLIDO,
+             *procesar.EN_COLA)).fetchone():
         return True
     k = conn.execute("SELECT humano, resultado FROM contactos WHERE user_id = ?", (user_id,)).fetchone()
     return k is not None and (bool(k["humano"]) or k["resultado"] in procesar.SIN_INFO_OTRA_VEZ
@@ -202,103 +208,51 @@ def siguiente_chat(conn: sqlite3.Connection, cfg: dict) -> sqlite3.Row | None:
 # ---------------------------------------------------------------- comentarios
 
 
-def _cambiar(conn: sqlite3.Connection, cid: str, ahora: datetime, **campos) -> None:
-    procesar._cambiar(conn, cid, ahora, **campos)
-
-
-def _dm(conn: sqlite3.Connection, graph, c: sqlite3.Row, ahora: datetime, rng: random.Random) -> bool | None:
-    """True si se intentó; False si otro lo tomó; None si el mensaje no se pudo preparar (sin tocar el comentario)."""
+def _publica(conn: sqlite3.Connection, graph, c: sqlite3.Row, ahora: datetime, rng: random.Random) -> bool | None:
+    """Plan 2.0 (D4): el comentario antiguo sigue el flujo nuevo, como uno de la cola: respuesta pública ahora y, 5 s
+    después, el DM por la cola de siempre (`procesar._dm_v2`: un reintento a los 5 min, nunca dos DMs a la misma
+    persona por publicación). Sin la caducidad de 7 días de la cola: lo antiguo no tiene límite de antigüedad.
+    True si se intentó; False si otro lo tomó; None si el DM no se podría preparar (sin tocar el comentario)."""
     cid = c["id"]
     try:
-        texto_id, texto = textos.preparar(conn, "dm", c["nombre"], c["post_id"], rng)
+        _texto_id, texto = textos.preparar(conn, "dm", c["nombre"], c["post_id"], rng)
     except (textos.SinTextos, textos.SinLanding) as e:
         log.warning("Antiguo %s: no se puede preparar el mensaje privado: %s", cid, e)
         _falta_texto(conn, f"no se puede preparar el mensaje privado ({e})", ahora)
         return None
     if procesar._marca_perfil(c["post_id"]) not in texto:
-        # §15.8: sin la marca no se podría comprobar en el chat si llegó: no se envía.
+        # §15.8: sin la marca no se podría comprobar en el chat si llegó: no se envía (y la pública promete el DM).
         _falta_texto(conn, "el «Mensaje privado» no lleva {landing}: los comentarios antiguos no se atienden", ahora)
         return None
     with db.junto(conn, inmediata=True):
         tomado = conn.execute(
-            "UPDATE comentarios SET motivo = ?, dm_texto_id = ?, intentos = intentos + 1, actualizado_en = ? "
+            "UPDATE comentarios SET estado = 'pendiente', motivo = NULL, intentos = 0, listo_desde = NULL, "
+            "dm_texto_id = NULL, codigo_error = NULL, ultimo_error = NULL, actualizado_en = ? "
             "WHERE id = ? AND estado = 'saltado' AND motivo = ? AND intentos = ?",
-            (ENVIANDO, texto_id, iso(ahora), cid, ANTERIOR, c["intentos"])).rowcount
+            (iso(ahora), cid, ANTERIOR, c["intentos"])).rowcount
     if not tomado:
         return False
-    log.info("Antiguo: mensaje privado al comentario %s", cid)
-    inicio = procesar._ahora_mono()
+    log.info("Antiguo: respuesta pública al comentario %s (el DM, 5 s después)", cid)
     try:
-        respuesta = graph.enviar_dm_comentario(cid, texto)
-    except Exception as e:  # cualquier fallo se clasifica y se anota
-        procesar._accion(conn, "dm", c, texto_id, procesar._clase(e), ahora, procesar._ms(inicio))
-        _error_dm(conn, c, e, ahora)
-        if isinstance(e, ParadaCanal):
-            raise
-        return True
-    psid = respuesta.get("recipient_id")
-    psid = psid if isinstance(psid, str) and psid.removeprefix("perfil:").isdigit() else None
-    try:
+        procesar._publica_v2(conn, graph, procesar._fila(conn, cid), ahora, rng, PERFIL)
+    finally:
+        if conn.in_transaction:
+            conn.rollback()
         with db.junto(conn, inmediata=True):
-            if psid and (c["user_id"] or "").startswith("perfil:u:"):
-                # La persona pasa a su número (como `procesar._dm_hecho`): sus otros comentarios también.
-                conn.execute("UPDATE comentarios SET user_id = ? WHERE user_id = ? AND plataforma = ?",
-                             (psid, c["user_id"], PERFIL.plataforma))
-            _cambiar(conn, cid, ahora, estado="completado", motivo=HECHO, dm_en=iso(ahora), dm_texto_id=texto_id,
-                     listo_desde=None, codigo_error=None, ultimo_error=None)
-            procesar._accion(conn, "dm", c, texto_id, "ok", ahora, procesar._ms(inicio))
-            procesar._usado(conn, texto_id)
-            procesar._contacto(conn, psid or c["user_id"], c, ahora)
-            _contar(conn, f"mensaje privado a un comentario antiguo de {c['nombre'] or 'una persona'}", ahora)
-    except sqlite3.IntegrityError:
-        # Esa persona ya tenía un DM en esa publicación (no debería: se mira antes). El DM salió: se apunta.
-        with db.junto(conn):
-            _cambiar(conn, cid, ahora, estado="saltado", motivo="ya_atendido", dm_en=iso(ahora),
-                     dm_texto_id=texto_id)
-            procesar._accion(conn, "dm", c, texto_id, "ok", ahora, procesar._ms(inicio))
-            _contar(conn, f"mensaje privado a un comentario antiguo de {c['nombre'] or 'una persona'}", ahora)
+            # Nada salió (parada sin enviar, freno, falta el texto…): vuelve a lo antiguo, no a la cola de lo nuevo.
+            conn.execute("UPDATE comentarios SET estado = 'saltado', motivo = ?, listo_desde = NULL, "
+                         "actualizado_en = ? WHERE id = ? AND estado = 'pendiente' AND motivo IS NULL",
+                         (ANTERIOR, iso(ahora), cid))
+            if procesar._estado(conn, cid) == procesar.PUBLICA_ENVIADA:  # salió o quizá salió: cuenta para el tope
+                _contar(conn, f"respuesta y mensaje privado a un comentario antiguo de {c['nombre'] or 'una persona'}",
+                        ahora)
+                if (c["user_id"] or "").startswith("perfil:u:"):
+                    # El DM pasa a la persona a su número solo en lo que está en la cola (`_dm_completado`): sus otros
+                    # comentarios antiguos, con el alias, ya no la reconocerían. Un solo mensaje por persona (§38.3).
+                    conn.execute("UPDATE comentarios SET motivo = 'ya_atendido', actualizado_en = ? WHERE user_id = ? "
+                                 "AND plataforma = ? AND estado = 'saltado' AND motivo = ? AND id != ?",
+                                 (iso(ahora), c["user_id"], PERFIL.plataforma, ANTERIOR, cid))
     return True
-
-
-def _error_dm(conn: sqlite3.Connection, c: sqlite3.Row, e: Exception, ahora: datetime) -> None:
-    """El DM antiguo falló (§38.4). Nunca nada público y nunca otro envío si quizá salió."""
-    cid = c["id"]
-    comun = {"codigo_error": procesar._codigo(e), "ultimo_error": procesar._detalle(e)}
-    log.warning("Antiguo %s: el DM falló: %s", cid, procesar._detalle(e))
-    if isinstance(e, GraphError) and (e.no_respondible or e.destinatario_restringido):
-        tras_pulsar = e.codigo == CODIGO_CERRADO_TRAS_PULSAR
-        escrito = {} if tras_pulsar else {"dm_texto_id": None}
-        _cambiar(conn, cid, ahora, estado="saltado", motivo=NO_ENVIADO, **escrito, **comun)
-        if tras_pulsar:  # §29: se le escribió
-            _contar(conn, f"mensaje privado a un comentario antiguo de {c['nombre'] or 'una persona'} (cerrado)",
-                    ahora)
-        return
-    if isinstance(e, GraphError) and (e.limite or e.token_invalido or e.permisos):
-        _volver(conn, c, ahora, contar=False, **comun)  # el freno es del perfil, no del comentario
-        if e.limite:
-            procesar._parar_por_limite(conn, e, ahora, "mensaje privado antiguo", PERFIL)
-        else:
-            procesar._parar_por_meta(conn, e, ahora, "mensaje privado antiguo", PERFIL)
-        return
-    if isinstance(e, GraphError) and e.clase == "otro" and 400 <= e.status < 500:
-        _cambiar(conn, cid, ahora, estado="saltado", motivo=NO_ENVIADO, dm_texto_id=None, **comun)
-        return  # rechazo claro: no salió (un 5xx u otro fallo, en cambio, quizá salió: va al final)
-    if isinstance(e, ErrorRed) and not e.quiza_enviado:
-        _volver(conn, c, ahora, contar=not procesar.no_empezado(e), **comun)
-        return
-    _cambiar(conn, cid, ahora, estado="fallido", motivo=procesar.DM_INCIERTO, listo_desde=None, **comun)
-    _contar(conn, f"mensaje privado a un comentario antiguo de {c['nombre'] or 'una persona'} (sin confirmar)", ahora)
-    procesar._evento(conn, "error", f"{cid}: no se sabe si el mensaje privado antiguo llegó: no se repite", ahora,
-                     PERFIL)
-    procesar._atencion(conn, cid, c["nombre"], "no se sabe si le llegó el mensaje privado (comentario antiguo)",
-                       ahora, PERFIL)
-
-
-def _volver(conn: sqlite3.Connection, c: sqlite3.Row, ahora: datetime, contar: bool, **comun) -> None:
-    """No salió seguro: vuelve a `anterior` (se intenta otra vez) o, tras `INTENTOS`, `antiguo_fallido`."""
-    intentos = c["intentos"] + (1 if contar else 0)
-    motivo = FALLIDO if intentos >= INTENTOS else ANTERIOR
-    _cambiar(conn, c["id"], ahora, estado="saltado", motivo=motivo, dm_texto_id=None, intentos=intentos, **comun)
 
 
 # ---------------------------------------------------------------- chats

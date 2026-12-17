@@ -211,17 +211,42 @@ def test_id_de_comentario_raro_no_crea_trabajo(conn, vps):
     assert conn.execute("SELECT COUNT(*) FROM trabajos_perfil").fetchone()[0] == 0
 
 
-def test_entre_el_dm_y_la_respuesta_espera_de_5_a_20_s(conn, vps):
+def test_dm_manda_el_chat_que_devolvio_el_agente_la_vez_siguiente(conn, vps):
+    """contracts/agente-vps.md (`enviar_dm`): el primer DM a una persona va sin `chat`; el agente devuelve `chat` y el
+    siguiente DM a esa persona lo lleva. Otra persona, sin `chat`."""
+    _, agente, reloj = vps
+    r = remoto(conn, reloj, agente)
+    primero = comentario_perfil(conn, numero="1", persona="777", post="500")
+    segundo = comentario_perfil(conn, numero="2", persona="777", post="501")
+    otra = comentario_perfil(conn, numero="3", persona="888", post="500")
+    for cid in (primero, segundo, otra):
+        r.enviar_dm_comentario(cid, "Hola")
+    assert agente.chats_pedidos == [None, "/messages/t/777/", None]
+    assert "chat" not in json.loads(trabajos.leer(conn, r.ultimo[0])["datos"])
+
+
+def test_chat_raro_del_agente_no_se_recuerda(conn, vps):
+    _, agente, reloj = vps
+    r = remoto(conn, reloj, agente)
+    r._recordar_chat("perfil:777", {"chat": "https://evil.example/messages/t/1"})
+    r._recordar_chat("perfil:777", {"chat": "/messages/t/abc"})
+    assert r._chat_de("perfil:777") == {}
+    r._recordar_chat("perfil:777", {"chat": "/messages/e2ee/t/9"})
+    assert r._chat_de("perfil:777") == {"chat": "/messages/e2ee/t/9"}
+
+
+def test_la_respuesta_publica_no_espera_nada(conn, vps):
+    """Plan 2.0: la pública va antes del DM; ya no hay pausa entre el DM y la respuesta (quitado `_esperar_tras_dm`)."""
     _, agente, reloj = vps
     agente.posts[POST] = [comentario("1", "777", INICIO)]
     cid = comentario_perfil(conn)
-    r = remoto(conn, reloj, agente)
+    dormidos = []
+    r = PerfilRemoto(conn, CUENTA, reloj=reloj, dormir=lambda s: (dormidos.append(s), reloj.avanzar(s), agente.paso()),
+                     rng=random.Random(1), sondeo_s=2)
     r.enviar_dm_comentario(cid, "Hola")
-    fin_dm = reloj()
+    dormidos.clear()
     r.responder_comentario(cid, "Revisa tus mensajes")
-    creada = datetime.fromisoformat(conn.execute("SELECT creado_en FROM trabajos_perfil WHERE tipo = 'responder'"
-                                                 ).fetchone()[0])
-    assert 5 <= (creada - fin_dm).total_seconds() <= 21
+    assert all(s == 2 for s in dormidos)  # solo el sondeo del trabajo, nada de 5–20 s
 
 
 def test_me_gusta_nombre_y_comentario_existe_no_crean_trabajos(conn, vps):

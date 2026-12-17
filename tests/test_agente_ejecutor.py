@@ -30,8 +30,9 @@ class PantallasFalsas:
         self.llamadas.append(("numero_de", alias))
         return "111"
 
-    def enviar(self, numero, texto, marca, antes, alias=""):
+    def enviar(self, numero, texto, marca, antes, alias="", chat_url=None):
         self.llamadas.append(("enviar", numero, marca, alias))
+        self.chat_url = chat_url
         return self.envio
 
     def responder(self, url, cid, texto, antes, alias="", nombre=""):
@@ -114,6 +115,35 @@ def test_dm_quita_el_prefijo_perfil_y_devuelve_el_formato(ej, pf):
 def test_dm_por_alias_lee_antes_el_numero(ej, pf):
     r = ej.hacer(T("enviar_dm", texto="Hola", marca="m", alias="ana.lopez"), nada)
     assert r["recipient_id"] == "perfil:111" and pf.llamadas[0] == ("numero_de", "ana.lopez")
+
+
+# contracts/agente-vps.md (`enviar_dm`): `chat` opcional de entrada y `chat` de vuelta para que el VPS lo recuerde.
+
+
+@pytest.mark.parametrize("tipo", ["enviar_dm", "enviar_mensaje"])
+def test_dm_con_chat_lo_pasa_a_la_pantalla_y_lo_devuelve(ej, pf, tipo):
+    pf.envio = Envio("enviado", "f" * 32, chat_url="/messages/t/999")
+    r = ej.hacer(T(tipo, **DM, chat="/messages/t/999"), nada)
+    assert pf.chat_url == "/messages/t/999"
+    assert r == {"ok": True, "recipient_id": "perfil:111", "message_id": "f" * 32, "ya_estaba": False,
+                 "chat": "/messages/t/999"}
+
+
+def test_dm_sin_chat_no_lo_pasa_y_devuelve_el_que_se_abrio(ej, pf):
+    pf.envio = Envio("enviado", "f" * 32, chat_url="/messages/e2ee/t/555")
+    r = ej.hacer(T("enviar_dm", **DM), nada)
+    assert pf.chat_url is None and r["chat"] == "/messages/e2ee/t/555"
+
+
+def test_dm_sin_chat_conocido_no_devuelve_chat(ej, pf):
+    assert "chat" not in ej.hacer(T("enviar_dm", **DM), nada)
+
+
+@pytest.mark.parametrize("chat", ["https://evil.example/messages/t/1", "/messages/t/abc", "/groups/1", 12,
+                                  "/messages/t/1?x=../", "/messages/t/" + "1" * 400])
+def test_dm_con_chat_raro_lo_ignora_y_va_por_el_perfil(ej, pf, chat):
+    assert ej.hacer(T("enviar_dm", **DM, chat=chat), nada)["ok"] is True
+    assert pf.chat_url is None
 
 
 @pytest.mark.parametrize("estado, esperado", [("cerrado", {"error": "cerrado"}),

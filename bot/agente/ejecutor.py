@@ -17,7 +17,7 @@ from typing import Any
 
 from bot.agente import carpeta_datos, sesion
 from bot.agente.pantallas import AntesDeEnviar, NavegadorCerrado, NoDisponible, SinCaja
-from bot.agente.selectores import es_de_facebook, url_publicacion
+from bot.agente.selectores import RE_RUTA_CHAT, es_de_facebook, url_publicacion
 from bot.agente.trabajos import MAX_TEXTO, Trabajo, ok
 
 log = logging.getLogger("bot.agente.ejecutor")
@@ -91,6 +91,15 @@ def _marca(datos: dict) -> str:
 def _alias(datos: dict, clave: str = "cuenta_alias") -> str:
     v = str(datos.get(clave) or "").lstrip("@")
     return v if RE_ALIAS.fullmatch(v) else ""
+
+
+def _chat(datos: dict) -> str:
+    """contracts/agente-vps.md (`enviar_dm`): dato opcional `chat`, el chat conocido (`/messages/t/<id>`). Lo que no
+    tenga esa forma se ignora: sin él, el DM va por su perfil → «Message»."""
+    v = datos.get("chat")
+    if not isinstance(v, str) or len(v) > 300 or not v.startswith("/messages/") or not RE_RUTA_CHAT.search(v):
+        return ""
+    return v
 
 
 class Ejecutor:
@@ -200,9 +209,14 @@ class Ejecutor:
     def _enviar(self, t: Trabajo, antes_de_pulsar, marca: str) -> dict:
         numero = self._destinatario(t.datos)
         texto = _texto(t.datos)
-        envio = self._p().enviar(numero, texto, marca, antes_de_pulsar, _alias(t.datos, "alias"))
+        chat = _chat(t.datos)
+        extra = {"chat_url": chat} if chat else {}
+        envio = self._p().enviar(numero, texto, marca, antes_de_pulsar, _alias(t.datos, "alias"), **extra)
         if envio.estado in ("enviado", "ya_estaba"):
-            return ok(recipient_id=f"perfil:{numero}", message_id=envio.firma, ya_estaba=envio.estado == "ya_estaba")
+            r = ok(recipient_id=f"perfil:{numero}", message_id=envio.firma, ya_estaba=envio.estado == "ya_estaba")
+            if envio.chat_url:  # contracts/agente-vps.md: devuelve `chat` para que el VPS lo recuerde
+                r["chat"] = envio.chat_url
+            return r
         if envio.estado == "cerrado":
             return {"error": "cerrado"}
         return {"error": "tras_enviar", "detalle": envio.detalle or "no se pudo confirmar"}

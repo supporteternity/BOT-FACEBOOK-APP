@@ -1,6 +1,5 @@
 # Plan 2.0, tarea 4: tests del orden viejo (DM → pública) que caen con el orden nuevo (pública → 5 s → DM).
 # Se marcan como xfail desde conftest.py y se adaptan o borran en las tareas 7-8 (tasks.md). No añadir más sin revisar.
-tests/test_antiguos_perfil.py::test_lo_nuevo_siempre_primero
 tests/test_auditoria_nucleo.py::test_a1_modo_prueba_no_borra_la_marca_de_dm_en_el_aire
 tests/test_auditoria_nucleo.py::test_a5_pagina_ya_respondio_mira_mas_alla_de_50_respuestas
 tests/test_auditoria_perfil_15.py::test_un_no_empezado_en_el_dm_no_gasta_intentos

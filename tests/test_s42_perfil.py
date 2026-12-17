@@ -178,29 +178,30 @@ def _antiguo(conn, numero, hace_dias):
     return cid
 
 
-def test_lo_antiguo_no_cuenta_para_el_descanso_largo_ni_retrasa_lo_nuevo(conn, vps):
+def test_lo_antiguo_no_retrasa_lo_nuevo_mas_que_la_pausa_normal(conn, vps):
+    """Plan 2.0 (D3, P3, D4): sin descansos y lo antiguo es un comentario más (pública → 5 s → DM). Tras su DM, lo
+    nuevo espera solo la pausa normal (45-75 s) y sale antes que el siguiente antiguo."""
     _, agente, reloj = vps
     config.guardar(conn, "perfil_antiguos", True)
-    config.guardar(conn, "perfil_cada_dm", 450)  # pausa de 225–675 s: lo nuevo no puede esperarla
+    config.guardar(conn, "perfil_cada_dm", 60)
     publicacion(conn, POST, INICIO)
     viejos = [_antiguo(conn, n, 10 + n) for n in (1, 2, 3)]
+    agente.posts[POST] = [comentario(str(n), str(9000 + n), INICIO - timedelta(days=10 + n)) for n in (1, 2, 3)]
     c = cerebro(conn, agente, reloj)
-    correr(c, agente, reloj, 60)
-    salidos = [v for v in viejos if conn.execute("SELECT dm_en FROM comentarios WHERE id = ?", (v,)).fetchone()[0]]
+    correr(c, agente, reloj, 40)
+    dm = lambda cid: conn.execute("SELECT dm_en FROM comentarios WHERE id = ?", (cid,)).fetchone()[0]  # noqa: E731
+    salidos = [v for v in viejos if dm(v)]
     assert len(salidos) == 1
-    antiguo_en = datetime.fromisoformat(
-        conn.execute("SELECT dm_en FROM comentarios WHERE id = ?", (salidos[0],)).fetchone()[0])
-    agente.posts[POST] = [comentario("77", "555", reloj())]
+    antiguo_en = datetime.fromisoformat(dm(salidos[0]))
+    agente.posts[POST].append(comentario("77", "555", reloj()))
     correr(c, agente, reloj, 6 * 60)
     nuevo = conn.execute("SELECT estado, dm_en FROM comentarios WHERE id = ?", (f"perfil:{POST}_77",)).fetchone()
     assert nuevo["estado"] == "completado"
     espera = datetime.fromisoformat(nuevo["dm_en"]) - antiguo_en
-    assert timedelta(seconds=30) <= espera < timedelta(seconds=225), espera
-    # Ningún antiguo salió entre el primero y el nuevo, y los antiguos siguen espaciados por «Cada cuánto escribe».
-    momentos = sorted(datetime.fromisoformat(f[0]) for f in conn.execute(
-        "SELECT dm_en FROM comentarios WHERE dm_en IS NOT NULL AND motivo = 'antiguo'"))
-    assert momentos[0] == antiguo_en
-    assert all(m > datetime.fromisoformat(nuevo["dm_en"]) for m in momentos[1:])
+    assert timedelta(seconds=45) <= espera <= timedelta(seconds=75 + 30), espera
+    # Ningún antiguo salió entre el primero y el nuevo.
+    otros = [datetime.fromisoformat(dm(v)) for v in viejos if v != salidos[0] and dm(v)]
+    assert all(m > datetime.fromisoformat(nuevo["dm_en"]) for m in otros)
 
 
 def test_adelantar_solo_tras_un_antiguo_con_algo_nuevo_y_la_pausa_minima(conn, vps):

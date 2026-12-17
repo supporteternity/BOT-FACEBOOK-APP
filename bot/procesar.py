@@ -770,11 +770,20 @@ def _publica_v2(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: d
                          codigo_error=e.codigo, ultimo_error=e.detalle[:500])
                 return _estado(conn, cid), "modo"
             log.warning("Respuesta pública al comentario %s falló: %s", cid, _detalle(e))
+            if e.temporal:  # 5xx o error desconocido de Meta: pudo publicarse. Nunca se repite (I2); se pasa al DM
+                _cambiar(conn, cid, ahora, estado=PUBLICA_ENVIADA, intentos=0, listo_desde=luego,
+                         codigo_error=e.codigo, ultimo_error=e.detalle[:500])
+                return PUBLICA_ENVIADA, "ritmo"
             ultimo = e
             continue
         except ErrorRed as e:
             _accion(conn, "respuesta", c, texto_id, _clase(e), ahora, _ms(inicio))
             log.warning("Respuesta pública al comentario %s falló: %s", cid, _detalle(e))
+            if no_empezado(e):  # la computadora no tocó Facebook: vuelve a la cola sin gastar nada (CONTRATOS §15.2)
+                _cambiar(conn, cid, ahora, motivo=None, intentos=max(c["intentos"], 0),
+                         listo_desde=iso(ahora + REINTENTO_DM_V2 / 5), codigo_error=_codigo(e),
+                         ultimo_error=_detalle(e))
+                return _estado(conn, cid), None
             if e.quiza_enviado:  # pudo publicarse: nunca se repite; se pasa al DM
                 _cambiar(conn, cid, ahora, estado=PUBLICA_ENVIADA, intentos=0, listo_desde=luego,
                          codigo_error=_codigo(e), ultimo_error=_detalle(e))

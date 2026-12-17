@@ -238,16 +238,28 @@ MIGRACIONES: list[str] = [
     """,
     # v4 — Plan 2.0 (data-model.md §3): pública → 5 s → DM. Un comentario `completado` puede no tener DM (ya
     # atendido, no acepta mensajes): el índice «un DM por persona y publicación» mira `dm_en`, no el estado.
+    # El código viejo guardaba el segundo comentario de la misma persona como `saltado/ya_atendido` CON `dm_en`: con
+    # dos filas así el índice no se crea y el bot no arranca. El DM queda apuntado en una sola (la completada).
     """
+    UPDATE comentarios SET dm_en = NULL WHERE rowid IN (
+      SELECT rowid FROM (
+        SELECT rowid, ROW_NUMBER() OVER (
+          PARTITION BY user_id, post_id
+          ORDER BY estado IN ('completado', 'dm_enviado') DESC, dm_en, rowid) AS n
+        FROM comentarios WHERE dm_en IS NOT NULL)
+      WHERE n > 1);
     DROP INDEX un_dm_por_persona_y_post;
     CREATE UNIQUE INDEX un_dm_por_persona_y_post ON comentarios(user_id, post_id) WHERE dm_en IS NOT NULL;
     """,
     # v5 — Plan 2.0 (data-model.md §2 y §4): estados y textos nuevos, sin cambiar columnas. Nada se publica tarde ni
     # sale un DM de más: un DM hecho sin su pública queda completado; lo que esperaba una respuesta alternativa, de
-    # desborde o de error se cierra. El lote apartado como sospechoso (§44.5 a) vuelve a la cola solo si es de los
+    # desborde o de error se cierra; un DM que quedó en el aire (`dm_incierto` sin cambiar el estado, como lo dejaba el
+    # código viejo al cortarse) queda completado y nunca se repite. El lote apartado como sospechoso (§44.5 a) vuelve a la cola solo si es de los
     # últimos 7 días. Los textos que desaparecen no se borran: quedan apagados (activo = 0).
     """
     UPDATE comentarios SET estado = 'completado', motivo = 'sin_publica_v2' WHERE estado = 'dm_enviado';
+    UPDATE comentarios SET estado = 'completado', listo_desde = NULL
+      WHERE estado IN ('pendiente', 'reintentar') AND motivo = 'dm_incierto';
     UPDATE comentarios SET motivo = estado, estado = 'completado'
       WHERE estado IN ('completado_alt', 'completado_desborde', 'completado_error');
     UPDATE comentarios SET estado = 'pendiente', motivo = NULL, intentos = 0, listo_desde = NULL

@@ -207,3 +207,13 @@ def test_aviso_vas_demasiado_rapido_para_el_perfil(hacer):
     with pytest.raises(AvisoFacebook) as e:
         enviar(ctx, "123", "hola", marca="m", chat_url="/messages/t/123")
     assert e.value.clase == "demasiado_rapido"
+
+
+def test_con_la_ventanita_nunca_escribe_en_la_caja_de_un_comentario(hacer):
+    """Revisión de la fase 2: «Message» abre la ventanita sin cambiar de dirección y el perfil tiene una caja de
+    comentario en la página. El DM va en la ventanita; la caja del comentario no se toca (sería un comentario público)."""
+    ctx = hacer(**{"123": Persona("123", "Ana López", perfil_ventanita=True, perfil_caja_comentario=True)})
+    r = enviar(ctx, "123", "hola desde la ventanita", marca="m")
+    assert r.estado == "enviado" and [e["texto"] for e in ctx.enviados] == ["hola desde la ventanita"]
+    caja = ctx.pagina.locator('[role="main"] [role="textbox"][aria-label="Escribe un comentario"]')
+    assert caja.inner_text() == ""

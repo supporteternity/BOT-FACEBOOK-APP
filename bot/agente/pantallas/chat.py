@@ -417,8 +417,12 @@ def _editor_dm(ctx: Contexto, numero: str):
     cerrado (no se le puede escribir). Acepta una solicitud de mensajes solo con el botón de texto EXACTO «Aceptar»."""
     fin = time.monotonic() + ctx.carga_ms / 1000
     aceptada = False
+    # Fuera de Messenger (la ventanita abierta sobre su perfil, que no cambia de dirección) solo vale la caja de la
+    # ventanita: la de la página puede ser «Escribe un comentario…» y el DM saldría como comentario público.
+    en_messenger = urlparse(ctx.pagina.url).path.startswith("/messages/")
+    cajas = (sel("chat_editor").css, _EDITOR_VENTANITA) if en_messenger else (_EDITOR_VENTANITA,)
     while True:
-        for css in (sel("chat_editor").css, _EDITOR_VENTANITA):
+        for css in cajas:
             editor = ctx.pagina.locator(css)
             if editor.count() and editor.last.is_visible():
                 ctx.revisar()

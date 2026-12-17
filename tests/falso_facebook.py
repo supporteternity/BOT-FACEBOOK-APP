@@ -88,6 +88,8 @@ class Persona:
     # CONTRATOS §43 (CSV del cliente, 16 dic: 7 de 7 «… y su perfil tampoco»). En el Facebook real, «Message» del
     # perfil de otra persona abre la ventanita de chat de abajo y NO cambia de dirección.
     perfil_ventanita: bool = False
+    # Revisión de la fase 2: el perfil real tiene publicaciones con su caja «Escribe un comentario…» en la página.
+    perfil_caja_comentario: bool = False
 
 
 # Plan 2.0 (tarea 5): lo que se pulsa (botones por su aria-label e Intro), guardado en sessionStorage para que
@@ -575,7 +577,9 @@ if (sol) {
                      '</script>')
         return self._pagina(f'<script type="application/json">{datos}</script><div role="main"><h1>'
                             f'{escape(p.nombre)}</h1><a href="{BASE}/messages/t/{p.numero}">Enviar mensaje</a>{boton}'
-                            '</div>')
+                            + ('<div role="textbox" contenteditable="true" aria-label="Escribe un comentario"></div>'
+                               if p.perfil_caja_comentario else '')
+                            + '</div>')
 
     def _biografia(self, reels: bool) -> str:
         pubs = [p for p in self.publicaciones.values() if p.reel == reels]

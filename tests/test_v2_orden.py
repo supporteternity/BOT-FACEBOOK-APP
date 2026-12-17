@@ -251,3 +251,36 @@ def test_comentario_propio_se_salta(base, falso, canal):
         base.execute("UPDATE comentarios SET es_respuesta = 1 WHERE id = ?", (otro,))
     assert uno(base, falso, otro, canal) == "saltado" and fila(base, otro)["motivo"] == "respuesta_a_comentario"
     assert falso.pasos == []
+
+
+def test_pagina_5xx_en_la_publica_no_se_repite(base, falso, canal):
+    """Revisión de la fase 2 (I2): un 5xx de Meta pudo publicar la respuesta. No se repite: se pasa al DM."""
+    from bot.graph import GraphError
+    falso.poner("responder_comentario", GraphError("Meta caída", 500))
+    cid = meter(base, canal, 1)
+    assert uno(base, falso, cid, canal) == "publica_enviada" and falso.pasos == ["responder"]
+    assert fila(base, cid)["motivo"] == "publica_incierta"
+    assert uno(base, falso, cid, canal, AHORA + timedelta(seconds=5)) == "completado"
+    assert falso.pasos == ["responder", "dm"]
+
+
+def test_pagina_4xx_en_la_publica_se_reintenta_una_vez(base, falso, canal):
+    """Un 4xx corriente es un «no» seguro de Meta: nada se publicó y se puede probar otra vez."""
+    from bot.graph import GraphError
+    falso.poner("responder_comentario", GraphError("no", 400))
+    cid = meter(base, canal, 1)
+    assert uno(base, falso, cid, canal) == "publica_enviada"
+    assert falso.pasos == ["responder", "responder"] and fila(base, cid)["motivo"] == "publica_fallida"
+
+
+def test_publica_que_la_computadora_no_empezo_vuelve_a_la_cola(base, falso, canal):
+    """Revisión de la fase 2: un trabajo que la computadora no llegó a tocar (`no_empezado`) no gasta intentos ni se
+    da por fallido: el comentario sigue `pendiente` y sale cuando vuelva, con su respuesta pública."""
+    e = ErrorRed("responder: no_empezado (sin entregar a la computadora)", quiza_enviado=False)
+    e.no_empezado = True
+    falso.poner("responder_comentario", e, {"id": "r1", "existe": True})
+    cid = meter(base, canal, 1)
+    assert uno(base, falso, cid, canal) == "pendiente" and falso.pasos == ["responder"]
+    assert fila(base, cid)["motivo"] is None and fila(base, cid)["publica_en"] is None
+    assert uno(base, falso, cid, canal, AHORA + timedelta(minutes=2)) == "publica_enviada"
+    assert falso.pasos == ["responder", "responder"] and fila(base, cid)["publica_en"]

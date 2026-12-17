@@ -559,13 +559,8 @@ def test_publica_en_el_aire_ya_publicada_no_se_repite(base, falso):
     assert c["publica_en"] and c["motivo"] is None
 
 
-def test_publica_en_el_aire_no_publicada_se_repite(base, falso):
-    meter_comentario(base, "c1", "Ana")
-    falso.poner("respuesta", error(None, None, 502), OK)
-    falso.poner("comprobar", (200, {"data": [{"from": {"id": "otro"}}]}))
-    procesar_uno(base, falso, "c1")
-    assert procesar_uno(base, falso, "c1", AHORA + timedelta(minutes=1)) == "completado"
-    assert len(falso.de("respuesta")) == 2
+# Plan 2.0 (revisión de la fase 2): un 502 en la pública ya no se comprueba ni se repite; ver
+# test_v2_orden.py::test_pagina_5xx_en_la_publica_no_se_repite.
 
 
 def test_si_no_se_puede_comprobar_no_se_publica(base, falso):

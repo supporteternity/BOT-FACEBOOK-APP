@@ -100,3 +100,50 @@ def test_respuestas_de_fabrica_las_aprobadas():
 def test_sin_claves_de_desborde():
     for clave in ("desborde", "tope_diario_desborde", "perfil_desborde", "perfil_tope_diario_desborde"):
         assert clave not in config.DEFAULTS
+
+
+# ---------------------------------------------------------------- revisión de la fase 2: nada de un DM de más
+
+
+def _base_en(tmp_path, version):
+    conn = db.conectar(tmp_path / "bot.db")
+    conn.execute("BEGIN IMMEDIATE")
+    for numero in range(1, version + 1):
+        for sentencia in db._sentencias(db.MIGRACIONES[numero - 1]):
+            conn.execute(sentencia)
+    conn.execute(f"PRAGMA user_version = {version}")
+    conn.commit()
+    with conn:
+        conn.execute("INSERT INTO publicaciones (id, primera_vez) VALUES ('p', ?)", (_iso(AHORA),))
+    return conn
+
+
+def _meter(conn, cid, usuario, estado_, motivo, dm_en):
+    with conn:
+        conn.execute("INSERT INTO comentarios (id, post_id, user_id, nombre, texto, comentado_en, recibido_en, estado, "
+                     "motivo, dm_en, actualizado_en) VALUES (?, 'p', ?, 'Ana', 'info', ?, ?, ?, ?, ?, ?)",
+                     (cid, usuario, _iso(AHORA), _iso(AHORA), estado_, motivo, dm_en, _iso(AHORA)))
+
+
+def test_base_vieja_con_dos_filas_con_dm_de_la_misma_persona_arranca(tmp_path):
+    """El código viejo, ante un segundo comentario de la misma persona, lo guardaba `saltado/ya_atendido` CON `dm_en`.
+    El índice nuevo (v4) no puede crearse con dos filas así: la migración no puede impedir que arranque el bot."""
+    conn = _base_en(tmp_path, 3)
+    _meter(conn, "a", "u1", "completado", None, _iso(AHORA))
+    _meter(conn, "b", "u1", "saltado", "ya_atendido", _iso(AHORA))
+    db.migrar(conn)
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRACIONES)
+    filas = {f["id"]: f["dm_en"] for f in conn.execute("SELECT id, dm_en FROM comentarios")}
+    assert filas["a"] is not None and filas["b"] is None  # el DM queda apuntado en la completada
+    conn.close()
+
+
+@pytest.mark.parametrize("estado_", ["pendiente", "reintentar"])
+def test_dm_en_el_aire_del_codigo_viejo_nunca_se_repite(tmp_path, estado_):
+    """El código viejo marcaba `dm_incierto` sin cambiar el estado: un corte a mitad del DM dejaba la fila en
+    `pendiente`. Con el orden nuevo, eso era pública + OTRO DM. La migración la cierra como completada."""
+    conn = _base_en(tmp_path, 4)
+    _meter(conn, "x", "u1", estado_, "dm_incierto", None)
+    db.migrar(conn)
+    assert estado(conn, "x") == ("completado", "dm_incierto")
+    conn.close()

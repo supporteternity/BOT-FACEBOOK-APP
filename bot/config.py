@@ -64,10 +64,10 @@ DEFAULTS: dict[str, Any] = {
     # Canal «perfil» (DISENO-PERFIL.md §2.5 y respuestas del dueño, 1 dic; CONTRATOS §8.5). Los ajustes de
     # `canal.CLAVES_DE_CANAL` llevan el prefijo `perfil_`; los demás (landing, utm, textos…) son compartidos.
     "perfil_cuenta_id": "",  # número de la cuenta del perfil (lo pone el VPS al ver la sesión)
-    "perfil_tope_diario_dm": 500,  # botones de TOPES_DIA (500 recomendado); calentamiento en `ritmo.tope_dm`
+    "perfil_tope_diario_dm": 1000,  # Plan 2.0 (P2), antes 500. Botones de TOPES_DIA; calentamiento en `ritmo.tope_dm`
     "perfil_desborde": True,
     "perfil_tope_diario_desborde": 300,
-    "perfil_cada_dm": 150,  # «Cada cuánto escribe» del perfil, en segundos (CADAS; CONTRATOS §14.1)
+    "perfil_cada_dm": 60,  # «Cada cuánto escribe» (CADAS; CONTRATOS §14.1). Plan 2.0 (D2): 60 ±15 s; antes 150
     "perfil_modo_prueba": True,
     "perfil_usuarios_prueba": [],  # números o alias de Facebook (con o sin «perfil:»)
     "perfil_orden_pausa": False,
@@ -257,7 +257,7 @@ TOPES_DIA: dict[str, tuple[tuple[int, ...], int]] = {
 # «Velocidad de respuesta» completa (CONTRATOS §14.1, 11 dic). Cada cuánto escribe, en segundos:
 # clave → (opciones, recomendada, rojas). Las rojas piden «Entiendo el riesgo».
 CADAS: dict[str, tuple[tuple[int, ...], int, tuple[int, ...]]] = {
-    "perfil_cada_dm": ((450, 240, 150, 90, 60, 40), 150, (60, 40)),
+    "perfil_cada_dm": ((450, 240, 150, 90, 60, 40), 150, (40,)),  # Plan 2.0 (D2): 60 ya no va en rojo
     "cada_dm": ((0, 30, 60, 150, 240), 0, ()),
 }
 # Extra cuando se llena el máximo (el desborde): clave del tope → (opciones, recomendada). 0 = apagado. Las de más

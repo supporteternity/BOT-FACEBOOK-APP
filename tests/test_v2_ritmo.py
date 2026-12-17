@@ -1,0 +1,48 @@
+"""Plan 2.0, tarea 6 (D2, P2, P3): pública → 5 s → DM → 45-75 s → siguiente. «Cada cuánto escribe» = 60 s ±15 s y
+tope de fábrica de 1000 DM al día."""
+
+import random
+from datetime import UTC, datetime
+
+from agente_falso import comentario
+from test_bucle_perfil import INICIO, POST, activar_post, cerebro, correos, correr, vps  # noqa: F401 (fixtures)
+
+from bot import config
+from bot.perfil.ritmo import pausa
+from bot.ritmo import _fecha
+
+AHORA = datetime(2026, 12, 17, 18, 0, tzinfo=UTC)
+
+
+def test_pausa_entre_comentarios_45_a_75(conn):
+    ps = [pausa(conn, AHORA, random.Random(i)).total_seconds() for i in range(200)]
+    assert min(ps) >= 45 and max(ps) <= 75
+
+
+def test_tope_de_fabrica_1000():
+    assert config.DEFAULTS["perfil_tope_diario_dm"] == 1000
+
+
+def test_cada_cuanto_escribe_de_fabrica_60_y_sin_rojo():
+    opciones, _, rojas = config.CADAS["perfil_cada_dm"]
+    assert config.DEFAULTS["perfil_cada_dm"] == 60 and 60 in opciones and 60 not in rojas
+
+
+def test_pausa_sigue_el_ajuste_con_15_s_de_azar(conn):
+    config.guardar(conn, "perfil_cada_dm", 150)
+    ps = [pausa(conn, AHORA, random.Random(i)).total_seconds() for i in range(200)]
+    assert min(ps) >= 135 and max(ps) <= 165
+
+
+def test_perfil_publica_5_s_dm_y_45_75_s_al_siguiente(conn, vps):
+    """En el perfil, tras la pública el DM va a los ~5 s (no tras la pausa entera); tras el DM, 45-75 s."""
+    _, agente, reloj = vps
+    activar_post(conn)
+    agente.posts[POST] = [comentario(str(i), str(700 + i), INICIO) for i in (1, 2)]
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 6 * 60)
+    filas = conn.execute("SELECT id, publica_en, dm_en FROM comentarios ORDER BY id").fetchall()
+    assert len(filas) == 2 and all(f["publica_en"] and f["dm_en"] for f in filas)
+    (p1, d1), (p2, _) = [(_fecha(f["publica_en"]), _fecha(f["dm_en"])) for f in filas]
+    assert 5 <= (d1 - p1).total_seconds() <= 15  # 5 s + lo que tarda el trabajo del DM en el agente falso
+    assert 45 <= (p2 - d1).total_seconds() <= 75 + 15

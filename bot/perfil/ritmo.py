@@ -3,8 +3,8 @@ solo añade el tecleo humano.
 
 - Descanso diario `perfil_descanso` (por defecto 02:00–06:00) en la hora del dueño (`perfil_zona`): no sale nada.
   Los comentarios de la noche esperan a que acabe.
-- Pausa entre comentarios: media = «Cada cuánto escribe» (`perfil_cada_dm`, CONTRATOS §14.1), ±50 %, nunca menos
-  de 30 s. También durante el calentamiento (CONTRATOS §21): el calentamiento solo limita el tope diario
+- Pausa entre comentarios: «Cada cuánto escribe» (`perfil_cada_dm`, CONTRATOS §14.1; 60 s de fábrica) ±15 s al azar
+  (Plan 2.0, D2: 45-75 s), nunca menos de 30 s. Entre la respuesta pública y su DM, 5 s (`procesar.ESPERA_ANTES_DEL_DM`). También durante el calentamiento (CONTRATOS §21): el calentamiento solo limita el tope diario
   (100 → 250 → elegido, `bot.ritmo.tope_dm`), no la pausa.
 - Descanso largo de 5–15 min cada 12–20 acciones.
 - Tras un intento que no sacó nada (CONTRATOS §22): 30–60 s, sin gastar el turno ni contar para el descanso largo.
@@ -28,6 +28,7 @@ from bot import config
 from bot.perfil import trabajos
 
 PAUSA_MINIMA = timedelta(seconds=30)
+AZAR_PAUSA = 15.0  # Plan 2.0 (D2): ±15 s alrededor de «Cada cuánto escribe» (antes ±50 %)
 LARGO_CADA = (12, 20)
 LARGO_DURA = (5 * 60, 15 * 60)
 PAUSA_DESBORDE = (20.0, 40.0)
@@ -74,9 +75,9 @@ def pausa_media(conn: sqlite3.Connection, ahora: datetime) -> timedelta:
 
 
 def pausa(conn: sqlite3.Connection, ahora: datetime, rng: random.Random) -> timedelta:
-    """Pausa al azar tras atender un comentario: media ±50 %, nunca menos de 30 s."""
+    """Pausa al azar tras atender un comentario: media ±15 s (Plan 2.0, D2), nunca menos de 30 s."""
     media = pausa_media(conn, ahora).total_seconds()
-    return max(PAUSA_MINIMA, timedelta(seconds=media * rng.uniform(0.5, 1.5)))
+    return max(PAUSA_MINIMA, timedelta(seconds=media + rng.uniform(-AZAR_PAUSA, AZAR_PAUSA)))
 
 
 def pausa_sin_salida(rng: random.Random) -> timedelta:

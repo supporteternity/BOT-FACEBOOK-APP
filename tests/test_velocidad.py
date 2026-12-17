@@ -17,11 +17,11 @@ PAGINA_CADAS = (0, 30, 60, 150, 240)
 
 
 def test_opciones_del_contrato():
-    assert config.CADAS["perfil_cada_dm"] == (PERFIL_CADAS, 150, (60, 40))
+    assert config.CADAS["perfil_cada_dm"] == (PERFIL_CADAS, 150, (40,))  # Plan 2.0 (D2): 60 ya no va en rojo
     assert config.CADAS["cada_dm"] == (PAGINA_CADAS, 0, ())
     assert config.EXTRAS["perfil_tope_diario_desborde"] == ((0, 100, 300, 500), 300)
     assert config.EXTRAS["tope_diario_desborde"] == ((0, 250, 500, 1000, 1500), 1000)
-    assert config.DEFAULTS["perfil_cada_dm"] == 150 and config.DEFAULTS["cada_dm"] == 0
+    assert config.DEFAULTS["perfil_cada_dm"] == 60 and config.DEFAULTS["cada_dm"] == 0
 
 
 # ---------------------------------------------------------------- panel
@@ -35,7 +35,7 @@ def test_inicio_del_perfil_enseña_las_tres_columnas(dueno):  # noqa: F811
         assert f'name="cada" value="{v}"' in html
     for v in (0, 100, 300, 500):
         assert f'name="extra" value="{v}"' in html
-    assert 'name="cada" value="150" checked' in html and 'name="extra" value="300" checked' in html
+    assert 'name="cada" value="60" checked' in html and 'name="extra" value="300" checked' in html
     assert "300 extra" in html
 
 
@@ -71,13 +71,13 @@ def test_extra_apagado_apaga_el_desborde_sin_tocar_su_tope(dueno, conn):  # noqa
     assert config.leer(conn, "desborde") is True and config.leer(conn, "tope_diario_desborde") == 500
 
 
-@pytest.mark.parametrize("datos, clave", [({"cada": "60"}, "perfil_cada_dm"), ({"cada": "40"}, "perfil_cada_dm"),
+@pytest.mark.parametrize("datos, clave", [({"cada": "40"}, "perfil_cada_dm"),
                                           ({"extra": "500"}, "perfil_tope_diario_desborde")])
 def test_rojo_sin_entiendo_el_riesgo_no_guarda_nada(dueno, conn, datos, clave):  # noqa: F811
     antes = config.leer(conn, clave)
     r = dueno.post("/tope", data={"vista": "perfil", "tope": "300", **datos}, follow_redirects=False)
     assert "tope=riesgo" in r.headers["location"]
-    assert config.leer(conn, clave) == antes and config.leer(conn, "perfil_tope_diario_dm") == 500
+    assert config.leer(conn, clave) == antes and config.leer(conn, "perfil_tope_diario_dm") == 1000
     r = dueno.post("/tope", data={"vista": "perfil", "tope": "300", "entiendo_riesgo": "1", **datos},
                    follow_redirects=False)
     assert "tope=ok" in r.headers["location"] and config.leer(conn, clave) == int(next(iter(datos.values())))
@@ -88,7 +88,7 @@ def test_valores_que_no_son_botones_no_guardan_nada(dueno, conn, datos):  # noqa
     r = dueno.post("/tope", data={"vista": "perfil", "tope": "300", "entiendo_riesgo": "1", **datos},
                    follow_redirects=False)
     assert "tope=no_vale" in r.headers["location"]
-    assert config.leer(conn, "perfil_tope_diario_dm") == 500 and config.leer(conn, "perfil_cada_dm") == 150
+    assert config.leer(conn, "perfil_tope_diario_dm") == 1000 and config.leer(conn, "perfil_cada_dm") == 60
 
 
 def test_sin_cada_ni_extra_no_se_tocan(dueno, conn):  # noqa: F811
@@ -133,3 +133,10 @@ def test_pagina_dos_comentarios_seguidos_solo_sale_uno(base):  # noqa: F811
     assert len(falso.de("dm")) == 1
     estados = dict(base.execute("SELECT id, estado FROM comentarios").fetchall())
     assert estados["c2"] == "pendiente"
+
+
+def test_cada_60_ya_no_pide_entiendo_el_riesgo(dueno, conn):  # noqa: F811
+    """Plan 2.0 (D2): 60 s es el ritmo de fábrica; solo 40 sigue en rojo."""
+    config.guardar(conn, "perfil_cada_dm", 150)
+    r = dueno.post("/tope", data={"vista": "perfil", "tope": "300", "cada": "60"}, follow_redirects=False)
+    assert "tope=ok" in r.headers["location"] and config.leer(conn, "perfil_cada_dm") == 60

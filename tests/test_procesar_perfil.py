@@ -416,7 +416,8 @@ def _dms_hechos(conn, n, hace=timedelta(hours=1), plataforma="facebook_perfil"):
 def test_calentamiento_y_tope_del_perfil(base):
     from bot import ritmo
 
-    assert config.leer(base, "perfil_tope_diario_dm") == 500
+    assert config.leer(base, "perfil_tope_diario_dm") == 1000  # Plan 2.0 (P2): tope de fábrica 1000
+    config.guardar(base, "perfil_tope_diario_dm", 500)
     assert ritmo.tope_dm(base, AHORA, PERFIL) == 500  # §37: sin calentamiento, desde el primer día
     _dms_hechos(base, 1, hace=timedelta(days=8))
     assert ritmo.tope_dm(base, AHORA, PERFIL) == 500

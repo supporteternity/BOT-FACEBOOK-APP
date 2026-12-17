@@ -458,7 +458,7 @@ def test_ajustes_del_perfil_tres_botones_y_sin_lo_fijado(dueno):
     html = perfil(dueno).get("/ajustes").text
     for valor in ("100", "200", "300", "500", "750", "1000"):  # CONTRATOS §14
         assert f'name="perfil_tope_diario_dm" value="{valor}"' in html
-    assert 'name="perfil_tope_diario_dm" value="500" checked' in html and "Recomendado" in html
+    assert 'name="perfil_tope_diario_dm" value="1000" checked' in html and "Recomendado" in html  # Plan 2.0 (P2): tope de fábrica 1000
     assert html.count("opcion-riesgo") == 2 and 'name="entiendo_riesgo"' in html
     assert "100 al día la primera semana y 250 la segunda" not in html  # §37: sin calentamiento
     assert "perfil_publicaciones" not in html and "perfil_bandeja" not in html
@@ -467,6 +467,7 @@ def test_ajustes_del_perfil_tres_botones_y_sin_lo_fijado(dueno):
 
 @pytest.mark.parametrize("valor", [750, 1000])
 def test_750_y_1000_sin_entiendo_el_riesgo_no_se_guardan(dueno, conn, valor):
+    config.guardar(conn, "perfil_tope_diario_dm", 500)
     r = perfil(dueno).post("/ajustes/perfil", data={"perfil_tope_diario_dm": str(valor)})
     assert r.status_code == 400 and "Entiendo el riesgo" in r.text and "No se ha guardado" in r.text
     assert config.leer(conn, "perfil_tope_diario_dm") == 500
@@ -491,7 +492,7 @@ def test_volver_a_500_no_pide_la_casilla(dueno, conn):
 @pytest.mark.parametrize("valor", ["600", "muchos", "1300", "50"])
 def test_otros_topes_no_valen(dueno, conn, valor):
     r = perfil(dueno).post("/ajustes/perfil", data={"perfil_tope_diario_dm": valor, "entiendo_riesgo": "1"})
-    assert r.status_code == 400 and config.leer(conn, "perfil_tope_diario_dm") == 500
+    assert r.status_code == 400 and config.leer(conn, "perfil_tope_diario_dm") == 1000
 
 
 def test_ajustes_del_perfil_se_guardan_y_no_tocan_la_pagina(dueno, conn):
@@ -586,7 +587,7 @@ def test_el_equipo_usa_el_selector_y_ve_el_perfil(conn, equipo):
     assert equipo.get("/ajustes", follow_redirects=False).status_code == 403
     r = equipo.post("/ajustes/perfil", data={"perfil_tope_diario_dm": "1000", "entiendo_riesgo": "1"},
                     follow_redirects=False)
-    assert r.status_code == 403 and config.leer(conn, "perfil_tope_diario_dm") == 500
+    assert r.status_code == 403 and config.leer(conn, "perfil_tope_diario_dm") == 1000
     assert config.leer(conn, "perfil_apagado") is False
     html = equipo.get("/").text
     assert 'href="/ajustes#tope-perfil"' not in html and 'href="/admin/perfil"' not in html

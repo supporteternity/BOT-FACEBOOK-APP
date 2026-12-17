@@ -246,6 +246,7 @@ def test_calentamiento_cuenta_desde_el_primer_dm_ok_del_perfil(base):
             base.execute("INSERT INTO acciones (tipo, resultado, hecho_en, plataforma) VALUES ('dm', ?, ?, ?)",
                          (resultado, iso(AHORA - hace), plataforma))
 
+    config.guardar(base, "perfil_tope_diario_dm", 500)
     dm(timedelta(days=30), plataforma="facebook")  # DM viejo de la Página: no calienta el perfil
     dm(timedelta(days=30), resultado="simulado")
     assert ritmo.tope_dm(base, AHORA, PERFIL) == 500  # §37: sin calentamiento

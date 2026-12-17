@@ -544,11 +544,19 @@ class Cerebro:
         """Si algo pudo salir en Facebook, la pausa de siempre. Si no (p. ej. la pública no encontró el comentario),
         30–60 s: un intento fallido no gasta el turno de los DMs de detrás (CONTRATOS §22). `antiguo` (§42): lo que
         salió es un mensaje antiguo (§38)."""
-        if self.remoto().salidas != salidas_antes:
+        if self.remoto().salidas != salidas_antes and self._dm_pendiente():
+            # Plan 2.0 (D2): salió la respuesta pública y su DM espera 5 s, no la pausa entera.
+            self.proximo_paso = self.reloj() + procesar.ESPERA_ANTES_DEL_DM
+        elif self.remoto().salidas != salidas_antes:
             self._pausar(solo_desborde, antiguo)
         else:
             self.proximo_paso = self.reloj() + ritmo_perfil.pausa_sin_salida(self.rng)
         self.antiguo_en = self.reloj() if antiguo else None
+
+    def _dm_pendiente(self) -> bool:
+        """¿Hay una respuesta pública ya enviada cuyo DM aún no ha salido?"""
+        return self.conn.execute("SELECT 1 FROM comentarios WHERE plataforma = ? AND estado = ? LIMIT 1",
+                                 (PERFIL.plataforma, procesar.PUBLICA_ENVIADA)).fetchone() is not None
 
     def _pausar(self, solo_desborde: bool, antiguo: bool = False) -> None:
         """La pausa tras una acción que sale (DM, respuesta o mensaje por Messenger), con su descanso largo. §42: lo
@@ -638,9 +646,16 @@ class Cerebro:
             # §30: si la computadora deja de dar señales a mitad de vuelta, no se encarga nada más (cada trabajo sin
             # entregar hacía esperar su plazo entero: con las notificaciones, hasta 13 min sin ver que se apagó).
             # §31: el paso de la cola (el DM) va justo después de leer los comentarios, antes que la bandeja.
-            for paso in (self._notificaciones, self._lectura,
-                         lambda t: self._paso(t, freno_perfil.revisar(self.conn, t)),
-                         self._bandeja, lambda t: bool(self._mensajes(t, puede=True))):
+            cola = lambda t: self._paso(t, freno_perfil.revisar(self.conn, t))  # noqa: E731
+            pasos = (self._notificaciones, self._lectura, cola, self._bandeja,
+                     lambda t: bool(self._mensajes(t, puede=True)))
+            if self._dm_pendiente():
+                # Plan 2.0 (D2): entre la respuesta pública y su DM, solo los 5 s; nada de lecturas en medio.
+                falta = (self.proximo_paso - self.reloj()).total_seconds() if self.proximo_paso else 0.0
+                if falta > 0:
+                    return max(ESPERA_CORTA, falta)
+                pasos = (cola, *pasos[:2], *pasos[3:])
+            for paso in pasos:
                 if computadora.estado(self.conn, self.reloj()) != "conectada":
                     return ESPERA_CORTA
                 hizo |= paso(self.reloj())

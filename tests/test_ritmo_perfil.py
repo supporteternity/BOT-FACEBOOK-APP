@@ -39,9 +39,9 @@ def test_pausa_media_es_la_elegida_tras_el_calentamiento(conn, tope, cada):
     assert ritmo.pausa_media(conn, AHORA).total_seconds() == pytest.approx(cada)
 
 
-def test_por_defecto_cada_2_minutos_y_medio(conn):
+def test_por_defecto_cada_minuto(conn):
     dm_ok(conn, AHORA - timedelta(days=20))
-    assert ritmo.pausa_media(conn, AHORA).total_seconds() == pytest.approx(150)
+    assert ritmo.pausa_media(conn, AHORA).total_seconds() == pytest.approx(60)  # Plan 2.0 (D2): antes 150
 
 
 @pytest.mark.parametrize("dias", [0, 6, 9, 13])
@@ -63,7 +63,7 @@ def test_sin_calentamiento_siempre_el_elegido(conn, dias, tope):
 
 def test_sin_ningun_dm_ya_vale_el_elegido(conn):
     assert ritmo_base.tope_dm(conn, AHORA, PERFIL) == config.leer(conn, "perfil_tope_diario_dm")
-    assert ritmo.pausa_media(conn, AHORA).total_seconds() == pytest.approx(150)  # §21: la elegida
+    assert ritmo.pausa_media(conn, AHORA).total_seconds() == pytest.approx(60)  # §21: la elegida
 
 
 def test_pausa_al_azar_media_mas_menos_50_y_nunca_menos_de_30_s(conn):

@@ -106,7 +106,7 @@ def test_preparar_sobre_una_v1_deja_la_fila_1_intacta_y_crea_la_fila_2(tmp_path,
     assert filas[1]["modo"] == "sin_computadora"
     # El ajuste que había no se pisa; los del perfil se añaden.
     assert config.leer(conn, "tope_diario_dm") == 1300
-    assert config.leer(conn, "perfil_tope_diario_dm") == 500
+    assert config.leer(conn, "perfil_tope_diario_dm") == 1000  # Plan 2.0 (P2): tope de fábrica 1000
     conn.close()
 
 

@@ -22,8 +22,8 @@ def test_inicio_del_perfil_enseña_la_tarjeta_con_todos_los_botones(dueno):  # n
     assert 'id="tope-dia"' in html and "Velocidad de respuesta" in html
     for v in PERFIL_OPCIONES:
         assert f'name="tope" value="{v}"' in html
-    assert 'name="tope" value="500" checked' in html
-    assert html.count("velocidad-riesgo") == 5 and 'name="entiendo_riesgo"' in html
+    assert 'name="tope" value="1000" checked' in html  # Plan 2.0 (P2): tope de fábrica 1000
+    assert html.count("velocidad-riesgo") == 4 and 'name="entiendo_riesgo"' in html  # 750, 1000, 40 s y extra 500 (60 s ya no)
     assert 'name="vista" value="perfil"' in html and "Escribe de media" in html
 
 
@@ -55,6 +55,7 @@ def test_perfil_baja_el_tope_sin_casilla_y_no_toca_la_pagina(dueno, conn, valor)
                                                        ("pagina", "tope_diario_dm", 1300, 1000),
                                                        ("pagina", "tope_diario_dm", 1500, 1000)])
 def test_rojo_sin_entiendo_el_riesgo_no_se_guarda(dueno, conn, vista, clave, valor, antes):  # noqa: F811
+    config.guardar(conn, clave, antes)
     r = dueno.post("/tope", data={"vista": vista, "tope": str(valor)}, follow_redirects=False)
     assert "tope=riesgo" in r.headers["location"] and config.leer(conn, clave) == antes
     html = dueno.get(r.headers["location"]).text
@@ -71,14 +72,14 @@ def test_rojo_sin_entiendo_el_riesgo_no_se_guarda(dueno, conn, vista, clave, val
 def test_valores_que_no_son_botones_no_valen(dueno, conn, vista, valor):  # noqa: F811
     r = dueno.post("/tope", data={"vista": vista, "tope": valor, "entiendo_riesgo": "1"}, follow_redirects=False)
     assert "tope=no_vale" in r.headers["location"]
-    assert config.leer(conn, "perfil_tope_diario_dm") == 500 and config.leer(conn, "tope_diario_dm") == 1000
+    assert config.leer(conn, "perfil_tope_diario_dm") == 1000 and config.leer(conn, "tope_diario_dm") == 1000
 
 
 def test_el_cambio_queda_en_administracion(dueno, conn):  # noqa: F811
     dueno.post("/tope", data={"vista": "perfil", "tope": "300"})
     fila = conn.execute("SELECT accion AS que, cambios FROM auditoria ORDER BY id DESC LIMIT 1").fetchone()
     assert "máximo de mensajes al día" in fila["que"].lower()
-    assert "500" in (fila["cambios"] or "") and "300" in (fila["cambios"] or "")
+    assert "1000" in (fila["cambios"] or "") and "300" in (fila["cambios"] or "")
 
 
 def test_ajustes_del_perfil_acepta_las_opciones_nuevas(dueno, conn):  # noqa: F811

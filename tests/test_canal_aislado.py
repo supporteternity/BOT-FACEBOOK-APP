@@ -65,7 +65,7 @@ def test_descriptor_de_los_dos_canales():
     for c in CLAVES_DE_CANAL:
         assert clave(PERFIL, c) in config.DEFAULTS
     cfg = ajustes(dict(config.DEFAULTS, me_gusta=True), PERFIL)
-    assert cfg["tope_diario_dm"] == 500 and cfg["me_gusta"] is False and cfg["responder_respuestas"] is False
+    assert cfg["tope_diario_dm"] == 1000 and cfg["me_gusta"] is False and cfg["responder_respuestas"] is False
     assert ajustes(dict(config.DEFAULTS), CANAL_PAGINA)["tope_diario_dm"] == 1000
     with pytest.raises(ValueError):
         de_plataforma("instagram")

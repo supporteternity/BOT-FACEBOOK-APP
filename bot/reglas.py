@@ -19,8 +19,9 @@ from datetime import timedelta
 
 # Estados en los que la persona ya recibió el DM de esa publicación (los mismos del índice único).
 CON_DM = ("dm_enviado", "completado")
-# Motivos de `saltado` (CONTRATOS §2).
-MOTIVOS_SALTO = ("propio", "equipo", "ofensivo", "ya_atendido", "respuesta_a_comentario", "publicacion_inactiva",
+# Motivos de `saltado` (CONTRATOS §2). "no_esta" ya no lo asigna nadie: queda por las filas viejas de la base,
+# igual que "equipo" y "ofensivo" (quitados en el Plan 2.0 P5), que el panel ya no muestra con etiqueta propia.
+MOTIVOS_SALTO = ("propio", "ya_atendido", "respuesta_a_comentario", "publicacion_inactiva",
                  "caducado", "comentario_borrado", "no_esta")
 PAUSAS_LIMITE = (timedelta(hours=1), timedelta(hours=4), timedelta(hours=24))
 

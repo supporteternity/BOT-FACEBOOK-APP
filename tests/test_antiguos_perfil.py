@@ -1,6 +1,7 @@
 """Lo antiguo con palabra clave (CONTRATOS §38): comentarios `saltado/anterior` y chats sin contestar que llevan una
-palabra de `perfil_palabras_antiguos` reciben el mensaje privado, sin respuesta pública, solo cuando no queda nada
-nuevo, del más reciente al más viejo, un solo mensaje por persona y con su tope diario."""
+palabra de `perfil_palabras_antiguos` reciben el mensaje privado solo cuando no queda nada nuevo, del más reciente al
+más viejo, un solo mensaje por persona y con su tope diario. Plan 2.0 (D4): el comentario antiguo sigue el flujo nuevo
+(respuesta pública → 5 s → DM por la cola); los fallos del DM son los de la cola (tests/test_v2_antiguos.py)."""
 
 import random
 from datetime import timedelta
@@ -60,17 +61,27 @@ def atender(conn, canal, ahora=AHORA):
     return antiguos.atender(conn, canal, ahora, random.Random(1))
 
 
+def ciclo(conn, canal, ahora=AHORA):
+    """Plan 2.0: lo antiguo (la respuesta pública de un comentario o la información de un chat) y, 5 s después, la cola
+    (el DM del comentario)."""
+    hecho = atender(conn, canal, ahora)
+    if hecho:
+        procesar.procesar_lote(conn, canal, ahora + procesar.ESPERA_ANTES_DEL_DM, random.Random(1), maximo=1,
+                               canal=PERFIL)
+    return hecho
+
+
 # ---------------------------------------------------------------- comentarios
 
 
-def test_con_palabra_clave_dm_sin_respuesta_publica(base, canal):
+def test_con_palabra_clave_respuesta_publica_y_dm(base, canal):
     cid = antiguo(base, 1, "VENTAS!!")
-    assert atender(base, canal) is True
-    assert [m for m, _ in canal.llamadas] == ["enviar_dm_comentario"]
+    assert ciclo(base, canal) is True
+    assert [m for m, _ in canal.llamadas] == ["responder_comentario", "enviar_dm_comentario"]
     assert "utm_content=perfil-500" in canal.enviados[0][1]
     c = fila(base, cid)
-    assert (c["estado"], c["motivo"]) == ("completado", "antiguo") and c["dm_en"] and c["publica_en"] is None
-    assert canal.publicados == []
+    assert (c["estado"], c["motivo"]) == ("completado", None) and c["dm_en"] and c["publica_en"]
+    assert [x[0] for x in canal.publicados] == [cid]
     k = base.execute("SELECT resultado FROM contactos WHERE user_id = ?", (c["user_id"],)).fetchone()
     assert k["resultado"] == "dm"
     assert base.execute("SELECT resultado FROM acciones WHERE tipo = 'dm'").fetchone()[0] == "ok"
@@ -89,7 +100,7 @@ def test_palabras_propias_acentos_y_palabra_entera(base, canal):
     config.guardar(base, "perfil_palabras_antiguos", ["salvaje"])
     cid = antiguo(base, 1, "Salvaje")
     antiguo(base, 2, "Ventas")
-    assert atender(base, canal) is True
+    assert ciclo(base, canal) is True
     assert canal.de("enviar_dm_comentario")[0][0] == cid
     assert config.leer(base, "palabras_clave") == ["Salvaje"]  # la lista de los textos no cambia
 
@@ -103,8 +114,8 @@ def test_apagado_no_hace_nada(base, canal):
 def test_sin_limite_de_antiguedad_y_tambien_sin_fecha(base, canal):
     viejo = antiguo(base, 1, hace_dias=400)
     sin_fecha = antiguo(base, 2, con_fecha=False)
-    assert atender(base, canal) and atender(base, canal)
-    assert fila(base, viejo)["motivo"] == "antiguo" and fila(base, sin_fecha)["motivo"] == "antiguo"
+    assert ciclo(base, canal) and ciclo(base, canal)
+    assert fila(base, viejo)["estado"] == "completado" and fila(base, sin_fecha)["estado"] == "completado"
     # El más reciente primero; los que no traen fecha, al final.
     assert [a[0] for a in canal.de("enviar_dm_comentario")] == [viejo, sin_fecha]
 
@@ -114,7 +125,7 @@ def test_del_mas_reciente_al_mas_viejo(base, canal):
     b = antiguo(base, 2, hace_dias=2)
     c = antiguo(base, 3, hace_dias=10)
     for _ in range(3):
-        assert atender(base, canal)
+        assert ciclo(base, canal)
     assert [x[0] for x in canal.de("enviar_dm_comentario")] == [b, c, a]
 
 
@@ -127,8 +138,9 @@ def test_lo_nuevo_siempre_primero(base, canal):
     assert antiguos.hay_nuevo(base, AHORA)
     assert atender(base, canal) is False and canal.llamadas == []
     procesar.procesar_lote(base, canal, AHORA, random.Random(1), maximo=1, canal=PERFIL)
+    procesar.procesar_lote(base, canal, AHORA + timedelta(seconds=5), random.Random(1), maximo=1, canal=PERFIL)
     assert fila(base, "perfil:500_77")["estado"] == "completado"
-    assert atender(base, canal) is True
+    assert ciclo(base, canal) is True
     assert [a[0] for a in canal.de("enviar_dm_comentario")] == ["perfil:500_77", viejo]
 
 
@@ -173,7 +185,7 @@ def test_un_solo_mensaje_por_persona(base, canal):
     with base:
         base.execute("INSERT INTO contactos (user_id, usuario, resultado, plataforma) VALUES ('perfil:44', 'X', "
                      "'info', ?)", (PLATAFORMA,))
-    while atender(base, canal):
+    while ciclo(base, canal):
         pass
     assert [a[0] for a in canal.de("enviar_dm_comentario")] == [uno]
     for cid in (ya, otro, info):
@@ -184,13 +196,13 @@ def test_tope_diario_de_lo_antiguo(base, canal):
     config.guardar(base, "perfil_antiguos_dia", 2)
     for n in range(1, 5):
         antiguo(base, n, hace_dias=n)
-    while atender(base, canal):
+    while ciclo(base, canal):
         pass
     assert len(canal.de("enviar_dm_comentario")) == 2
     assert antiguos.enviados_24h(base, AHORA) == 2
     # Al día siguiente, otros dos.
     luego = AHORA + timedelta(hours=24, minutes=1)
-    while atender(base, canal, luego):
+    while ciclo(base, canal, luego):
         pass
     assert len(canal.de("enviar_dm_comentario")) == 4
 
@@ -209,7 +221,7 @@ def test_modo_de_prueba_solo_usuarios_de_prueba_y_el_resto_no_se_quema(base, can
     config.guardar(base, "perfil_usuarios_prueba", ["4242"])
     otro = antiguo(base, 1, hace_dias=1)
     prueba = antiguo(base, 2, persona="4242", hace_dias=9)
-    while atender(base, canal):
+    while ciclo(base, canal):
         pass
     assert [a[0] for a in canal.de("enviar_dm_comentario")] == [prueba]
     assert (fila(base, otro)["estado"], fila(base, otro)["motivo"]) == ("saltado", "anterior")
@@ -227,46 +239,25 @@ def test_respuestas_e_inactivas_no_entran(base, canal):
     assert atender(base, canal) is False and canal.llamadas == []
 
 
-def test_cerrado_no_publica_nada(base, canal):
+def test_cerrado_no_se_vuelve_a_intentar(base, canal):
     canal.poner("enviar_dm_comentario", ErrorPerfil("destinatario_restringido", "perfil/cerrado"))
-    cid = antiguo(base, 1)
-    assert atender(base, canal) is True
+    cid = antiguo(base, 1, persona="42")
+    antiguo(base, 2, persona="42", post="perfil:700", hace_dias=30)
+    assert ciclo(base, canal) is True
     c = fila(base, cid)
-    assert (c["estado"], c["motivo"], c["dm_texto_id"]) == ("saltado", "antiguo_no_enviado", None)
-    assert canal.publicados == []
-    assert atender(base, canal) is False  # no se vuelve a intentar
-
-
-def test_sin_enviar_se_reintenta_y_tras_3_intentos_se_deja(base, canal):
-    canal.poner("enviar_dm_comentario", ErrorRed("enviar_dm: antes_de_enviar", quiza_enviado=False))
-    cid = antiguo(base, 1)
-    for n in (1, 2):
-        assert atender(base, canal) is True
-        c = fila(base, cid)
-        assert (c["motivo"], c["intentos"], c["dm_texto_id"]) == ("anterior", n, None)
-    assert atender(base, canal) is True
-    assert fila(base, cid)["motivo"] == "antiguo_fallido"
-    assert atender(base, canal) is False and len(canal.de("enviar_dm_comentario")) == 3
-
-
-def test_no_empezado_no_gasta_intento(base, canal):
-    e = ErrorRed("enviar_dm: no_empezado", quiza_enviado=False)
-    e.no_empezado = True
-    canal.poner("enviar_dm_comentario", e)
-    cid = antiguo(base, 1)
-    atender(base, canal)
-    assert (fila(base, cid)["motivo"], fila(base, cid)["intentos"]) == ("anterior", 0)
+    assert (c["estado"], c["motivo"], c["dm_texto_id"]) == ("completado", procesar.NO_ACEPTA_DM, None)
+    assert ciclo(base, canal) is False  # ni este ni otro comentario suyo
+    assert len(canal.publicados) == 1 and len(canal.de("enviar_dm_comentario")) == 1
 
 
 def test_en_el_aire_nunca_se_repite(base, canal):
     canal.poner("enviar_dm_comentario", ErrorRed("enviar_dm: tras_enviar", quiza_enviado=True))
     cid = antiguo(base, 1, persona="42")
     antiguo(base, 2, persona="42", post="perfil:700", hace_dias=30)  # otro comentario antiguo de la misma persona
-    assert atender(base, canal) is True
+    assert ciclo(base, canal) is True
     c = fila(base, cid)
-    assert (c["estado"], c["motivo"]) == ("fallido", "dm_incierto") and c["dm_texto_id"]
-    assert base.execute("SELECT 1 FROM eventos WHERE tipo = 'atencion'").fetchone()
-    assert atender(base, canal) is False and len(canal.de("enviar_dm_comentario")) == 1
+    assert (c["estado"], c["motivo"]) == ("completado", "dm_incierto") and c["dm_texto_id"] and c["dm_en"]
+    assert ciclo(base, canal) is False and len(canal.de("enviar_dm_comentario")) == 1
     assert procesar.reintentar(base, cid, AHORA) is False
 
 
@@ -279,7 +270,7 @@ def test_si_el_proceso_muere_al_enviar_no_se_repite(base, canal):
 
 
 def test_parada_del_perfil_sale_y_el_comentario_vuelve(base, canal):
-    canal.poner("enviar_dm_comentario", ParadaCanal("captcha", sin_enviar=True))
+    canal.poner("responder_comentario", ParadaCanal("captcha", sin_enviar=True))
     cid = antiguo(base, 1)
     with pytest.raises(ParadaCanal):
         atender(base, canal)
@@ -367,9 +358,9 @@ def test_comentarios_antes_que_chats_y_una_persona_una_vez(base, canal):
     cid = antiguo(base, 1, persona="301")
     chat(base, "301", [(False, "info")])
     chat(base, "302", [(False, "info")])
-    while atender(base, canal):
+    while ciclo(base, canal):
         pass
-    assert [m for m, _ in canal.llamadas] == ["enviar_dm_comentario", "enviar_mensaje"]
+    assert [m for m, _ in canal.llamadas] == ["responder_comentario", "enviar_dm_comentario", "enviar_mensaje"]
     assert canal.de("enviar_dm_comentario")[0][0] == cid
     assert canal.de("enviar_mensaje")[0][0] == "perfil:302"
 
@@ -410,10 +401,10 @@ def test_ultimos_seguidos_se_para_donde_no_se_puede_comprobar():
 # ---------------------------------------------------------------- con el cerebro y el agente falso
 
 
-def test_cerebro_lo_nuevo_primero_lo_antiguo_despues_y_sin_respuesta_publica(conn, monkeypatch):
+def test_cerebro_lo_nuevo_primero_lo_antiguo_despues_con_el_flujo_nuevo(conn, monkeypatch):
     """De punta a punta: tres comentarios antiguos con palabra (y uno sin ella) esperan en la base y, mientras salen,
     llega uno nuevo. Desde que el nuevo entra en la base, ningún antiguo sale antes que su DM. Los antiguos salen del
-    más reciente al más viejo, solo con el DM y con la pausa de «Cada cuánto escribe». Nadie recibe dos."""
+    más reciente al más viejo con el flujo nuevo (Plan 2.0, D4): respuesta pública, 5 s y el DM. Nadie recibe dos."""
     from agente_falso import CUENTA, comentario, montar
 
     from bot.perfil import bucle
@@ -427,10 +418,13 @@ def test_cerebro_lo_nuevo_primero_lo_antiguo_despues_y_sin_respuesta_publica(con
     _, agente, reloj = montar(conn, monkeypatch, inicio)
     post = "500"
     agente.publicaciones = [{"id": post, "url": f"https://www.facebook.com/{CUENTA}/posts/{post}", "tipo": "post"}]
-    agente.posts[post] = []
     viejos = [antiguo(conn, 1, "Ventas", hace_dias=40), antiguo(conn, 2, "info porfa", hace_dias=12),
               antiguo(conn, 3, "VENTA", hace_dias=20)]
     sin_palabra = antiguo(conn, 4, "pilas compa", hace_dias=11)
+    # En Facebook siguen ahí (la respuesta pública los busca en su publicación).
+    agente.posts[post] = [comentario(str(n), str(9000 + n), inicio - timedelta(days=d), texto=t)
+                          for n, d, t in ((1, 40, "Ventas"), (2, 12, "info porfa"), (3, 20, "VENTA"),
+                                          (4, 11, "pilas compa"))]
     with conn:
         conn.execute("UPDATE publicaciones SET enlace = ?, activa = 1, primera_vez = ? WHERE id = 'perfil:500'",
                      (f"https://www.facebook.com/{CUENTA}/posts/{post}", iso(inicio)))
@@ -449,14 +443,15 @@ def test_cerebro_lo_nuevo_primero_lo_antiguo_despues_y_sin_respuesta_publica(con
 
     correr(1)
     assert len([v for v in viejos if fila(conn, v)["dm_en"]]) == 1  # sin nada nuevo, sale el primer antiguo
-    agente.posts[post] = [comentario("77", "555", reloj())]
+    agente.posts[post].append(comentario("77", "555", reloj()))
     correr(30)
 
     filas = {f["id"]: f for f in conn.execute("SELECT * FROM comentarios")}
     nuevo = filas["perfil:500_77"]
     assert nuevo["estado"] == "completado" and nuevo["publica_en"]
     for v in viejos:
-        assert (filas[v]["estado"], filas[v]["motivo"], filas[v]["publica_en"]) == ("completado", "antiguo", None)
+        assert filas[v]["estado"] == "completado" and filas[v]["publica_en"] and filas[v]["dm_en"]
+        assert datetime_de(filas[v]["dm_en"]) - datetime_de(filas[v]["publica_en"]) >= timedelta(seconds=5)
     assert (filas[sin_palabra]["estado"], filas[sin_palabra]["motivo"]) == ("saltado", "anterior")
     # Ningún antiguo sale entre que el nuevo entra en la base y su DM.
     assert not [v for v in viejos if nuevo["recibido_en"] <= filas[v]["dm_en"] <= nuevo["dm_en"]]
@@ -465,7 +460,8 @@ def test_cerebro_lo_nuevo_primero_lo_antiguo_despues_y_sin_respuesta_publica(con
     assert orden == [viejos[1], viejos[2], viejos[0]]
     momentos = sorted([datetime_de(filas[v]["dm_en"]) for v in viejos] + [datetime_de(nuevo["dm_en"])])
     assert all(b - a >= timedelta(seconds=30) for a, b in zip(momentos, momentos[1:], strict=False))
-    assert list(agente.respuestas) == ["77"]  # solo el nuevo tiene respuesta pública
+    assert sorted(agente.respuestas) == ["1", "2", "3", "77"]  # una respuesta pública a cada uno
+    assert all(len(r) == 1 for r in agente.respuestas.values())
     for numero in ("9001", "9002", "9003", "555"):
         assert sum(1 for m in agente.chats.get(numero, []) if m["propio"]) == 1
     assert agente.chats.get("9004") is None
@@ -526,55 +522,52 @@ def test_persona_con_comentario_en_la_cola_que_aun_no_toca_no_entra(base, canal)
 
 @pytest.mark.parametrize("error", [LIMITE, PERMISOS], ids=["limite", "permisos"])
 def test_limite_o_permisos_vuelve_a_esperar_y_para_el_perfil(base, canal, error):
-    canal.poner("enviar_dm_comentario", error)
+    canal.poner("responder_comentario", error)
     cid = antiguo(base, 1)
     assert atender(base, canal) is True
     c = fila(base, cid)
-    # El freno es del perfil, no del comentario: no gasta intento (auditoría del 15 dic).
+    # El freno es del perfil, no del comentario: vuelve a lo antiguo sin gastar intento (auditoría del 15 dic).
     assert (c["estado"], c["motivo"], c["dm_texto_id"], c["intentos"]) == ("saltado", "anterior", None, 0)
     assert base.execute("SELECT modo FROM estado_bot WHERE id = 2").fetchone()[0] != "activo"
-    assert atender(base, canal) is False and len(canal.de("enviar_dm_comentario")) == 1
+    assert atender(base, canal) is False and len(canal.de("responder_comentario")) == 1
+    assert canal.de("enviar_dm_comentario") == [] and antiguos.enviados_24h(base, AHORA) == 0
 
 
 def test_un_5xx_queda_en_el_aire(base, canal):
     canal.poner("enviar_dm_comentario", GraphError("caído", 503))
     cid = antiguo(base, 1)
-    atender(base, canal)
-    assert (fila(base, cid)["estado"], fila(base, cid)["motivo"]) == ("fallido", "dm_incierto")
+    ciclo(base, canal)
+    assert (fila(base, cid)["estado"], fila(base, cid)["motivo"]) == ("completado", "dm_incierto")
 
 
 def test_cerrado_tras_pulsar_deja_escrito_y_no_sale_otro(base, canal):
     canal.poner("enviar_dm_comentario", ErrorPerfil("destinatario_restringido", "perfil/cerrado_tras_pulsar"))
     cid = antiguo(base, 1, persona="42")
     antiguo(base, 2, persona="42", post="perfil:700", hace_dias=30)
-    assert atender(base, canal) is True
+    assert ciclo(base, canal) is True
     c = fila(base, cid)
-    assert c["motivo"] == "antiguo_no_enviado" and c["dm_texto_id"] is not None
-    assert atender(base, canal) is False and len(canal.de("enviar_dm_comentario")) == 1
+    assert (c["estado"], c["motivo"]) == ("completado", procesar.NO_ACEPTA_DM) and c["dm_texto_id"] is not None
+    assert ciclo(base, canal) is False and len(canal.de("enviar_dm_comentario")) == 1
 
 
-def test_la_toma_suma_un_intento(base, canal):
-    cid = antiguo(base, 1)
-    atender(base, canal)
-    assert fila(base, cid)["intentos"] == 1
-
-
-def test_parada_que_quiza_salio_queda_en_el_aire(base, canal):
-    canal.poner("enviar_dm_comentario", ParadaCanal("captcha", sin_enviar=False))
+def test_parada_que_quiza_salio_no_se_repite_y_cuenta(base, canal):
+    canal.poner("responder_comentario", ParadaCanal("captcha", sin_enviar=False))
     cid = antiguo(base, 1)
     with pytest.raises(ParadaCanal):
         atender(base, canal)
-    assert (fila(base, cid)["estado"], fila(base, cid)["motivo"]) == ("fallido", "dm_incierto")
+    assert fila(base, cid)["estado"] == procesar.PUBLICA_ENVIADA  # la pública nunca se repite; falta el DM
+    assert antiguos.enviados_24h(base, AHORA) == 1
 
 
 def test_alias_que_pasa_a_numero(base, canal):
     canal.poner("enviar_dm_comentario", {"recipient_id": "perfil:77", "message_id": "x"})
     a = antiguo(base, 1, persona="u:ana")
     b = antiguo(base, 2, "Ventas", persona="u:ana", post="perfil:700", hace_dias=30)
-    assert atender(base, canal) is True
-    assert fila(base, a)["user_id"] == fila(base, b)["user_id"] == "perfil:77"
+    assert ciclo(base, canal) is True
+    assert fila(base, a)["user_id"] == "perfil:77"
+    assert fila(base, b)["motivo"] == "ya_atendido"  # su otro comentario antiguo ya no entra
     assert base.execute("SELECT resultado FROM contactos WHERE user_id = 'perfil:77'").fetchone()[0] == "dm"
-    assert atender(base, canal) is False
+    assert ciclo(base, canal) is False and len(canal.de("enviar_dm_comentario")) == 1
 
 
 def test_cuenta_propia_humano_y_dm_incierto_en_otra_no_entran(base, canal):
@@ -608,9 +601,9 @@ def test_tope_diario_cuenta_comentarios_y_chats_juntos(base, canal):
     config.guardar(base, "perfil_antiguos_dia", 1)
     antiguo(base, 1)
     chat(base, "301", [(False, "info")])
-    while atender(base, canal):
+    while ciclo(base, canal):
         pass
-    assert len(canal.llamadas) == 1
+    assert [m for m, _ in canal.llamadas] == ["responder_comentario", "enviar_dm_comentario"]
 
 
 def test_chat_con_mensaje_del_bot_despues_no_entra(base, canal):
@@ -713,7 +706,7 @@ def test_el_tope_cuenta_tambien_lo_que_quedo_en_el_aire(base, canal):
     canal.poner("enviar_dm_comentario", ErrorRed("enviar_dm: tras_enviar", quiza_enviado=True))
     for n in range(1, 6):
         antiguo(base, n, hace_dias=n)
-    while atender(base, canal):
+    while ciclo(base, canal):
         pass
     assert len(canal.de("enviar_dm_comentario")) == 2
     assert antiguos.enviados_24h(base, AHORA) == 2
@@ -721,38 +714,41 @@ def test_el_tope_cuenta_tambien_lo_que_quedo_en_el_aire(base, canal):
 
 def test_lo_que_seguro_no_salio_no_cuenta_para_el_tope(base, canal):
     config.guardar(base, "perfil_antiguos_dia", 1)
-    canal.poner("enviar_dm_comentario", ErrorPerfil("destinatario_restringido", "perfil/cerrado"), {"message_id": "x"})
-    antiguo(base, 1, hace_dias=1)
+    canal.poner("responder_comentario", {"existe": False}, {"id": "r"})  # el primero ya no existe: nada sale
+    uno = antiguo(base, 1, hace_dias=1)
     otro = antiguo(base, 2, hace_dias=2)
-    assert atender(base, canal) and atender(base, canal)
-    assert fila(base, otro)["motivo"] == "antiguo"
+    assert ciclo(base, canal) and ciclo(base, canal)
+    assert fila(base, uno)["motivo"] == procesar.NO_EXISTE and fila(base, otro)["estado"] == "completado"
     assert antiguos.enviados_24h(base, AHORA) == 1
 
 
 def test_tres_frenos_no_pierden_el_comentario(base, canal):
     """Punto 4: el límite de Facebook no gasta los intentos del comentario."""
-    canal.poner("enviar_dm_comentario", LIMITE, LIMITE, LIMITE, {"message_id": "x"})
+    canal.poner("responder_comentario", LIMITE, LIMITE, LIMITE, {"id": "r"})
     cid = antiguo(base, 1)
     for _ in range(3):
         assert atender(base, canal) is True
         perfil_activo(base)  # la persona reanuda tras cada freno
     assert fila(base, cid)["motivo"] == "anterior"
-    assert atender(base, canal) is True
-    assert fila(base, cid)["motivo"] == "antiguo"
+    assert ciclo(base, canal) is True
+    assert fila(base, cid)["estado"] == "completado" and fila(base, cid)["publica_en"]
 
 
 @pytest.mark.parametrize("error", [ErrorPerfil("destinatario_restringido", "perfil/cerrado"),
                                    ErrorRed("enviar_dm: antes_de_enviar", quiza_enviado=False)],
-                         ids=["no_deja", "tres_fallos"])
+                         ids=["no_deja", "dos_fallos"])
 def test_no_se_insiste_por_otro_comentario(base, canal, error):
-    """Punto 5: a quien Facebook no deja escribir (o ya falló 3 veces) no se le intenta por sus otros comentarios."""
+    """Punto 5: a quien Facebook no deja escribir (o cuyo DM ya falló) no se le intenta por sus otros comentarios."""
     canal.poner("enviar_dm_comentario", error)
     for n, post in enumerate(("perfil:500", "perfil:700", "perfil:800"), start=1):
         antiguo(base, n, persona="42", post=post, hace_dias=n)
-    while atender(base, canal):
-        pass
-    # Cerrado: 1 intento. Tres fallos sin enviar: los 3 intentos del primer comentario y nada más.
-    assert len(canal.de("enviar_dm_comentario")) == (1 if isinstance(error, ErrorPerfil) else 3)
+    momento = AHORA
+    while ciclo(base, canal, momento):
+        momento += timedelta(minutes=10)
+        procesar.procesar_lote(base, canal, momento, random.Random(1), maximo=1, canal=PERFIL)  # el reintento
+    # Cerrado: 1 intento. Sin enviar: el intento y el reintento a los 5 min del primer comentario, y nada más.
+    assert len(canal.de("enviar_dm_comentario")) == (1 if isinstance(error, ErrorPerfil) else 2)
+    assert len(canal.de("responder_comentario")) == 1
     assert base.execute("SELECT COUNT(*) FROM comentarios WHERE user_id = 'perfil:42' AND motivo = 'anterior'"
                         ).fetchone()[0] == 2
 
@@ -783,5 +779,5 @@ def test_confirmacion_sin_texto_activo_no_frena_lo_antiguo(base, canal):
                      "VALUES ('perfil:1', 'X', '8015551234', ?, 'pendiente', ?)", (iso(AHORA), PLATAFORMA))
         base.execute("UPDATE textos SET activo = 0 WHERE tipo = 'confirmar_numero'")
     assert not antiguos.hay_nuevo(base, AHORA)
-    assert atender(base, canal) is True
+    assert ciclo(base, canal) is True
     assert [a[0] for a in canal.de("enviar_dm_comentario")] == [cid]

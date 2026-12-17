@@ -91,7 +91,7 @@ def test_palabras_propias_acentos_y_palabra_entera(base, canal):
     antiguo(base, 2, "Ventas")
     assert atender(base, canal) is True
     assert canal.de("enviar_dm_comentario")[0][0] == cid
-    assert config.leer(base, "palabras_clave") == ["ACADEMIA"]  # la lista de los textos no cambia
+    assert config.leer(base, "palabras_clave") == ["Salvaje"]  # la lista de los textos no cambia
 
 
 def test_apagado_no_hace_nada(base, canal):
@@ -497,7 +497,7 @@ def test_ajustes_del_perfil_guardan_lo_antiguo(conn):
     assert r.status_code == 200, r.text
     assert config.leer(conn, "perfil_antiguos") is True and config.leer(conn, "perfil_antiguos_dia") == 10
     assert config.leer(conn, "perfil_palabras_antiguos") == ["Ventas", "Info"]
-    assert config.leer(conn, "palabras_clave") == ["ACADEMIA"]
+    assert config.leer(conn, "palabras_clave") == ["Salvaje"]
     for dia in ("0", "201", "muchos"):
         r = c.post("/ajustes/perfil", data={"perfil_tope_diario_dm": "500", "perfil_antiguos_dia": dia})
         assert r.status_code == 400 and "mensajes antiguos al día" in r.text

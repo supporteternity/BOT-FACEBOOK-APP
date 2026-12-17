@@ -39,10 +39,6 @@
 </section>
 {% endif %}
 
-{% if not cfg_desborde %}
-<div class="aviso aviso-ambar aviso-desborde-apagado" role="alert">{{ c.icono('alerta') }}<div><h2>Messenger: el perfil no manda la información</h2><p>El modo desborde del perfil está apagado. Quien escriba la palabra clave por Messenger no recibe la información. Los teléfonos sí se guardan como leads.</p><a class="boton boton-paso" href="/ajustes?vista=perfil#desborde-perfil">Encender en Ajustes</a></div></div>
-{% endif %}
-
 <p class="aviso aviso-ambar aviso-chats-perfil" role="note">{{ c.icono('info') }}<span>El bot lee todos los chats individuales del perfil (no los de grupo): si un amigo o familiar escribe un teléfono o "info", también se trata como lead.</span></p>
 
 <p id="anuncio-estado" class="solo-lector" aria-live="polite"></p>
@@ -138,7 +134,7 @@
     {%- set uso = ((dms_24h / tope_diario_dm * 100) if tope_diario_dm else 100) | round | int -%}
     {% if simulados %}<p class="tenue pequena">Además, {{ simulados }} {{ 'mensaje simulado' if simulados == 1 else 'mensajes simulados' }} en modo de prueba (no se enviaron).</p>{% endif %}
     <div class="tope-hoy{{ ' lleno' if dms_24h >= tope_diario_dm }}">
-      <p>Tope: <strong data-cifra="dms_24h">{{ dms_24h }}</strong> de {{ tope_diario_dm }} mensajes privados en las últimas 24 h{% if dms_24h >= tope_diario_dm %}: <strong>tope alcanzado</strong>, el resto espera su turno o va por el desborde{% endif %}.</p>
+      <p>Tope: <strong data-cifra="dms_24h">{{ dms_24h }}</strong> de {{ tope_diario_dm }} mensajes privados en las últimas 24 h{% if dms_24h >= tope_diario_dm %}: <strong>tope alcanzado</strong>, el resto espera su turno{% endif %}.</p>
       <div class="barra-tope" role="img" aria-label="{{ [uso, 100] | min }} % del tope diario"><span style="width: {{ [uso, 100] | min }}%"></span></div>
     </div>
     <p class="calentamiento-perfil">{{ c.icono('reloj') }}<span><strong>{{ calentamiento.texto }}.</strong>

@@ -108,32 +108,6 @@ def test_sin_me_gusta_no_hay_like(base, falso):
 # ---------------------------------------------------------------- el DM no se puede entregar
 
 
-@pytest.mark.parametrize("respuesta", [error(10900), error(100, 2534025), error(100, 2534014), error(10903),
-                                       error(551), error(None, 1893049), error(10, 2018108)])
-def test_dm_no_entregable_respuesta_alternativa(base, falso, respuesta):
-    meter_comentario(base, "c1", "Ana")
-    falso.poner("dm", respuesta)
-    assert procesar_uno(base, falso, "c1") == "completado_alt"
-    publica = falso.de("respuesta")[0]["cuerpo"]["message"]
-    assert publica in [textos.rellenar(t, "Ana", None) for t in textos.TEXTOS_DE_FABRICA["respuesta_alt"]]
-    assert "revisa tus mensajes" not in publica.lower()
-    c = fila(base, "c1")
-    assert c["dm_en"] is None and c["codigo_error"] and c["motivo"] is None
-    assert [a[0] for a in acciones(base)] == ["dm", "respuesta_alt"] and modo(base) == "activo"
-
-
-def test_respuesta_alternativa_que_falla_se_reintenta_sin_volver_al_dm(base, falso):
-    meter_comentario(base, "c1", "Ana")
-    falso.poner("dm", error(10903))
-    falso.poner("respuesta", error(None, None, 500), OK)
-    assert procesar_uno(base, falso, "c1") == "reintentar"
-    c = fila(base, "c1")
-    # Un 500 puede haber publicado: queda «en el aire» y antes de repetir se mira en Meta.
-    assert c["motivo"] == procesar.ALT_INCIERTA and c["listo_desde"] == iso(AHORA + timedelta(minutes=1))
-    assert procesar_uno(base, falso, "c1", AHORA + timedelta(minutes=1)) == "completado_alt"
-    assert len(falso.de("dm")) == 1 and len(falso.de("respuesta")) == 2 and len(falso.de("comprobar")) == 1
-
-
 # ---------------------------------------------------------------- permisos, token y límite
 
 
@@ -172,7 +146,6 @@ def test_reanudar_desde_el_panel_y_seguir(base, falso):
 
 
 def test_limite_de_meta_escalera_y_vuelta_a_activo(base, falso):
-    config.guardar(base, "desborde", False)  # sin desborde: el 613 espera al fin de la pausa (con él: §12)
     meter_comentario(base, "c1", "Ana")
     falso.poner("dm", error(613), error(4), error(32), OK_DM)
     assert procesar_uno(base, falso, "c1") == "reintentar"
@@ -194,7 +167,6 @@ def test_limite_de_meta_escalera_y_vuelta_a_activo(base, falso):
 
 
 def test_la_escalera_vuelve_a_una_hora_tras_un_dia_tranquilo(base, falso):
-    config.guardar(base, "desborde", False)  # sin desborde: el 613 espera al fin de la pausa (con él: §12)
     meter_comentario(base, "c1", "Ana")
     meter_comentario(base, "c2", "Luis", hace_min=5)
     falso.poner("dm", error(613))
@@ -208,7 +180,6 @@ def test_la_escalera_vuelve_a_una_hora_tras_un_dia_tranquilo(base, falso):
 
 
 def test_limite_que_llega_tarde_caduca(base, falso):
-    config.guardar(base, "desborde", False)  # sin desborde: el 613 espera al fin de la pausa (con él: §12)
     meter_comentario(base, "c1", "Ana", hace_min=7 * 24 * 60 - 30)  # le quedan 30 min de los 7 días
     falso.poner("dm", error(613))
     assert procesar_uno(base, falso, "c1") == "saltado"
@@ -248,12 +219,6 @@ def test_dm_en_el_aire_y_despues_10900_no_publica_nada(base, falso):
     assert fila(base, "c1")["motivo"] == procesar.DM_INCIERTO
     assert procesar_uno(base, falso, "c1", AHORA + timedelta(minutes=1)) == "fallido"
     assert falso.de("respuesta") == [] and fila(base, "c1")["motivo"] == procesar.DM_INCIERTO
-
-
-def test_10900_a_la_primera_si_es_respuesta_alternativa(base, falso):
-    meter_comentario(base, "c1", "Ana")
-    falso.poner("dm", error(10900))
-    assert procesar_uno(base, falso, "c1") == "completado_alt"
 
 
 # ---------------------------------------------------------------- la respuesta pública falla
@@ -454,7 +419,6 @@ def test_modo_de_prueba_por_psid(base, falso):
 
 
 def test_tope_diario_el_comentario_espera_sin_perderse(base, falso):
-    config.guardar(base, "desborde", False)  # el comportamiento sin desborde (con desborde: test_desborde.py)
     config.guardar(base, "tope_diario_dm", 1)
     meter_comentario(base, "c1", "Ana", hace_min=12)
     meter_comentario(base, "c2", "Luis", hace_min=11)
@@ -467,7 +431,6 @@ def test_tope_diario_el_comentario_espera_sin_perderse(base, falso):
 
 
 def test_tope_diario_si_va_a_caducar_se_marca_caducado(base, falso):
-    config.guardar(base, "desborde", False)  # el comportamiento sin desborde (con desborde: test_desborde.py)
     config.guardar(base, "tope_diario_dm", 1)
     meter_comentario(base, "c1", "Ana", hace_min=20)
     meter_comentario(base, "c2", "Luis", hace_min=7 * 24 * 60 - 60)  # caduca en 1 h; el cupo vuelve en 24 h
@@ -476,7 +439,6 @@ def test_tope_diario_si_va_a_caducar_se_marca_caducado(base, falso):
 
 
 def test_tope_cero_no_manda_nada(base, falso):
-    config.guardar(base, "desborde", False)  # el comportamiento sin desborde (con desborde: test_desborde.py)
     config.guardar(base, "tope_diario_dm", 0)
     meter_comentario(base, "c1", "Ana")
     assert procesar.procesar_lote(base, falso.graph(), AHORA, rng()) == 0
@@ -637,16 +599,6 @@ def test_proceso_muerto_durante_la_publica_comprueba_antes(base, falso):
     assert procesar_uno(base, falso, "c1") == "completado" and falso.de("respuesta") == []
 
 
-def test_alternativa_en_el_aire_ya_publicada(base, falso):
-    meter_comentario(base, "c1", "Ana")
-    falso.poner("dm", error(10903))
-    falso.poner("respuesta", httpx.ReadTimeout)
-    falso.poner("comprobar", (200, {"data": [{"from": {"id": PAGINA}}]}))
-    procesar_uno(base, falso, "c1")
-    assert procesar_uno(base, falso, "c1", AHORA + timedelta(minutes=1)) == "completado_alt"
-    assert len(falso.de("dm")) == 1 and len(falso.de("respuesta")) == 1
-
-
 # ---------------------------------------------------------------- revisión independiente (30 nov)
 
 
@@ -673,25 +625,6 @@ def test_si_la_base_falla_tras_publicar_no_se_publica_dos_veces(base, falso, mon
         procesar.procesar_lote(base, falso.graph(), AHORA + timedelta(minutes=minutos), rng())
     assert len(falso.de("respuesta")) == 1 and len(falso.de("dm")) == 1
     assert fila(base, "c1")["estado"] == "completado"
-
-
-def test_fallo_inesperado_en_la_alternativa_conserva_la_marca(base, falso, monkeypatch):
-    meter_comentario(base, "c1", "Ana")
-    falso.poner("dm", error(10903))
-    original = procesar._usado
-
-    def roto(conn, texto_id):
-        raise sqlite3.OperationalError("database is locked")
-
-    monkeypatch.setattr(procesar, "_usado", roto)
-    procesar.procesar_lote(base, falso.graph(), AHORA, rng())
-    c = fila(base, "c1")
-    assert c["estado"] == "reintentar" and c["motivo"] == procesar.ALT_INCIERTA
-    monkeypatch.setattr(procesar, "_usado", original)
-    falso.poner("comprobar", (200, {"data": [{"from": {"id": PAGINA}}]}))
-    procesar.procesar_lote(base, falso.graph(), AHORA + timedelta(minutes=5), rng())
-    assert len(falso.de("dm")) == 1 and len(falso.de("respuesta")) == 1
-    assert fila(base, "c1")["estado"] == "completado_alt"
 
 
 @pytest.mark.parametrize("respuesta", [(200, "<html>proxy</html>"), (200, {}), (200, {"recipient_id": "p"}),
@@ -777,7 +710,6 @@ def test_100_33_en_la_publica_comentario_borrado(base, falso):
 
 @pytest.mark.parametrize("code", [80006, 368, 17])
 def test_limites_nuevos_no_martillean(base, falso, code):
-    config.guardar(base, "desborde", False)  # sin desborde: el 613 espera al fin de la pausa (con él: §12)
     meter_comentario(base, "c1", "Ana")
     falso.poner("dm", error(code))
     assert procesar_uno(base, falso, "c1") == "reintentar"

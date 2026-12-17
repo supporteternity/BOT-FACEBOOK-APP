@@ -10,7 +10,7 @@ Orden de cada vuelta:
 5. Con el perfil `activo` o `frenado`, la computadora conectada, sin «Pausa» y sin la ventana de inicio de sesión
    abierta: sesión → notificaciones (cada 30–60 s, §30 y §31) → una lectura de comentarios (primero la que pidió un
    aviso nuevo) → un paso de la cola (un comentario) → bandeja → mensajes (como mucho uno por paso). Con `frenado`,
-   solo el desborde. §31: el DM va antes que la bandeja (leerla puede tardar minutos y lo retrasaba).
+   nada de la cola (Plan 2.0, P6: sin desborde). §31: el DM va antes que la bandeja (leerla puede tardar minutos y lo retrasaba).
 6. Una `ParadaCanal` en cualquier punto → `freno.aplicar` y la vuelta se corta.
 
 §42 (decisión del usuario, 15 dic): con `perfil_publicaciones = 'todas'`, la ventana de `perfil_dias_publicaciones`
@@ -216,7 +216,7 @@ class Cerebro:
             hechos = procesar.procesar_mensajes(self.conn, self.remoto(), ahora, canal=PERFIL,
                                                 salidas=1 if listo else 0)
             if procesar._salidas_desde(self.conn, desde, PERFIL):
-                self._tras_acciones(salidas, solo_desborde=False)
+                self._tras_acciones(salidas)
             return hechos
         except ParadaCanal:
             raise
@@ -506,14 +506,13 @@ class Cerebro:
             if not self._adelantar(ahora):
                 return False
             adelantado = True
-        solo_desborde = modo != "activo" or procesar.circuito_abierto(self.conn, ahora, PERFIL) is not None
-        if solo_desborde and procesar.desborde_por_modo(self.conn, ahora, PERFIL) is None:
-            return False
+        if modo != "activo" or procesar.circuito_abierto(self.conn, ahora, PERFIL) is not None:
+            return False  # Plan 2.0 (P6): frenado o con el cortacircuitos abierto, la cola espera
         antes, salidas = self._acciones(), self.remoto().salidas
         atendidos = procesar.procesar_lote(self.conn, self.remoto(), ahora, self.rng, maximo=1, reloj=self.reloj,
-                                           solo_desborde=solo_desborde, canal=PERFIL)
+                                           canal=PERFIL)
         antiguo = False
-        if not adelantado and not atendidos and not solo_desborde and self._acciones() == antes:
+        if not adelantado and not atendidos and self._acciones() == antes:
             # §38: sin nada nuevo, un mensaje antiguo con palabra clave (si está encendido y queda cupo).
             try:
                 antiguos.atender(self.conn, self.remoto(), self.reloj(), self.rng)
@@ -526,7 +525,7 @@ class Cerebro:
             antiguo = self._acciones() != antes
         if self._acciones() == antes:
             return bool(atendidos)  # reglas (saltado, simulado…): sin pausa
-        self._tras_acciones(salidas, solo_desborde, antiguo=antiguo)
+        self._tras_acciones(salidas, antiguo=antiguo)
         return True
 
     def _adelantar(self, ahora: datetime) -> bool:
@@ -540,7 +539,7 @@ class Cerebro:
             "AND (listo_desde IS NULL OR listo_desde <= ?) LIMIT 1",
             (PERFIL.plataforma, *procesar.EN_COLA, iso(ahora))).fetchone() is not None
 
-    def _tras_acciones(self, salidas_antes: int, solo_desborde: bool, antiguo: bool = False) -> None:
+    def _tras_acciones(self, salidas_antes: int, antiguo: bool = False) -> None:
         """Si algo pudo salir en Facebook, la pausa de siempre. Si no (p. ej. la pública no encontró el comentario),
         30–60 s: un intento fallido no gasta el turno de los DMs de detrás (CONTRATOS §22). `antiguo` (§42): lo que
         salió es un mensaje antiguo (§38)."""
@@ -548,7 +547,7 @@ class Cerebro:
             # Plan 2.0 (D2): salió la respuesta pública y su DM espera 5 s, no la pausa entera.
             self.proximo_paso = self.reloj() + procesar.ESPERA_ANTES_DEL_DM
         elif self.remoto().salidas != salidas_antes:
-            self._pausar(solo_desborde, antiguo)
+            self._pausar(antiguo)
         else:
             self.proximo_paso = self.reloj() + ritmo_perfil.pausa_sin_salida(self.rng)
         self.antiguo_en = self.reloj() if antiguo else None
@@ -558,14 +557,12 @@ class Cerebro:
         return self.conn.execute("SELECT 1 FROM comentarios WHERE plataforma = ? AND estado = ? LIMIT 1",
                                  (PERFIL.plataforma, procesar.PUBLICA_ENVIADA)).fetchone() is not None
 
-    def _pausar(self, solo_desborde: bool, antiguo: bool = False) -> None:
+    def _pausar(self, antiguo: bool = False) -> None:
         """La pausa tras una acción que sale (DM, respuesta o mensaje por Messenger), con su descanso largo. §42: lo
         antiguo lleva la pausa de «Cada cuánto escribe» (los antiguos siguen espaciados) pero no cuenta para el
         descanso largo."""
         momento = self.reloj()
-        if solo_desborde:
-            espera = ritmo_perfil.pausa_desborde(self.rng)
-        elif antiguo:
+        if antiguo:
             espera = ritmo_perfil.pausa(self.conn, momento, self.rng)
         else:
             espera = ritmo_perfil.pausa(self.conn, momento, self.rng)
@@ -601,11 +598,7 @@ class Cerebro:
 
     def _parada(self, p: ParadaCanal, ahora: datetime) -> None:
         tid, tipo, cid = (self._remoto.ultimo if self._remoto and self._remoto.ultimo else (None, "", None))
-        desborde = False
-        if tipo == "responder" and cid:
-            fila = self.conn.execute("SELECT motivo FROM comentarios WHERE id = ?", (cid,)).fetchone()
-            desborde = bool(fila) and fila["motivo"] in procesar.MARCAS_DESBORDE
-        modo = freno_perfil.aplicar(self.conn, p, ahora, f"trabajo {tipo}" if tipo else "", desborde, tid)
+        modo = freno_perfil.aplicar(self.conn, p, ahora, f"trabajo {tipo}" if tipo else "", trabajo_id=tid)
         log.warning("Parada del perfil (%s) en el trabajo %s: %s", p.clase_parada, tipo or "—", modo)
         self.proximo_paso = None
         self.sesion_en = None  # §12.5: al reintentar solo, lo primero es comprobar la sesión

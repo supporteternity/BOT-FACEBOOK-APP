@@ -127,25 +127,12 @@ def test_el_aviso_falta_texto_sale_como_mucho_una_vez_al_dia(conn):
     assert canal.de("enviar_dm_comentario") == []
 
 
-# ---------------------------------------------------------------- CONTRATOS §18, punto 2: desborde apagado
+# ---------------------------------------------------------------- Plan 2.0 (P6): sin desborde
 
 
-def test_inicio_avisa_si_el_desborde_del_perfil_esta_apagado(dueno, conn):  # noqa: F811
-    config.guardar(conn, "perfil_desborde", False)
-    html = perfil(dueno).get("/").text
-    assert "Messenger: el perfil no manda la información" in html
-    assert 'href="/ajustes?vista=perfil#desborde-perfil"' in html
-    assert 'id="desborde-perfil"' in perfil(dueno).get("/ajustes?vista=perfil").text
-
-
-def test_con_el_desborde_encendido_no_hay_aviso(dueno, conn):  # noqa: F811
-    config.guardar(conn, "perfil_desborde", True)
+def test_ya_no_hay_aviso_ni_ajuste_de_desborde(dueno, conn):  # noqa: F811
     assert "Messenger: el perfil no manda la información" not in perfil(dueno).get("/").text
-
-
-def test_el_aviso_es_solo_del_perfil(dueno, conn):  # noqa: F811
-    config.guardar(conn, "desborde", False)
-    assert "Messenger: el perfil no manda la información" not in dueno.get("/").text
+    assert 'id="desborde-perfil"' not in perfil(dueno).get("/ajustes?vista=perfil").text
 
 
 # ---------------------------------------------------------------- CONTRATOS §19: ajustes compartidos en el perfil
@@ -153,7 +140,7 @@ def test_el_aviso_es_solo_del_perfil(dueno, conn):  # noqa: F811
 COMPARTIDOS = {"landing": "https://salvaje.example/clase", "utm_campaign": "reels", "utm_source": "facebook",
                "palabras_clave": "ACADEMIA\nINFO", "palabras_ofensivas": "feo", "cuentas_equipo": "@ana.lopez",
                "emails_leads": "ventas@salvaje.example", "webhook_leads": "https://hooks.example/x"}
-PERFIL_BASE = {"perfil_tope_diario_dm": "500", "perfil_desborde": "1", "perfil_tope_diario_desborde": "300",
+PERFIL_BASE = {"perfil_tope_diario_dm": "500",
                "perfil_modo_prueba": "1", "perfil_usuarios_prueba": "", "descanso_desde": "02:00",
                "descanso_hasta": "06:00", "perfil_zona": "America/Denver"}
 

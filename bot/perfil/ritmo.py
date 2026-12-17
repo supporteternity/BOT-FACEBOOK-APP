@@ -31,7 +31,6 @@ PAUSA_MINIMA = timedelta(seconds=30)
 AZAR_PAUSA = 15.0  # Plan 2.0 (D2): ±15 s alrededor de «Cada cuánto escribe» (antes ±50 %)
 LARGO_CADA = (12, 20)
 LARGO_DURA = (5 * 60, 15 * 60)
-PAUSA_DESBORDE = (20.0, 40.0)
 PAUSA_SIN_SALIDA = (30.0, 60.0)  # tras un intento que no sacó nada (CONTRATOS §22)
 LECTURAS_HORA = 120  # §36 (decisión del usuario, 15 dic): cada publicación ~cada 60 s; antes 20
 LECTURAS_HORA_AVISO = 150  # §30 y §36: con las que pide un aviso nuevo
@@ -84,9 +83,6 @@ def pausa_sin_salida(rng: random.Random) -> timedelta:
     """Tras acciones que no sacaron nada en Facebook: no gastan el turno de un DM (CONTRATOS §22)."""
     return timedelta(seconds=rng.uniform(*PAUSA_SIN_SALIDA))
 
-
-def pausa_desborde(rng: random.Random) -> timedelta:
-    return timedelta(seconds=rng.uniform(*PAUSA_DESBORDE))
 
 
 class Contador:

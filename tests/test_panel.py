@@ -361,28 +361,16 @@ def test_inicio_lista_los_primeros_pasos_que_faltan(cliente, conn):
     assert "Conecta la Página de Facebook" in html and 'href="/conexion"' in html
     assert "Falta configurar el correo de alertas" in html
     assert "Escribe el enlace de tu página (landing)" in html
-    assert 'href="/textos#grupo-respuesta_alt"' in html and 'href="/textos#grupo-respuesta"' in html
+    assert 'href="/textos#grupo-respuesta"' in html and "grupo-respuesta_alt" not in html
     assert "Todo en orden" not in html  # no dice «todo en orden» si le falta configuración
-    assert "de 7 pasos necesarios hechos" in html
+    assert "de 5 pasos necesarios hechos" in html
     config.guardar(conn, "landing", "https://academia.com/clase")
     config.guardar_secretos({"META_PAGE_ID": "123", "META_PAGE_TOKEN": "tok"})
     with conn:
-        conn.execute("INSERT INTO textos (tipo, contenido) VALUES ('respuesta_alt', 'Escríbenos')")
+        conn.execute("INSERT INTO textos (tipo, contenido) VALUES ('respuesta', 'Te escribo por privado')")
     html = cliente.get("/").text
-    assert "Escribe el enlace de tu página (landing)" not in html and 'href="/textos#grupo-respuesta_alt"' not in html
+    assert "Escribe el enlace de tu página (landing)" not in html and 'href="/textos#grupo-respuesta"' not in html
     assert "Conecta la Página de Facebook" not in html
-
-
-def test_inicio_avisa_sin_respuesta_de_error_activa(cliente, conn):
-    """Registro del cliente, 13 dic: sin «respuesta_error» activa, quien no recibió el DM se quedaba sin respuesta
-    en su comentario (6 intentos fallidos y aviso de atención) y nada lo decía en Inicio."""
-    with conn:
-        conn.execute("INSERT INTO textos (tipo, contenido, activo) VALUES ('respuesta_error', 'Escríbenos', 0)")
-    html = cliente.get("/").text
-    assert 'href="/textos#grupo-respuesta_error"' in html
-    with conn:
-        conn.execute("UPDATE textos SET activo = 1 WHERE tipo = 'respuesta_error'")
-    assert 'href="/textos#grupo-respuesta_error"' not in cliente.get("/").text
 
 
 def test_ajustes_con_error_conserva_lo_escrito(cliente, conn):
@@ -430,8 +418,8 @@ def test_textos_avisa_en_rojo_de_los_que_hacen_falta(cliente, conn):
     with conn:
         conn.execute("DELETE FROM textos")
     html = cliente.get("/textos").text
-    # vacíos: mensaje privado, respuesta, alternativa y de error (necesarios) en rojo; confirmar número, en ámbar
-    assert html.count("el bot no podrá usar este tipo de texto") == 4
+    # vacíos: mensaje privado y respuesta (necesarios) en rojo; confirmar número, en ámbar (Plan 2.0, R6)
+    assert html.count("el bot no podrá usar este tipo de texto") == 2
     assert "el bot no mandará este mensaje" in html
 
 
@@ -553,8 +541,8 @@ def _reciente(conn):
         conn.execute("UPDATE comentarios SET recibido_en = ?", (iso(datetime.now(UTC) - timedelta(minutes=10)),))
 
 
-def test_necesitan_atencion_reune_a_quien_el_bot_no_pudo_escribir(cliente, conn):
-    meter_comentario(conn, "c9", "linda", estado="completado_alt")
+def test_necesitan_atencion_reune_a_quien_el_bot_no_pudo_terminar(cliente, conn):
+    meter_comentario(conn, "c9", "linda", estado="fallido")  # Plan 2.0: sin completado_alt
     meter_comentario(conn, "c10", "bien", estado="completado")
     _reciente(conn)
     texto = cliente.get("/registro?estado=atender").text
@@ -566,8 +554,8 @@ def test_necesitan_atencion_reune_a_quien_el_bot_no_pudo_escribir(cliente, conn)
 
 
 def test_necesitan_atencion_muestra_a_cada_persona_una_sola_vez_con_su_ultimo_comentario(cliente, conn):
-    meter_comentario(conn, "viejo", "linda", texto="comentario viejo", estado="completado_alt", hace_min=300)
-    meter_comentario(conn, "nuevo", "linda", texto="comentario nuevo", estado="completado_alt", hace_min=5,
+    meter_comentario(conn, "viejo", "linda", texto="comentario viejo", estado="fallido", hace_min=300)
+    meter_comentario(conn, "nuevo", "linda", texto="comentario nuevo", estado="fallido", hace_min=5,
                      post=f"{PAGINA}_2")
     with conn:
         conn.execute("UPDATE comentarios SET recibido_en = comentado_en")

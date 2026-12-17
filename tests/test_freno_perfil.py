@@ -73,19 +73,6 @@ def test_el_freno_viejo_de_mas_de_7_dias_no_cuenta(conn, correos):
     assert modo(conn)["frenado_hasta"] == iso(AHORA + timedelta(days=8, hours=24))
 
 
-def test_con_el_perfil_frenado_el_desborde_sigue(conn, correos):
-    activo(conn)
-    freno.aplicar(conn, ParadaCanal("demasiado_rapido", True), AHORA)
-    assert procesar.desborde_por_modo(conn, AHORA, PERFIL) == "limite"
-
-
-def test_si_frena_el_desborde_se_para_todo_hasta_que_pase_la_espera(conn, correos):
-    activo(conn)
-    freno.aplicar(conn, ParadaCanal("demasiado_rapido", False), AHORA, "trabajo responder", desborde=True)
-    assert modo(conn)["modo"] == "frenado"
-    assert procesar.desborde_por_modo(conn, AHORA, PERFIL) is None
-
-
 def test_reanudar_lo_quita_una_persona(conn, correos):
     freno.aplicar(conn, ParadaCanal("verificacion", True), AHORA)
     freno.reanudar(conn, AHORA + timedelta(minutes=5))

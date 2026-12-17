@@ -87,8 +87,7 @@ _reloj = monotonic
 DIAS_SESION = 30
 
 # Estados de `comentarios.estado` (CONTRATOS.md §2), en el orden en que se enseñan en el Registro.
-ESTADOS_COMENTARIO = ("pendiente", "reintentar", "dm_enviado", "completado", "completado_alt", "completado_desborde",
-                      "completado_error", "saltado", "simulado", "fallido")
+ESTADOS_COMENTARIO = ("pendiente", "publica_enviada", "reintentar", "completado", "saltado", "simulado", "fallido")
 # Eventos con lo último que se sabe del token de la Página (Inicio y Conexión).
 EVENTOS_TOKEN = ("token_ok", "token_error", "meta_token")
 RE_VERIFY = re.compile(r"[A-Za-z0-9_-]{8,100}")
@@ -96,19 +95,17 @@ RE_UTM = re.compile(r"[\w.-]{0,60}")
 # Acortadores de enlaces: Meta los marca rápido (PLAN: el editor los desaconseja).
 ACORTADORES = {"bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "cutt.ly", "is.gd", "rebrand.ly", "shorturl.at",
                "rb.gy", "t.ly", "tiny.cc", "buff.ly", "s.id", "v.gd", "shorte.st", "bl.ink", "lnkd.in"}
-ESTADOS_FINALES = ("completado", "completado_alt", "completado_desborde", "completado_error", "saltado", "simulado",
-                   "fallido")
+ESTADOS_FINALES = ("completado", "saltado", "simulado", "fallido")
 # Comentarios cuya persona aún no ha recibido su mensaje (Inicio: «N personas esperando su mensaje»).
 SIN_MENSAJE = ("pendiente", "reintentar")
 PENDIENTES = "pendientes"  # filtro del Registro que muestra justo esa lista
-# «Necesitan atención»: a quien el bot no pudo escribir por privado (completado_alt, completado_error) o no pudo
-# terminar (fallido).
+# «Necesitan atención»: a quien el bot no pudo terminar (fallido). Plan 2.0: sin respuesta alternativa ni de error.
 ATENDER = "atender"
-ESTADOS_ATENDER = ("completado_alt", "completado_error", "fallido")
+ESTADOS_ATENDER = ("fallido",)
 
 
 def _sql_atender(c: str = "c") -> str:
-    return f"{c}.estado IN ('completado_alt', 'completado_error', 'fallido')"
+    return f"{c}.estado = 'fallido'"
 
 
 SQL_ATENDER = _sql_atender()
@@ -143,15 +140,11 @@ MODOS_ESPERA_PERFIL = ("frenado", "parado_revision", "sesion_cerrada", "sin_comp
 TOPES_PERFIL_RIESGO = tuple(t for t in config.TOPES_DIA["perfil_tope_diario_dm"][0]
                             if t > config.TOPES_DIA["perfil_tope_diario_dm"][1])
 TIPOS_TEXTO = {
-    "dm": "Mensaje privado con el enlace", "respuesta": "Respuesta pública (el mensaje privado llegó)",
-    "respuesta_alt": "Respuesta pública alternativa (el mensaje privado no llegó)",
-    "respuesta_desborde": "Respuesta pública de desborde (no había hueco para el mensaje privado)",
-    "respuesta_error": "Respuesta pública cuando no se pudo enviar el mensaje privado",
+    "dm": "Mensaje privado con el enlace", "respuesta": "Respuesta pública (antes del mensaje privado)",
     "confirmar_numero": "Cuando deja su número",
 }
-# «respuesta_error» también (CONTRATOS §23): en los dos canales, el DM que no sale tras 3 intentos va por ella; sin
-# ninguna activa, esa persona se queda sin respuesta en su comentario.
-TEXTOS_NECESARIOS = ("dm", "respuesta", "respuesta_alt", "respuesta_error")
+# Plan 2.0 (R6): un solo juego de textos; sin DM ni respuesta activos el bot no puede trabajar.
+TEXTOS_NECESARIOS = ("dm", "respuesta")
 
 
 # Rol «equipo» (PLAN-PANEL-ADMIN A1): lo que puede abrir o pulsar. Todo lo demás es para Dueño y Soporte.
@@ -918,12 +911,12 @@ def crear_app() -> FastAPI:
 
         por_estado = {e: n for e, n in conn.execute(
             "SELECT estado, COUNT(*) FROM comentarios WHERE plataforma = ? AND estado IN ('pendiente', 'reintentar', "
-            "'dm_enviado') GROUP BY estado", (plat,))}
+            "'publica_enviada') GROUP BY estado", (plat,))}
         aviso = conn.execute("SELECT recibido_en, campo, firma_ok FROM avisos_meta ORDER BY id DESC LIMIT 1").fetchone()
         datos = {
             "estado": estado, "nombre_modo": NOMBRES_MODO.get(estado["modo"], estado["modo"]),
             "pausado": cfg[clave_canal(canal, "orden_pausa")], "cola": cola, "mas_viejo": _hace(mas_viejo, momento),
-            "cola_estados": {e: por_estado.get(e, 0) for e in ("pendiente", "reintentar", "dm_enviado")},
+            "cola_estados": {e: por_estado.get(e, 0) for e in ("pendiente", "reintentar", "publica_enviada")},
             # El tope del bot es por las últimas 24 h (ritmo.cupo_dm): la barra usa la misma cuenta (ritmo.dm_24h).
             "dms_24h": ritmo.dm_24h(conn, momento, canal),
             "fallidos_hoy": contar("SELECT COUNT(*) FROM comentarios WHERE plataforma = ? AND estado = 'fallido' "
@@ -937,8 +930,8 @@ def crear_app() -> FastAPI:
                                "AND hecho_en >= ?"),
             "simulados": contar("SELECT COUNT(*) FROM acciones WHERE plataforma = ? AND tipo='dm' "
                                 "AND resultado = 'simulado' AND hecho_en >= ?"),
-            "publicas": contar("SELECT COUNT(*) FROM acciones WHERE plataforma = ? AND tipo IN ('respuesta',"
-                               "'respuesta_alt','respuesta_desborde','respuesta_error') AND resultado IN ('ok','simulado') "
+            "publicas": contar("SELECT COUNT(*) FROM acciones WHERE plataforma = ? AND tipo = 'respuesta' "
+                               "AND resultado IN ('ok','simulado') "
                                "AND hecho_en >= ?"),
             "errores": contar("SELECT COUNT(*) FROM eventos WHERE plataforma = ? AND tipo='error' AND creado_en >= ?"),
             "leads_hoy": contar("SELECT COUNT(*) FROM leads WHERE plataforma = ? AND creado_en >= ?"),
@@ -956,12 +949,9 @@ def crear_app() -> FastAPI:
         opciones, recomendado = config.TOPES_DIA[clave_tope]
         datos.update(tope_elegido=cfg[clave_tope], topes_dia=opciones, tope_recomendado=recomendado)
         clave_cada = clave_canal(canal, "cada_dm")
-        clave_extra = clave_canal(canal, "tope_diario_desborde")
         cadas, cada_recomendada, cadas_rojas = config.CADAS[clave_cada]
-        extras, extra_recomendado = config.EXTRAS[clave_extra]
         datos.update(cadas=cadas, cada_recomendada=cada_recomendada, cadas_rojas=cadas_rojas,
-                     cada_elegida=cfg[clave_cada], extras=extras, extra_recomendado=extra_recomendado,
-                     extra_elegido=cfg[clave_extra] if cfg[clave_canal(canal, "desborde")] else 0,
+                     cada_elegida=cfg[clave_cada],
                      cada_etiquetas={v: _duracion_corta(v) if v else "En cuanto comentan" for v in cadas})
         if cfg[clave_cada]:
             horas = 24.0
@@ -1104,8 +1094,7 @@ def crear_app() -> FastAPI:
         if datos["estado"]["modo"] == "activo" and canal is PERFIL and sin_completados(conn, ahora()):
             datos["estado"]["modo"] = "sin_completados"  # §42
         return pagina(request, "inicio.html", conn, falta_correo=not alertas.correo_configurado(), pasos=pasos,
-                      pasos_pendientes=pendientes, aviso_tope=request.query_params.get("tope"),
-                      cfg_desborde=config.leer(conn, clave_canal(canal, "desborde")), **datos)
+                      pasos_pendientes=pendientes, aviso_tope=request.query_params.get("tope"), **datos)
 
     def _evento_canal(conn: sqlite3.Connection, canal: Canal, tipo: str, detalle: str) -> None:
         conn.execute("INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES (?, ?, ?, ?)",
@@ -1168,19 +1157,16 @@ def crear_app() -> FastAPI:
 
     @app.post("/tope")
     def cambiar_tope(request: Request, vista: str = Form(""), tope: str = Form(""), cada: str = Form(""),
-                     extra: str = Form(""), entiendo_riesgo: str = Form("")):
-        """«Velocidad de respuesta» desde Inicio, como en el bot de TikTok (CONTRATOS §14 y §14.1): máximo al día,
-        cada cuánto escribe y extra (desborde). `cada` y `extra` vacíos = no se tocan. Solo Dueño y Soporte (no está
+                     entiendo_riesgo: str = Form("")):
+        """«Velocidad de respuesta» desde Inicio, como en el bot de TikTok (CONTRATOS §14 y §14.1): máximo al día y
+        cada cuánto escribe (Plan 2.0, P6: sin extra de desborde). `cada` vacío = no se toca. Solo Dueño y Soporte (no está
         en RUTAS_EQUIPO). Las opciones en rojo, solo con «Entiendo el riesgo» al pasar a ellas; si algo no vale o
         falta la casilla, no se guarda nada."""
         k = canal_pedido(request, vista)
         clave_tope = clave_canal(k, "tope_diario_dm")
         clave_cada = clave_canal(k, "cada_dm")
-        clave_extra = clave_canal(k, "tope_diario_desborde")
-        clave_desborde = clave_canal(k, "desborde")
         opciones, recomendado = config.TOPES_DIA[clave_tope]
         cadas, _, cadas_rojas = config.CADAS[clave_cada]
-        extras, extra_recomendado = config.EXTRAS[clave_extra]
         volver = "/?tope={}#tope-dia"
 
         def numero(texto: str, vacio: int | None = -1) -> int | None:
@@ -1191,18 +1177,15 @@ def crear_app() -> FastAPI:
             except ValueError:
                 return -1
 
-        valor, v_cada, v_extra = numero(tope), numero(cada, None), numero(extra, None)
-        if valor not in opciones or (v_cada is not None and v_cada not in cadas) \
-                or (v_extra is not None and v_extra not in extras):
+        valor, v_cada = numero(tope), numero(cada, None)
+        if valor not in opciones or (v_cada is not None and v_cada not in cadas):
             return _a_inicio(k, volver.format("no_vale"))
         conn = db.conectar(hilos=True)
         try:
             antes = config.leer(conn, clave_tope)
             cada_antes = config.leer(conn, clave_cada)
-            extra_antes = config.leer(conn, clave_extra) if config.leer(conn, clave_desborde) else 0
             nuevo_rojo = ((valor > recomendado and valor != antes)
-                          or (v_cada is not None and v_cada in cadas_rojas and v_cada != cada_antes)
-                          or (v_extra is not None and v_extra > extra_recomendado and v_extra != extra_antes))
+                          or (v_cada is not None and v_cada in cadas_rojas and v_cada != cada_antes))
             if nuevo_rojo and entiendo_riesgo != "1":
                 return _a_inicio(k, volver.format("riesgo"))
             # El middleware apunta «antes → después» en Administración.
@@ -1210,12 +1193,6 @@ def crear_app() -> FastAPI:
                 config.guardar(conn, clave_tope, valor)
             if v_cada is not None and v_cada != cada_antes:
                 config.guardar(conn, clave_cada, v_cada)
-            if v_extra is not None and v_extra != extra_antes:
-                if v_extra == 0:
-                    config.guardar(conn, clave_desborde, False)  # apagado: su tope se queda como estaba
-                else:
-                    config.guardar(conn, clave_extra, v_extra)
-                    config.guardar(conn, clave_desborde, True)
         finally:
             conn.close()
         return _a_inicio(k, volver.format("ok"))
@@ -1742,9 +1719,6 @@ def crear_app() -> FastAPI:
         hasta = str(form.get("descanso_hasta", "")).strip()
         escrito = {
             "perfil_tope_diario_dm": str(form.get("perfil_tope_diario_dm", cfg["perfil_tope_diario_dm"])).strip(),
-            "perfil_desborde": form.get("perfil_desborde") == "1",
-            "perfil_tope_diario_desborde": str(form.get("perfil_tope_diario_desborde",
-                                                        cfg["perfil_tope_diario_desborde"])).strip(),
             "perfil_modo_prueba": form.get("perfil_modo_prueba") == "1",
             "perfil_usuarios_prueba": _lineas(str(form.get("perfil_usuarios_prueba",
                                                            "\n".join(cfg["perfil_usuarios_prueba"])))),
@@ -1771,13 +1745,6 @@ def crear_app() -> FastAPI:
                 raise ValueError(f"para subir el perfil a {tope} mensajes al día marca la casilla «Entiendo el riesgo». "
                                  "Con tantos mensajes a gente que no es tu amiga, Facebook puede bloquear los "
                                  "mensajes del perfil unos días.")
-            try:
-                desborde = int(escrito["perfil_tope_diario_desborde"] or 0)
-            except ValueError:
-                raise ValueError("«Máximo de respuestas de desborde al día» tiene que ser un número.") from None
-            minimo, maximo = config.RANGOS["perfil_tope_diario_desborde"]
-            if not minimo <= desborde <= maximo:
-                raise ValueError(f"«Máximo de respuestas de desborde al día» tiene que estar entre {minimo} y {maximo}.")
             if not config._franja_valida(escrito["perfil_descanso"]):
                 raise ValueError("el descanso diario necesita una hora de inicio y otra de fin distintas "
                                  "(por ejemplo, de 02:00 a 06:00).")
@@ -1793,7 +1760,7 @@ def crear_app() -> FastAPI:
                 raise ValueError(f"«Máximo de mensajes antiguos al día» tiene que estar entre {minimo} y {maximo}.")
             if motivo := config._motivo_palabras(escrito["perfil_palabras_antiguos"]):
                 raise ValueError(f"palabras para lo antiguo: {motivo[:1].lower()}{motivo[1:]}")
-            nuevos = {**escrito, "perfil_tope_diario_dm": tope, "perfil_tope_diario_desborde": desborde,
+            nuevos = {**escrito, "perfil_tope_diario_dm": tope,
                       "perfil_antiguos_dia": antiguos_dia}
             validar_compartidos(nuevos)
             for clave, valor in nuevos.items():
@@ -1819,8 +1786,6 @@ def crear_app() -> FastAPI:
         escrito = {
             **compartidos_del_form(form, cfg),
             "tope_diario_dm": form.get("tope_diario_dm", str(cfg["tope_diario_dm"])).strip(),
-            "desborde": form.get("desborde") == "1",
-            "tope_diario_desborde": form.get("tope_diario_desborde", str(cfg["tope_diario_desborde"])).strip(),
             "emails_alerta": _lineas(form.get("emails_alerta", "\n".join(cfg["emails_alerta"]))),
             "modo_prueba": form.get("modo_prueba") == "1",
             "usuarios_prueba": _lineas(form.get("usuarios_prueba", "\n".join(cfg["usuarios_prueba"]))),
@@ -1847,9 +1812,7 @@ def crear_app() -> FastAPI:
                 return valor
 
             nuevos = {**escrito,
-                      "tope_diario_dm": numero("tope_diario_dm", "«Máximo de mensajes privados al día»"),
-                      "tope_diario_desborde": numero("tope_diario_desborde",
-                                                     "«Máximo de respuestas de desborde al día»")}
+                      "tope_diario_dm": numero("tope_diario_dm", "«Máximo de mensajes privados al día»")}
             validar_compartidos(nuevos)
             if nuevos["descanso"] and not config._franja_valida(nuevos["descanso"]):
                 raise ValueError("el descanso de noche necesita las dos horas, «desde» y «hasta», y que no sean "
@@ -2030,21 +1993,18 @@ def crear_app() -> FastAPI:
             log.warning("procesar.reintentar aún no está disponible")
             return RedirectResponse("/registro?estado=fallido&fallo=no-disponible", status_code=303)
         if hecho is False:
-            if dm_en_el_aire(conn, comment_id):  # perfil: reenviarlo podría ser un DM doble (procesar.reintentar)
+            if dm_en_el_aire(conn, comment_id):  # reenviarlo podría ser un DM doble (procesar.reintentar)
                 return RedirectResponse("/registro?estado=fallido&fallo=dm-incierto", status_code=303)
             return RedirectResponse("/registro?estado=fallido&fallo=no-se-pudo", status_code=303)
         return RedirectResponse("/registro?estado=fallido&hecho=reintentar", status_code=303)
 
     def dm_en_el_aire(conn: sqlite3.Connection, comment_id: str) -> bool:
-        """¿Es un fallido de un canal donde reenviar el DM no es seguro (el perfil), con el DM sin confirmar? Lo mismo
-        que decide `procesar.reintentar`: ese no se reintenta y el panel dice «míralo en el chat»."""
+        """¿Es un fallido con el DM sin confirmar? Plan 2.0 (I1): en los dos canales, lo mismo que decide
+        `procesar.reintentar`: no se reintenta y el panel dice «míralo en el chat»."""
         from bot import procesar
-        from bot.canal import de_plataforma
 
-        c = conn.execute("SELECT estado, motivo, dm_en, plataforma FROM comentarios WHERE id = ?",
-                         (comment_id,)).fetchone()
-        return bool(c) and c["estado"] == "fallido" and not de_plataforma(c["plataforma"]).reintento_dm_seguro \
-            and not c["dm_en"] and c["motivo"] == procesar.DM_INCIERTO
+        c = conn.execute("SELECT estado, motivo, dm_en FROM comentarios WHERE id = ?", (comment_id,)).fetchone()
+        return bool(c) and c["estado"] == "fallido" and not c["dm_en"] and c["motivo"] == procesar.DM_INCIERTO
 
     @app.get("/registro.csv")
     def registro_csv(request: Request, estado: str | None = None, buscar: str = "", conn=Depends(conexion)):
@@ -2136,10 +2096,8 @@ def crear_app() -> FastAPI:
         filas = conn.execute(
             "SELECT p.*, COUNT(c.id) AS comentarios, "
             "COALESCE(SUM(c.estado = 'completado'), 0) AS completados, "
-            "COALESCE(SUM(c.estado IN ('completado_alt', 'completado_error')), 0) AS alternativos, "
-            "COALESCE(SUM(c.estado = 'completado_desborde'), 0) AS desbordes, "
             "COALESCE(SUM(c.estado = 'fallido'), 0) AS fallidos, "
-            "COALESCE(SUM(c.estado IN ('pendiente', 'reintentar', 'dm_enviado')), 0) AS en_cola "
+            "COALESCE(SUM(c.estado IN ('pendiente', 'reintentar', 'publica_enviada')), 0) AS en_cola "
             "FROM publicaciones p LEFT JOIN comentarios c ON c.post_id = p.id WHERE p.plataforma = ? "
             "GROUP BY p.id ORDER BY p.primera_vez DESC, p.id DESC LIMIT 500", (canal.plataforma,)
         ).fetchall()

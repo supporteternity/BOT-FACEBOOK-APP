@@ -119,9 +119,8 @@ def test_preparar_texto_completo(conn):
 
 
 def test_tipos_de_texto_del_bot_de_facebook():
-    assert set(textos.TIPOS) == {"dm", "respuesta", "respuesta_alt", "respuesta_desborde", "respuesta_error",
-                                 "confirmar_numero"}
-    assert set(textos.PUBLICOS) == {"respuesta", "respuesta_alt", "respuesta_desborde", "respuesta_error"}
+    assert set(textos.TIPOS) == {"dm", "respuesta", "confirmar_numero"}  # Plan 2.0 (R6, P6)
+    assert set(textos.PUBLICOS) == {"respuesta"}
     assert set(textos.PRIVADOS) == {"dm", "confirmar_numero"}
 
 
@@ -135,15 +134,12 @@ def test_tres_variantes_de_fabrica_por_tipo_y_bien_formadas():
                 final = textos.rellenar(t, sin, "https://x.com")
                 assert "{" not in final and "  " not in final, final
     assert all("{landing}" in t for t in textos.TEXTOS_DE_FABRICA["dm"])
-    # «Revisa tus mensajes» solo si el DM llegó: la alternativa nunca lo dice.
-    assert not any("revisa tus mensajes" in t.lower() for t in textos.TEXTOS_DE_FABRICA["respuesta_alt"])
     assert textos.TEXTOS_DE_FABRICA["dm"][0].startswith("¡Hola {nombre}! 👋 Gracias por tu comentario.")
 
 
 def test_sin_nombre_los_saludos_quedan_limpios():
     assert textos.rellenar(textos.TEXTOS_DE_FABRICA["dm"][0], "", "https://x.com").startswith("¡Hola! 👋 Gracias")
-    assert textos.rellenar(textos.TEXTOS_DE_FABRICA["respuesta"][0], "", None).startswith("¡Listo! Te lo mandé")
-    assert textos.rellenar(textos.TEXTOS_DE_FABRICA["respuesta_alt"][0], "", None).startswith("No pudimos enviarte")
+    assert textos.rellenar(textos.TEXTOS_DE_FABRICA["respuesta"][0], "", None).startswith("¡Te mando la info")
 
 
 def test_un_texto_publico_con_telefono_no_se_publica(conn):

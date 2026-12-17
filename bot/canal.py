@@ -27,21 +27,19 @@ class Canal:
     ev_caida: str  # evento del cortacircuitos
     ev_limite: str  # evento de «la plataforma pidió esperar»
     reintento_dm_seguro: bool  # True: Meta rechaza un 2.º DM al mismo comentario. False: reenviar = DM doble
-    desborde_por_freno: bool  # ¿sigue el desborde mientras la plataforma frena los DMs?
     modo_freno: str  # modo de `estado_bot` de «la plataforma pidió esperar»
     # «Que el bot no se frene» (CONTRATOS §12): sin pausa de 30 min por caída, DM con 3 intentos al minuto y
     # reintento solo cada 15 min tras una parada. La Página y, desde el 1 dic, el perfil (§12.5).
     sigue_solo: bool = False
 
 
-PAGINA = Canal("pagina", "facebook", 1, "", "meta_caida", "meta_limite", True, True, "limite_meta", sigue_solo=True)
-# desborde_por_freno = True: respuesta del dueño (1 dic, pregunta 4): con el perfil frenado, el desborde sigue.
-PERFIL = Canal("perfil", "facebook_perfil", 2, "perfil_", "perfil_caida", "perfil_frenado", False, True, "frenado",
+PAGINA = Canal("pagina", "facebook", 1, "", "meta_caida", "meta_limite", True, "limite_meta", sigue_solo=True)
+PERFIL = Canal("perfil", "facebook_perfil", 2, "perfil_", "perfil_caida", "perfil_frenado", False, "frenado",
                sigue_solo=True)
 CANALES = (PAGINA, PERFIL)
 
 # Ajustes que cada canal tiene por separado (en el perfil, con el prefijo `perfil_`). Los demás son compartidos.
-CLAVES_DE_CANAL = ("tope_diario_dm", "desborde", "tope_diario_desborde", "modo_prueba", "usuarios_prueba",
+CLAVES_DE_CANAL = ("tope_diario_dm", "modo_prueba", "usuarios_prueba",
                    "orden_pausa", "apagado", "cada_dm")
 # En el perfil no hay «me gusta» (el agente no tiene ese trabajo) y solo se atienden comentarios de primer nivel.
 FIJOS = {"perfil": {"me_gusta": False, "responder_respuestas": False}}

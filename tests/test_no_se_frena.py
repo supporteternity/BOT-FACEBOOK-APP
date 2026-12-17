@@ -79,28 +79,6 @@ def info_mandada(falso):
 # ---------------------------------------------------------------- 1. límite de Meta
 
 
-def test_el_comentario_que_recibe_el_613_va_por_el_desborde_durante_la_espera(base, falso):
-    meter_comentario(base, "c1", "Ana", user_id="fb-ana")
-    falso.poner("dm", error(613))
-    assert procesar.procesar_comentario(base, falso.graph(), "c1", AHORA, rng()) == "reintentar"
-    assert modo(base)["modo"] == "limite_meta"
-    assert fila(base, "c1")["listo_desde"] is None  # no espera al fin de la pausa
-    assert procesar.procesar_lote(base, falso.graph(), AHORA + MINUTO, rng(), solo_desborde=True) == 1
-    c = fila(base, "c1")
-    assert c["estado"] == "completado_desborde" and c["dm_en"] is None
-    assert len(falso.de("dm")) == 1  # ningún privado durante la espera
-    assert "ACADEMIA" in publicados(falso)[0] and "revisa" not in publicados(falso)[0].lower()
-
-
-def test_con_el_desborde_apagado_el_613_espera_al_fin_de_la_pausa(base, falso):
-    config.guardar(base, "desborde", False)
-    meter_comentario(base, "c1", "Ana")
-    falso.poner("dm", error(613), (200, {"recipient_id": "psid-1", "message_id": "m_1"}))
-    procesar.procesar_comentario(base, falso.graph(), "c1", AHORA, rng())
-    assert procesar.procesar_lote(base, falso.graph(), AHORA + MINUTO, rng(), solo_desborde=True) == 0
-    assert falso.de("respuesta") == [] and fila(base, "c1")["estado"] == "reintentar"
-
-
 # ---------------------------------------------------------------- 2. token o permisos: reintenta solo
 
 
@@ -161,23 +139,6 @@ def test_reanudar_a_mano_sigue_valiendo_al_momento(base, falso):
 
 
 # ---------------------------------------------------------------- 3. Meta no responde
-
-
-def test_sin_internet_reintenta_cada_minuto_y_tras_3_intentos_responde_en_publico(base, falso):
-    meter_comentario(base, "c1", "Ana", user_id="fb-ana")
-    falso.poner("dm", httpx.ConnectError)  # seguro que no salió
-    g = falso.graph()
-    assert procesar.procesar_comentario(base, g, "c1", AHORA, rng()) == "reintentar"
-    assert fila(base, "c1")["listo_desde"] == iso(AHORA + MINUTO)
-    assert procesar.procesar_comentario(base, g, "c1", AHORA + MINUTO, rng()) == "reintentar"
-    assert fila(base, "c1")["listo_desde"] == iso(AHORA + 2 * MINUTO)
-    procesar.procesar_comentario(base, g, "c1", AHORA + 2 * MINUTO, rng())
-    assert fila(base, "c1")["motivo"] == "pendiente_error"
-    assert procesar.procesar_comentario(base, g, "c1", AHORA + 2 * MINUTO, rng()) == "completado_error"
-    assert len(falso.de("dm")) == 3
-    texto = publicados(falso)[0]
-    assert "ACADEMIA" in texto and "revisa" not in texto.lower()
-    assert base.execute("SELECT resultado FROM acciones WHERE tipo = 'respuesta_error'").fetchone()[0] == "ok"
 
 
 def test_privado_en_el_aire_tras_3_intentos_no_publica_nada_y_pide_atencion(base, falso, correos):
@@ -259,24 +220,6 @@ def test_no_responde_un_solo_correo_por_caida(base, correos, canal):
 # ---------------------------------------------------------------- 4. error raro de Meta
 
 
-def test_error_raro_en_el_dm_responde_en_publico_con_texto_editable(base, falso):
-    meter_comentario(base, "c1", "Ana", user_id="fb-ana")
-    falso.poner("dm", error(12345, status=400))
-    assert procesar.procesar_comentario(base, falso.graph(), "c1", AHORA, rng()) == "completado_error"
-    c = fila(base, "c1")
-    assert c["dm_en"] is None and c["publica_en"]
-    texto = publicados(falso)[0]
-    assert "Ana" in texto and "ACADEMIA" in texto and "revisa" not in texto.lower()
-    assert base.execute("SELECT resultado FROM contactos WHERE user_id = 'fb-ana'").fetchone()[0] == "desborde"
-
-
-def test_respuesta_error_es_un_tipo_publico_con_variantes(base):
-    assert "respuesta_error" in textos.TIPOS and "respuesta_error" in textos.PUBLICOS
-    variantes = [f[0] for f in base.execute("SELECT contenido FROM textos WHERE tipo = 'respuesta_error'")]
-    assert len(variantes) == 3 and all("{palabra}" in v for v in variantes)
-    assert not any("{landing}" in v for v in variantes)
-
-
 def test_si_la_respuesta_de_error_agota_sus_reintentos_pide_atencion(base, falso):
     meter_comentario(base, "c1", "Ana")
     falso.poner("dm", error(12345, status=400))
@@ -294,15 +237,16 @@ def test_si_la_respuesta_de_error_agota_sus_reintentos_pide_atencion(base, falso
 # ---------------------------------------------------------------- 5. palabra clave
 
 
-def test_la_palabra_por_defecto_es_academia_y_sustituye_a_info(base):
-    assert config.leer(base, "palabras_clave") == ["ACADEMIA"]
-    _, texto = textos.preparar(base, "respuesta_desborde", "Ana", POST, rng())
-    assert "ACADEMIA" in texto and "INFO" not in texto
+def test_la_palabra_por_defecto_es_salvaje(base):
+    assert config.leer(base, "palabras_clave") == ["Salvaje"]  # Plan 2.0 (data-model.md §5)
 
 
 def test_palabras_clave_editables_la_primera_va_en_los_textos(base):
     config.guardar(base, "palabras_clave", ["Salvaje", "curso gratis"])
-    _, texto = textos.preparar(base, "respuesta_error", "Ana", POST, rng())
+    with base:
+        base.execute("UPDATE textos SET activo = 0 WHERE tipo = 'respuesta'")
+        base.execute("INSERT INTO textos (tipo, contenido) VALUES ('respuesta', 'Escribe {palabra}, {nombre}')")
+    _, texto = textos.preparar(base, "respuesta", "Ana", POST, rng())
     assert "Salvaje" in texto
 
 
@@ -325,43 +269,14 @@ def test_palabras_clave_no_validas(valor):
         config.validar("palabras_clave", valor)
 
 
-def test_sembrar_cambia_los_textos_de_fabrica_viejos_con_info_pero_no_los_del_cliente(conn):
-    viejo = ("{nombre}, ¡gracias por comentar! 🔥 Escríbenos «INFO» por Messenger y te mandamos todo enseguida.")
-    propio = "Escríbenos INFO, {nombre}"
-    with conn:
-        conn.execute("INSERT INTO textos (tipo, contenido) VALUES ('respuesta_desborde', ?)", (viejo,))
-        conn.execute("INSERT INTO textos (tipo, contenido) VALUES ('respuesta_desborde', ?)", (propio,))
-    textos.sembrar(conn)
-    contenidos = [f[0] for f in conn.execute("SELECT contenido FROM textos WHERE tipo = 'respuesta_desborde'")]
-    assert viejo not in contenidos and propio in contenidos
-    assert any("{palabra}" in c for c in contenidos)
-
-
 # ---------------------------------------------------------------- 6. información por Messenger
 
 
-def test_quien_recibio_la_alternativa_y_escribe_cualquier_cosa_recibe_la_info_una_vez(base, falso):
-    meter_comentario(base, "c1", "Ana", user_id="fb-ana")
-    falso.poner("dm", error(10903))
-    assert procesar.procesar_comentario(base, falso.graph(), "c1", AHORA, rng()) == "completado_alt"
-    mensaje(base, "fb-ana", "hola")
-    procesar.procesar_mensajes(base, falso.graph(), AHORA)
-    mensaje(base, "fb-ana", "¿sigues?", cuando=AHORA)
-    procesar.procesar_mensajes(base, falso.graph(), AHORA + MINUTO)
-    assert len(info_mandada(falso)) == 1 and "academiasalvaje.com" in info_mandada(falso)[0]
-
-
-def test_quien_no_comento_y_escribe_la_palabra_la_recibe_aunque_el_desborde_este_apagado(base, falso):
-    config.guardar(base, "desborde", False)
-    mensaje(base, "psid-nuevo", "Hola! ACADEMIA")
-    procesar.procesar_mensajes(base, falso.graph(), AHORA)
-    assert len(info_mandada(falso)) == 1
-
-
-def test_info_ya_no_se_dispara_con_la_palabra_info(base, falso):
+def test_quien_no_comento_y_escribe_cualquier_cosa_la_recibe_una_vez(base, falso):
+    """Plan 2.0 (P4, P1): en la Página, como en el perfil, cualquier mensaje recibe la información una vez."""
     mensaje(base, "psid-nuevo", "info por favor")
     procesar.procesar_mensajes(base, falso.graph(), AHORA)
-    assert info_mandada(falso) == []
+    assert len(info_mandada(falso)) == 1
 
 
 def test_quien_recibio_el_privado_nunca_recibe_la_info(base, falso):
@@ -422,7 +337,7 @@ def panel(base):
 
 
 def test_config_por_defecto_trae_el_descanso_de_noche():
-    assert config.DEFAULTS["descanso"] == "02:00-06:00" and config.DEFAULTS["palabras_clave"] == ["ACADEMIA"]
+    assert config.DEFAULTS["descanso"] == "02:00-06:00" and config.DEFAULTS["palabras_clave"] == ["Salvaje"]
 
 
 def test_ajustes_guarda_palabras_clave_y_descanso(panel, base):
@@ -438,7 +353,7 @@ def test_ajustes_guarda_palabras_clave_y_descanso(panel, base):
 
 def test_ajustes_rechaza_sin_palabra_clave(panel, base):
     r = panel.post("/ajustes", data={"tope_diario_dm": "1000", "tope_diario_desborde": "1000", "palabras_clave": ""})
-    assert r.status_code == 400 and config.leer(base, "palabras_clave") == ["ACADEMIA"]
+    assert r.status_code == 400 and config.leer(base, "palabras_clave") == ["Salvaje"]
 
 
 def test_ajustes_sin_descanso_deja_la_pagina_sin_descanso(panel, base):
@@ -447,8 +362,8 @@ def test_ajustes_sin_descanso_deja_la_pagina_sin_descanso(panel, base):
     assert config.leer(base, "descanso") == ""
 
 
-def test_textos_ensena_la_respuesta_de_error(panel):
-    assert "respuesta_error" in panel.get("/textos").text
+def test_textos_ya_no_ensena_la_respuesta_de_error(panel):
+    assert "respuesta_error" not in panel.get("/textos").text  # Plan 2.0 (R6, P6)
 
 
 def test_inicio_ensena_descansando_en_el_descanso_de_la_pagina(panel, base, monkeypatch):

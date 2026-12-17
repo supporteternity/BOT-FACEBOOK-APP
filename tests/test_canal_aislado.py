@@ -58,7 +58,7 @@ def test_descriptor_de_los_dos_canales():
     assert (CANAL_PAGINA.plataforma, CANAL_PAGINA.fila_estado, CANAL_PAGINA.prefijo_config) == ("facebook", 1, "")
     assert (PERFIL.plataforma, PERFIL.fila_estado, PERFIL.prefijo_config) == ("facebook_perfil", 2, "perfil_")
     assert CANAL_PAGINA.reintento_dm_seguro and not PERFIL.reintento_dm_seguro
-    assert CANAL_PAGINA.desborde_por_freno and PERFIL.desborde_por_freno  # respuesta del dueño (pregunta 4)
+    assert not hasattr(PERFIL, "desborde_por_freno")  # Plan 2.0 (P6): sin desborde
     assert de_plataforma("facebook") is CANAL_PAGINA and de_plataforma("facebook_perfil") is PERFIL
     assert clave(PERFIL, "tope_diario_dm") == "perfil_tope_diario_dm" and clave(PERFIL, "landing") == "landing"
     assert clave(CANAL_PAGINA, "tope_diario_dm") == "tope_diario_dm"
@@ -247,30 +247,6 @@ def test_pausa_y_apagado_son_de_cada_canal(base):
     with base:
         base.execute("UPDATE estado_bot SET modo = 'sin_computadora' WHERE id = 2")
     assert procesar.puede_trabajar(base) and not procesar.puede_trabajar(base, PERFIL)
-
-
-def test_el_desborde_de_cada_canal_mira_su_propio_modo(base):
-    Freno(base).poner("limite_meta", AHORA, "Meta pidió esperar", "meta_limite", "comentario x",
-                      AHORA + timedelta(hours=1))
-    assert procesar.desborde_por_modo(base, AHORA) == "limite"
-    assert procesar.desborde_por_modo(base, AHORA, PERFIL) is None  # el perfil está activo: no hay desborde por modo
-    Freno(base).reanudar_manual(AHORA)
-    Freno(base, PERFIL).poner("frenado", AHORA, "Facebook pidió esperar", "perfil_frenado", "aviso",
-                              AHORA + timedelta(hours=24))
-    assert procesar.desborde_por_modo(base, AHORA) is None
-    assert procesar.desborde_por_modo(base, AHORA, PERFIL) == "limite"
-    config.guardar(base, "perfil_desborde", False)
-    assert procesar.desborde_por_modo(base, AHORA, PERFIL) is None
-    assert modos(base) == ["activo", "frenado"]
-
-
-def test_el_hueco_del_desborde_es_de_cada_canal(base):
-    _acciones(base, 1, tipo="respuesta_desborde", plataforma="facebook_perfil", hace=timedelta(seconds=1))
-    config.guardar(base, "tope_diario_dm", 1)
-    _acciones(base, 1, plataforma="facebook")
-    pagina = meter_comentario(base, "c1", "Luis")
-    procesar.procesar_lote(base, GraphFalso().graph(), AHORA, rng())
-    assert fila(base, pagina)["estado"] == "completado_desborde"  # el desborde del perfil hace 1 s no cuenta
 
 
 # ---------------------------------------------------------------- freno

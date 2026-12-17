@@ -123,27 +123,6 @@ def test_trabajo_vencido_sin_entregar_se_reintenta_normal(base, canal):
     assert not canal.de("dm_ya_enviado")
 
 
-@pytest.mark.parametrize("error", ["caducado", "tras_enviar"])
-def test_dm_en_el_aire_que_no_esta_en_el_chat_va_por_la_respuesta_de_error(base, canal, error):
-    """El agente muere tras empezar, o pulsó Intro y no vio el mensaje: `dm_incierto`. La siguiente vez NO se reenvía:
-    se mira en el chat; si no está → CONTRATOS §41: `respuesta_error` en su comentario (`completado_error`), nunca
-    un segundo DM. Antes quedaba fallido sin nada público."""
-    cid = meter_perfil(base, 1)
-    canal.poner("enviar_dm_comentario", ErrorRed(error, quiza_enviado=True))
-    assert uno(base, canal, cid) == "reintentar"
-    assert fila(base, cid)["motivo"] == "dm_incierto"
-    assert uno(base, canal, cid, LUEGO) == "completado_error"
-    c = fila(base, cid)
-    assert c["dm_en"] is None and c["dm_texto_id"] is not None
-    assert len(canal.de("enviar_dm_comentario")) == 1
-    assert canal.de("dm_ya_enviado") == [(cid,)]
-    assert [p[1] for p in canal.publicados] and canal.publicados[0][1] in de_fabrica("respuesta_error")
-    # I1: la persona cuenta como atendida en esa publicación: otro comentario suyo no recibe DM.
-    otro = meter_perfil(base, 2, recibido_en=iso(AHORA))
-    assert uno(base, canal, otro, LUEGO) == "saltado" and fila(base, otro)["motivo"] == "ya_atendido"
-    assert len(canal.de("enviar_dm_comentario")) == 1
-
-
 def test_dm_en_el_aire_que_si_esta_en_el_chat_se_da_por_enviado(base, canal):
     """Se ve el mensaje pero el resultado no llegó al VPS: `dm_ya_enviado` lo encuentra → dm_enviado → «revisa tus
     mensajes» (I2 se cumple: el DM está confirmado). Nunca un segundo DM."""
@@ -159,14 +138,6 @@ def test_dm_en_el_aire_que_si_esta_en_el_chat_se_da_por_enviado(base, canal):
     assert base.execute("SELECT COUNT(*) FROM acciones WHERE tipo = 'dm' AND resultado = 'ok'").fetchone()[0] == 1
 
 
-def test_dm_ya_enviado_sin_saberlo_va_por_la_respuesta_de_error(base, canal):
-    cid = meter_perfil(base, 1, estado="reintentar", motivo="dm_incierto")
-    canal.poner("dm_ya_enviado", None)
-    assert uno(base, canal, cid) == "completado_error"  # §41
-    assert fila(base, cid)["dm_texto_id"] is not None
-    assert not canal.de("enviar_dm_comentario") and len(canal.publicados) == 1
-
-
 def test_si_la_comprobacion_falla_se_reintenta_la_comprobacion_nunca_el_envio(base, canal):
     cid = meter_perfil(base, 1, estado="reintentar", motivo="dm_incierto")
     canal.poner("dm_ya_enviado", ErrorRed("sin computadora", quiza_enviado=False), True)
@@ -177,44 +148,11 @@ def test_si_la_comprobacion_falla_se_reintenta_la_comprobacion_nunca_el_envio(ba
     assert len(canal.de("dm_ya_enviado")) == 2
 
 
-def test_comprobacion_que_nunca_responde_acaba_en_respuesta_de_error(base, canal):
-    """§41: tras 3 comprobaciones fallidas, respuesta de error en su comentario; el DM nunca se repite."""
-    cid = meter_perfil(base, 1, estado="reintentar", motivo="dm_incierto")
-    canal.poner("dm_ya_enviado", ErrorRed("sin computadora", quiza_enviado=False))
-    momento = AHORA
-    for _ in range(10):
-        if uno(base, canal, cid, momento) in procesar.FINALES:
-            break
-        momento += timedelta(minutes=31)
-    c = fila(base, cid)
-    assert c["estado"] == "completado_error" and c["dm_texto_id"] is not None
-    assert not canal.de("enviar_dm_comentario") and len(canal.publicados) == 1
-
-
 def test_modo_de_prueba_con_un_dm_en_el_aire_no_lo_simula(base, canal):
     config.guardar(base, "perfil_modo_prueba", True)
     cid = meter_perfil(base, 1, estado="reintentar", motivo="dm_incierto")
     assert uno(base, canal, cid) == "fallido"
     assert fila(base, cid)["motivo"] == "dm_incierto" and not canal.llamadas
-
-
-@pytest.mark.parametrize("codigo", ["perfil/cerrado", "perfil/chat_sin_confirmar"])
-def test_chat_cerrado_o_sin_confirmar_va_a_la_alternativa(base, canal, codigo):
-    cid = meter_perfil(base, 1)
-    canal.poner("enviar_dm_comentario", ErrorPerfil("destinatario_restringido", codigo, "no se puede escribir"))
-    assert uno(base, canal, cid) == "completado_alt"
-    c = fila(base, cid)
-    assert c["codigo_error"] == codigo and c["dm_en"] is None
-    assert canal.publicados[0][1] in de_fabrica("respuesta_alt")
-    assert len(canal.de("enviar_dm_comentario")) == 1
-
-
-def test_publicacion_no_disponible_en_el_dm_va_a_la_alternativa(base, canal):
-    cid = meter_perfil(base, 1)
-    canal.poner("enviar_dm_comentario", ErrorPerfil("no_respondible", "perfil/no_disponible"))
-    canal.poner("responder_comentario", ErrorPerfil("no_respondible", "perfil/no_disponible"))
-    assert uno(base, canal, cid) == "fallido"  # tampoco se puede responder en público: sin DM, fallido
-    assert fila(base, cid)["motivo"] == "pendiente_alt"
 
 
 def test_error_perfil_solo_admite_dos_clases():
@@ -380,15 +318,18 @@ def test_reintentar_no_acepta_un_dm_incierto_en_el_perfil(base, canal):
 
 
 def test_reintentar_en_el_perfil_si_acepta_lo_demas(base, canal):
-    cid = meter_perfil(base, 1, estado="fallido", motivo="pendiente_alt")
+    """Plan 2.0: sin pública vuelve a la cola; con la pública hecha, solo falta el DM; con el DM dado, nada."""
+    cid = meter_perfil(base, 1, estado="fallido")
     assert procesar.reintentar(base, cid, AHORA) is True
-    assert fila(base, cid)["estado"] == "pendiente" and fila(base, cid)["motivo"] == "pendiente_alt"
-    otro = meter_perfil(base, 2, persona="888", estado="fallido", motivo="dm_incierto")
+    assert fila(base, cid)["estado"] == "pendiente" and fila(base, cid)["motivo"] is None
+    con_publica = meter_perfil(base, 2, persona="777", estado="fallido", motivo="dm_fallido")
+    assert procesar.reintentar(base, con_publica, AHORA) is True
+    assert fila(base, con_publica)["estado"] == "publica_enviada"  # la pública nunca se repite
+    otro = meter_perfil(base, 3, persona="888", estado="fallido")
     with base:
         base.execute("UPDATE comentarios SET dm_en = ? WHERE id = ?", (iso(AHORA), otro))
-    assert procesar.reintentar(base, otro, AHORA) is True  # el DM sí llegó: solo se rehace la pública
-    assert fila(base, otro)["estado"] == "dm_enviado"
-
+    assert procesar.reintentar(base, otro, AHORA) is False  # el DM ya llegó: nunca otro
+    assert fila(base, otro)["estado"] == "fallido"
 
 
 def test_reintentar_suelta_un_lote_sospechoso_y_nada_mas_saltado(base, canal):
@@ -444,56 +385,6 @@ def test_tope_del_perfil_solo_admite_los_botones():
     assert config.DEFAULTS["perfil_publicaciones"] == "todas"
     assert config.DEFAULTS["perfil_bandeja"] == "todos"
     assert config.DEFAULTS["perfil_descanso"] == "02:00-06:00"
-
-
-def test_desborde_por_tope_en_el_perfil(base, canal):
-    config.guardar(base, "perfil_tope_diario_dm", 100)  # §37: sin calentamiento, el tope elegido (aquí 100, lleno)
-    _dms_hechos(base, 100)
-    cid = meter_perfil(base, 1)
-    assert lote(base, canal) == 1
-    assert fila(base, cid)["estado"] == "completado_desborde"
-    assert not canal.de("enviar_dm_comentario")
-    assert canal.publicados[0][1] in de_fabrica("respuesta_desborde")
-    k = base.execute("SELECT * FROM contactos WHERE user_id = 'perfil:777'").fetchone()
-    assert k["resultado"] == "desborde" and k["plataforma"] == "facebook_perfil"
-
-
-def test_desborde_cuando_facebook_frena_al_perfil(base, canal):
-    """Respuesta del dueño (pregunta 4): con el perfil frenado, el desborde sigue."""
-    with base:
-        base.execute("UPDATE estado_bot SET modo = 'frenado', frenado_hasta = ? WHERE id = 2",
-                     (iso(AHORA + timedelta(hours=24)),))
-        base.execute("INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES ('perfil_frenado', "
-                     "'aviso: no puedes enviar mensajes', ?, 'facebook_perfil')", (iso(AHORA),))
-    cid = meter_perfil(base, 1)
-    assert procesar.desborde_por_modo(base, AHORA, PERFIL) == "limite"
-    assert lote(base, canal, solo_desborde=True) == 1
-    assert fila(base, cid)["estado"] == "completado_desborde"
-    assert not canal.de("enviar_dm_comentario")
-
-
-def test_si_el_freno_vino_del_desborde_se_para_todo(base, canal):
-    with base:
-        base.execute("UPDATE estado_bot SET modo = 'frenado' WHERE id = 2")
-        base.execute("INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES ('perfil_frenado', ?, ?, "
-                     "'facebook_perfil')", (f"{procesar.QUE_DESBORDE}, comentario x", iso(AHORA)))
-    meter_perfil(base, 1)
-    assert procesar.desborde_por_modo(base, AHORA, PERFIL) is None
-    assert lote(base, canal, solo_desborde=True) == 0
-    assert not canal.llamadas
-
-
-def test_ritmo_propio_del_desborde_del_perfil(base, canal):
-    config.guardar(base, "perfil_tope_diario_dm", 100)
-    _dms_hechos(base, 100)
-    meter_perfil(base, 1)
-    meter_perfil(base, 2, persona="888")
-    assert lote(base, canal) == 1  # el segundo espera sus 20 s
-    assert len(canal.publicados) == 1
-    assert lote(base, canal, AHORA + timedelta(seconds=21)) == 1
-    config.guardar(base, "perfil_tope_diario_desborde", 2)
-    meter_perfil(base, 3, persona="999")
-    assert lote(base, canal, AHORA + timedelta(seconds=60)) == 0  # tope de desborde del perfil lleno
 
 
 # ---------------------------------------------------------------- modo de prueba

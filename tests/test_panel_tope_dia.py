@@ -23,7 +23,7 @@ def test_inicio_del_perfil_enseña_la_tarjeta_con_todos_los_botones(dueno):  # n
     for v in PERFIL_OPCIONES:
         assert f'name="tope" value="{v}"' in html
     assert 'name="tope" value="1000" checked' in html  # Plan 2.0 (P2): tope de fábrica 1000
-    assert html.count("velocidad-riesgo") == 4 and 'name="entiendo_riesgo"' in html  # 750, 1000, 40 s y extra 500 (60 s ya no)
+    assert html.count("velocidad-riesgo") == 3 and 'name="entiendo_riesgo"' in html  # 750, 1000 y 40 s (sin extra, P6)
     assert 'name="vista" value="perfil"' in html and "Escribe de media" in html
 
 

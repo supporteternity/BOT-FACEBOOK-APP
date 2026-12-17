@@ -241,23 +241,3 @@ def test_visto_y_reapertura_fallida_acaba_completado_con_ya_te_lo_mande(base, fb
     assert graph.publicadas and graph.publicadas[0] in _de_fabrica("respuesta")
 
 
-def test_dm_sin_confirmar_publica_respuesta_de_error_y_nunca_un_segundo_dm(base, fb, falso, tmp_path):
-    """«Tiene que enviarse el mensaje sí o sí para darse por enviado; si no se manda, coméntale en la publicación»."""
-    graph = RemotoDirecto(base, Ejecutor(lambda: fb, carpeta=tmp_path))
-    cid = meter_perfil(base, 1, persona="4109")
-    assert _uno(base, graph, cid) == "reintentar"  # pulsó Intro y no lo vio: en el aire
-    assert procesar._fila(base, cid)["motivo"] == "dm_incierto"
-    luego = AHORA + procesar.REINTENTO_DM * 2
-    assert _uno(base, graph, cid, luego) == "completado_error"
-    c = procesar._fila(base, cid)
-    assert c["dm_en"] is None and c["dm_texto_id"] is not None and c["publica_en"]
-    assert graph.publicadas and graph.publicadas[0] in _de_fabrica("respuesta_error")
-    assert graph.tipos.count("enviar_dm") == 1 and graph.tipos.count("dm_ya_enviado") == 1
-    assert len(falso.enviados) == 1
-    # Otro comentario suyo en la misma publicación: ya atendida, sin DM.
-    otro = meter_perfil(base, 2, persona="4109")
-    assert _uno(base, graph, otro, luego) == "saltado"
-    assert procesar._fila(base, otro)["motivo"] == "ya_atendido"
-    assert len(falso.enviados) == 1 and graph.tipos.count("enviar_dm") == 1
-    eventos = [e[0] for e in base.execute("SELECT detalle FROM eventos WHERE tipo = 'atencion'")]
-    assert any(cid in e for e in eventos)

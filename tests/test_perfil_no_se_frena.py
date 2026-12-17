@@ -112,18 +112,6 @@ def test_sin_pausa_de_30_min_en_el_perfil(base):
     assert procesar.circuito_abierto(base, AHORA, PERFIL) is None
 
 
-def test_la_computadora_sin_responder_3_intentos_y_respuesta_de_error(base):
-    cid = meter_perfil(base, 1)
-    canal = CanalFalso().poner("enviar_dm_comentario", ErrorRed("sin computadora", quiza_enviado=False))
-    for i in range(3):
-        uno(base, canal, cid, AHORA + i * MINUTO)
-    assert fila(base, cid)["motivo"] == "pendiente_error"
-    assert uno(base, canal, cid, AHORA + 3 * MINUTO) == "completado_error"
-    assert len(canal.de("enviar_dm_comentario")) == 3
-    publicado = canal.publicados[0][1]
-    assert "ACADEMIA" in publicado and "revisa" not in publicado.lower()
-
-
 def test_dm_en_el_aire_nunca_se_reenvia_y_pide_atencion(base):
     cid = meter_perfil(base, 1)
     canal = CanalFalso().poner("enviar_dm_comentario", ErrorRed("se cortó", quiza_enviado=True))
@@ -140,8 +128,7 @@ def test_dm_en_el_aire_nunca_se_reenvia_y_pide_atencion(base):
 # ---------------------------------------------------------------- información por Messenger
 
 
-def test_la_info_del_perfil_ya_no_depende_de_su_desborde(base):
-    config.guardar(base, "perfil_desborde", False)
+def test_la_info_del_perfil_sale_con_cualquier_mensaje(base):  # Plan 2.0 (P4, P6: sin desborde)
     with base:
         base.execute("INSERT INTO mensajes (user_id, de, texto, creado_en, mid, plataforma) VALUES "
                      "('perfil:1', 'persona', 'ACADEMIA', ?, 'perfil:m1', 'facebook_perfil')", (iso(AHORA),))

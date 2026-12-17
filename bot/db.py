@@ -242,6 +242,29 @@ MIGRACIONES: list[str] = [
     DROP INDEX un_dm_por_persona_y_post;
     CREATE UNIQUE INDEX un_dm_por_persona_y_post ON comentarios(user_id, post_id) WHERE dm_en IS NOT NULL;
     """,
+    # v5 — Plan 2.0 (data-model.md §2 y §4): estados y textos nuevos, sin cambiar columnas. Nada se publica tarde ni
+    # sale un DM de más: un DM hecho sin su pública queda completado; lo que esperaba una respuesta alternativa, de
+    # desborde o de error se cierra. El lote apartado como sospechoso (§44.5 a) vuelve a la cola solo si es de los
+    # últimos 7 días. Los textos que desaparecen no se borran: quedan apagados (activo = 0).
+    """
+    UPDATE comentarios SET estado = 'completado', motivo = 'sin_publica_v2' WHERE estado = 'dm_enviado';
+    UPDATE comentarios SET motivo = estado, estado = 'completado'
+      WHERE estado IN ('completado_alt', 'completado_desborde', 'completado_error');
+    UPDATE comentarios SET estado = 'pendiente', motivo = NULL, intentos = 0, listo_desde = NULL
+      WHERE estado = 'saltado' AND motivo = 'lote_sospechoso'
+        AND comentado_en >= strftime('%Y-%m-%dT%H:%M:%S', 'now', '-7 days');
+    UPDATE comentarios SET estado = 'fallido', motivo = 'migrado_v2'
+      WHERE estado IN ('pendiente', 'reintentar') AND motivo IN ('pendiente_alt', 'alt_incierta',
+        'pendiente_desborde', 'desborde_incierta', 'pendiente_error', 'error_incierta');
+    UPDATE textos SET activo = 0
+      WHERE tipo IN ('respuesta', 'respuesta_alt', 'respuesta_desborde', 'respuesta_error');
+    INSERT INTO textos (tipo, contenido)
+      SELECT 'respuesta', v.c FROM (
+        SELECT 1 AS n, '¡Te mando la info por privado, salvaje! Si no te llega, escríbeme {palabra} 👊' AS c
+        UNION ALL SELECT 2, '¡Qué onda, salvaje! Ahí te escribo por mensaje. Si no lo ves, mándame {palabra} por privado 🔥'
+        UNION ALL SELECT 3, '¡Vamos, salvaje! Te paso todo por DM. Si no te aparece, escríbeme {palabra} 👉🏼') AS v
+      WHERE EXISTS (SELECT 1 FROM textos WHERE tipo = 'respuesta') ORDER BY v.n;
+    """,
 ]
 VERSION_ESQUEMA = len(MIGRACIONES)
 

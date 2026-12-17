@@ -36,15 +36,6 @@
       <label class="casilla-riesgo"><input type="checkbox" name="entiendo_riesgo" value="1">
         <span><strong>Entiendo el riesgo.</strong> Hace falta marcarla para subir a 750 o 1000 al día.</span></label>
     </fieldset>
-    <div class="campo" id="desborde-perfil">
-      <label class="interruptor"><input type="checkbox" name="perfil_desborde" value="1" {% if cfg.perfil_desborde %}checked{% endif %}>
-        <span>Modo desborde: nunca dejar a nadie esperando<span class="ayuda">Si no hay hueco para el mensaje privado (se llegó al máximo del día o Facebook frenó al perfil), el perfil contesta en el comentario pidiendo que le escriban la palabra clave (se cambia en los ajustes de la Página), y a quien escribe le manda la información.</span></span></label>
-    </div>
-    <div class="campo">
-      <label for="tope-desborde-perfil">Máximo de respuestas de desborde al día</label>
-      <input id="tope-desborde-perfil" class="corto" type="number" min="0" max="1000" name="perfil_tope_diario_desborde" value="{{ cfg.perfil_tope_diario_desborde }}" inputmode="numeric">
-      <p class="ayuda">Entre 0 y 1000. Salen despacio, con pausas, para que Facebook no las tome por spam.</p>
-    </div>
   </section>
 
   <section class="tarjeta" id="antiguos" aria-labelledby="t-antiguos">

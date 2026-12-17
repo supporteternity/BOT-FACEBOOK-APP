@@ -78,7 +78,6 @@ def test_token_invalido_en_una_vuelta(base):
 def test_limite_meta_espera_y_vuelve_a_activo(base):
     from bot import config
 
-    config.guardar(base, "desborde", False)  # con desborde, el 613 va por el desborde (test_no_se_frena.py)
     meter_comentario(base, "c1", "Ana")
     t, falso = nuevo(base, GraphFalso().poner("dm", error(613), OK_DM))
     t.vuelta(AHORA)

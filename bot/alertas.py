@@ -488,10 +488,8 @@ def _texto_perfil(conn: sqlite3.Connection, ahora: datetime, n) -> str:
 
     p = (PERFIL.plataforma,)
     enviados = n("acciones", "hecho_en", "tipo='dm' AND resultado IN ('ok','simulado') AND plataforma=?", p)
-    publicas = n("acciones", "hecho_en", "tipo IN ('respuesta','respuesta_alt') AND resultado IN ('ok','simulado') "
+    publicas = n("acciones", "hecho_en", "tipo='respuesta' AND resultado IN ('ok','simulado') "
                  "AND plataforma=?", p)
-    desbordes = n("acciones", "hecho_en", "tipo='respuesta_desborde' AND resultado IN ('ok','simulado') "
-                  "AND plataforma=?", p)
     recibidos = n("comentarios", "recibido_en", "plataforma=?", p)
     fallidos = n("comentarios", "actualizado_en", "estado='fallido' AND plataforma=?", p)
     errores = n("eventos", "creado_en", "tipo='error' AND plataforma=?", p)
@@ -504,7 +502,6 @@ def _texto_perfil(conn: sqlite3.Connection, ahora: datetime, n) -> str:
         + ("⚠️ Estaba en MODO DE PRUEBA: no se envió nada de verdad.\n" if prueba else "")
         + f"Mensajes privados enviados: {enviados}\n"
         f"Respuestas en público: {publicas}\n"
-        f"Respuestas sin mensaje privado (desborde): {desbordes}\n"
         f"Comentarios nuevos: {recibidos}\n"
         f"Leads (dejaron su número): {leads_ayer}\n"
         f"Fallidos: {fallidos}\n"
@@ -532,9 +529,10 @@ def texto_resumen(conn: sqlite3.Connection, ahora: datetime) -> tuple[str, str]:
     pag = (PAGINA.plataforma,)
     recibidos = n("comentarios", "recibido_en", "plataforma=?", pag)
     enviados = n("acciones", "hecho_en", "tipo='dm' AND resultado IN ('ok','simulado') AND plataforma=?", pag)
-    publicas = n("acciones", "hecho_en", "tipo IN ('respuesta','respuesta_alt','respuesta_desborde','respuesta_error') "
+    publicas = n("acciones", "hecho_en", "tipo='respuesta' "
                  "AND resultado IN ('ok','simulado') AND plataforma=?", pag)
-    no_entregados = n("comentarios", "actualizado_en", "estado IN ('completado_alt','completado_error') AND plataforma=?",
+    # Plan 2.0: quien no acepta mensajes o cuyo DM falló ya tiene su respuesta pública (va primero).
+    no_entregados = n("comentarios", "actualizado_en", "motivo IN ('no_acepta_dm','dm_fallido') AND plataforma=?",
                       pag)
     fallidos = n("comentarios", "actualizado_en", "estado='fallido' AND plataforma=?", pag)
     saltados = n("comentarios", "actualizado_en", "estado='saltado' AND plataforma=?", pag)
@@ -549,7 +547,7 @@ def texto_resumen(conn: sqlite3.Connection, ahora: datetime) -> tuple[str, str]:
     if con_perfil:
         p = (PERFIL.plataforma,)
         total_dm += n("acciones", "hecho_en", "tipo='dm' AND resultado IN ('ok','simulado') AND plataforma=?", p)
-        total_publicas += n("acciones", "hecho_en", "tipo IN ('respuesta','respuesta_alt','respuesta_desborde','respuesta_error') "
+        total_publicas += n("acciones", "hecho_en", "tipo='respuesta' "
                             "AND resultado IN ('ok','simulado') AND plataforma=?", p)
         revisar_n += (n("comentarios", "actualizado_en", "estado='fallido' AND plataforma=?", p)
                       + n("eventos", "creado_en", "tipo='error' AND plataforma=?", p))

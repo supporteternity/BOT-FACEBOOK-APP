@@ -214,3 +214,13 @@ def test_el_lote_hace_la_publica_y_espera_al_dm(base, falso, canal):
     assert falso.pasos == ["responder"]
     procesar.procesar_lote(base, falso, AHORA + timedelta(seconds=5), random.Random(1), canal=canal)
     assert falso.pasos[:2] == ["responder", "dm"] and fila(base, primero)["estado"] == "completado"
+
+
+def test_pagina_me_gusta_opcional_tras_la_publica(base, falso, canal):
+    """El «me gusta» de la Página (apagado de fábrica) sigue tras la respuesta pública; en el perfil, nunca."""
+    if canal is PERFIL:
+        pytest.skip("el perfil no tiene «me gusta» (canal.me_gusta False)")
+    config.guardar(base, "me_gusta", True)
+    cid = meter(base, canal, 1)
+    uno(base, falso, cid, canal)
+    assert [m for m, _ in falso.llamadas][:2] == ["responder_comentario", "me_gusta"]

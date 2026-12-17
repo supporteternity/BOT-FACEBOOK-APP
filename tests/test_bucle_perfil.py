@@ -239,38 +239,6 @@ def test_checkpoint_corta_el_lote_y_no_pasa_al_siguiente(conn, vps, correos):
     assert agente.chats == {}
 
 
-def test_con_el_perfil_frenado_sigue_el_desborde(conn, vps, correos):
-    _, agente, reloj = vps
-    activar_post(conn)
-    agente.posts[POST] = [comentario(str(i), str(700 + i), INICIO) for i in (1, 2, 3)]
-    agente.parar_en("enviar_dm", 1, "demasiado_rapido", sin_enviar=True)
-    c = cerebro(conn, agente, reloj)
-    correr(c, agente, reloj, 30 * 60)
-    assert modo(conn) == "frenado"
-    estados = [f[0] for f in conn.execute("SELECT estado FROM comentarios ORDER BY id")]
-    assert estados.count("completado_desborde") == 3
-    assert agente.chats == {}  # ningún DM con el perfil frenado
-    assert all(len(r) == 1 for r in agente.respuestas.values())
-    # 20–40 s entre respuestas de desborde.
-    horas = [datetime.fromisoformat(f[0]) for f in conn.execute(
-        "SELECT hecho_en FROM acciones WHERE tipo = 'respuesta_desborde' AND resultado = 'ok' ORDER BY id")]
-    assert all((b - a).total_seconds() >= 20 for a, b in itertools.pairwise(horas))
-
-
-def test_si_facebook_frena_el_desborde_se_para_todo(conn, vps, correos):
-    _, agente, reloj = vps
-    activar_post(conn)
-    agente.posts[POST] = [comentario(str(i), str(700 + i), INICIO) for i in (1, 2, 3)]
-    agente.parar_en("enviar_dm", 1, "demasiado_rapido", sin_enviar=True)
-    agente.parar_en("responder", 1, "demasiado_rapido", sin_enviar=True)
-    c = cerebro(conn, agente, reloj)
-    correr(c, agente, reloj, 30 * 60)
-    assert modo(conn) == "frenado"
-    assert agente.respuestas == {} and agente.chats == {}
-    assert procesar.desborde_por_modo(conn, reloj(), PERFIL) is None
-    assert conn.execute("SELECT COUNT(*) FROM trabajos_perfil WHERE tipo = 'responder'").fetchone()[0] == 1
-
-
 def test_trabajos_de_un_proceso_anterior_se_cierran_al_arrancar(conn, vps):
     _, _, reloj = vps
     trabajos.crear(conn, "enviar_dm", {}, reloj(), trabajos.PLAZO_DM)

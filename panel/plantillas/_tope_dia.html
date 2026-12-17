@@ -1,5 +1,5 @@
-{#- «Velocidad de respuesta», como la del bot de TikTok (CONTRATOS §14 y §14.1): cada cuánto escribe, máximo al día y
-    extra (desborde). Va en Inicio de los dos canales. Resumen para todos; los botones, solo Dueño y Soporte (POST /tope,
+{#- «Velocidad de respuesta», como la del bot de TikTok (CONTRATOS §14 y §14.1): cada cuánto escribe, máximo al día
+    (Plan 2.0, P6: sin extra de desborde). Va en Inicio de los dos canales. Resumen para todos; los botones, solo Dueño y Soporte (POST /tope,
     en el canal de la vista). -#}
 {% import "_comun.html" as c with context %}
 {%- set es_perfil = canal is defined and canal == 'perfil' -%}
@@ -16,7 +16,7 @@
       {% elif cada_elegida %}<li><span>Escribe</span><strong>cada {{ cada_etiquetas[cada_elegida] }}</strong>{% if al_ritmo %}<span>a este ritmo, como mucho {{ mil.format(al_ritmo).replace(',', '.') }} al día</span>{% endif %}</li>
       {% else %}<li><span>Escribe</span><strong>en cuanto comentan</strong><span>hasta llegar al máximo</span></li>{% endif %}
       <li><span>Últimas 24 h</span><strong>{{ mil.format(dms_24h).replace(',', '.') }} de {{ mil.format(tope_diario_dm).replace(',', '.') }}</strong></li>
-      <li><span>Máximo al día</span><strong>{{ mil.format(tope_elegido).replace(',', '.') }}{% if extra_elegido %} + {{ mil.format(extra_elegido).replace(',', '.') }} extra{% endif %}</strong>{% if es_perfil and tope_diario_dm < tope_elegido %}<span>hoy {{ mil.format(tope_diario_dm).replace(',', '.') }} por el calentamiento</span>{% elif es_perfil and al_ritmo and al_ritmo < tope_elegido %}<span>a este ritmo, unos {{ mil.format(al_ritmo).replace(',', '.') }}</span>{% endif %}</li>
+      <li><span>Máximo al día</span><strong>{{ mil.format(tope_elegido).replace(',', '.') }}</strong>{% if es_perfil and tope_diario_dm < tope_elegido %}<span>hoy {{ mil.format(tope_diario_dm).replace(',', '.') }} por el calentamiento</span>{% elif es_perfil and al_ritmo and al_ritmo < tope_elegido %}<span>a este ritmo, unos {{ mil.format(al_ritmo).replace(',', '.') }}</span>{% endif %}</li>
     </ul>
   </div>
   {% if aviso_tope == 'ok' %}<p class="texto-ok" role="status">{{ c.icono('check') }}<span>Guardado. El bot lo usa desde el próximo mensaje.</span></p>{% endif %}
@@ -39,23 +39,12 @@
       </fieldset>
       <fieldset class="ritmo-grupo">
         <legend><span class="ritmo-num">2</span>Máximo de mensajes al día</legend>
-        <p class="ayuda">Quien no entra hoy espera a mañana, en su sitio, o recibe la respuesta pública del extra.</p>
+        <p class="ayuda">Quien no entra hoy espera a mañana, en su sitio.</p>
         {% for t in topes_dia %}
         <label class="velocidad{% if t > tope_recomendado %} velocidad-riesgo{% elif t == tope_recomendado %} velocidad-recomendada{% endif %}">
           <input type="radio" name="tope" value="{{ t }}" {% if t == tope_elegido %}checked{% endif %}>
           <span class="velocidad-cada">{{ mil.format(t).replace(',', '.') }} al día</span>
           {% if t == tope_recomendado %}<span class="velocidad-nota">Recomendado</span>{% elif t > tope_recomendado %}<span class="velocidad-nota">Riesgo alto</span>{% endif %}
-        </label>
-        {% endfor %}
-      </fieldset>
-      <fieldset class="ritmo-grupo">
-        <legend><span class="ritmo-num">3</span>Extra cuando se llena el máximo</legend>
-        <p class="ayuda">Sin hueco para el mensaje privado, el bot responde en el comentario pidiendo que le escriban por Messenger; a quien escribe le manda la información. Tiene su propio cupo al día.</p>
-        {% for t in extras %}
-        <label class="velocidad{% if t > extra_recomendado %} velocidad-riesgo{% elif t == extra_recomendado %} velocidad-recomendada{% endif %}">
-          <input type="radio" name="extra" value="{{ t }}" {% if t == extra_elegido %}checked{% endif %}>
-          <span class="velocidad-cada">{{ 'Apagado' if t == 0 else '+' ~ mil.format(t).replace(',', '.') ~ ' al día' }}</span>
-          {% if t == extra_recomendado %}<span class="velocidad-nota">Recomendado</span>{% elif t > extra_recomendado %}<span class="velocidad-nota">Riesgo alto</span>{% endif %}
         </label>
         {% endfor %}
       </fieldset>
@@ -68,7 +57,7 @@
       </div>
     </div>
     <div class="ritmo-pie">
-      <p class="tenue pequena">{{ c.icono('info') }}<span>Recomendado: <strong>{{ ('cada ' ~ cada_etiquetas[cada_recomendada]) if cada_recomendada else 'en cuanto comentan' }}</strong>, <strong>{{ mil.format(tope_recomendado).replace(',', '.') }} al día</strong> y <strong>+{{ mil.format(extra_recomendado).replace(',', '.') }}</strong> de extra, con 3 o más versiones del mensaje en Textos.</span></p>
+      <p class="tenue pequena">{{ c.icono('info') }}<span>Recomendado: <strong>{{ ('cada ' ~ cada_etiquetas[cada_recomendada]) if cada_recomendada else 'en cuanto comentan' }}</strong>, <strong>{{ mil.format(tope_recomendado).replace(',', '.') }} al día</strong>, con 3 o más versiones del mensaje en Textos.</span></p>
       <button data-ocupado="Guardando…">{{ c.icono('check') }}<span>Guardar</span></button>
     </div>
   </form>

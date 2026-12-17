@@ -19,16 +19,15 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from bot import config
 from bot.conversacion import extraer_telefono
 
-# Privados (Messenger) y públicos (comentarios). El orden es el del panel.
-TIPOS = ("dm", "respuesta", "respuesta_alt", "respuesta_desborde", "respuesta_error", "confirmar_numero")
-PUBLICOS = ("respuesta", "respuesta_alt", "respuesta_desborde", "respuesta_error")
+# Privados (Messenger) y públicos (comentarios). El orden es el del panel. Plan 2.0 (R6): sin `respuesta_alt`,
+# `respuesta_desborde` ni `respuesta_error` (las filas viejas quedan apagadas, migración v5).
+TIPOS = ("dm", "respuesta", "confirmar_numero")
+PUBLICOS = ("respuesta",)
 PRIVADOS = ("dm", "confirmar_numero")
 # Respuestas dentro de la conversación de Messenger: cuentan como acción «chat».
 DE_CONVERSACION = ("confirmar_numero",)
 # Tipo de texto → tipo de acción en la tabla `acciones`.
-ACCION_DE_TIPO = {"dm": "dm", "respuesta": "respuesta", "respuesta_alt": "respuesta_alt",
-                  "respuesta_desborde": "respuesta_desborde", "respuesta_error": "respuesta_error",
-                  "confirmar_numero": "chat"}
+ACCION_DE_TIPO = {"dm": "dm", "respuesta": "respuesta", "confirmar_numero": "chat"}
 
 LANDING_DE_FABRICA = "https://academiasalvaje.com/vendedorsalvaje"
 UTM_SOURCE = "facebook"
@@ -41,33 +40,12 @@ TEXTOS_DE_FABRICA: dict[str, tuple[str, ...]] = {
         ("{nombre}, gracias por comentar 🔥 Esta es la información que pediste: {landing} — Si quieres saber más, "
          "contéstame por aquí."),
     ),
+    # Plan 2.0 (§4.5, aprobadas por Cristian el 17/12): sale ANTES del DM, así que vale llegue o no el mensaje.
+    # Las mismas que inserta la migración v5 (db.py). Con @mención (D7), «@nombre » delante.
     "respuesta": (
-        ("¡Listo {nombre}! Te lo mandé por mensaje privado 📩 Revisa tus mensajes (y la carpeta «Solicitudes de "
-         "mensajes»)."),
-        "¡Hecho {nombre}! Ya tienes la información en tus mensajes 📩 Si no la ves, mira en «Solicitudes de mensajes».",
-        "{nombre}, te escribí por Messenger 📩 Revisa tus mensajes y también «Solicitudes de mensajes».",
-    ),
-    "respuesta_alt": (
-        "{nombre}, no pudimos enviarte el mensaje privado 🙏 Escríbenos por Messenger y te pasamos la información.",
-        "{nombre}, Facebook no nos dejó escribirte por privado 🙏 Mándanos un mensaje y te damos toda la información.",
-        "{nombre}, no logramos mandarte el mensaje 🙏 Escríbenos por Messenger y te respondemos con la información.",
-    ),
-    # Modo desborde: no había hueco para el mensaje privado. Pide escribir la palabra clave por Messenger (el bot
-    # contesta con la información). Nunca dice «revisa tus mensajes» ni lleva enlace: Facebook esconde los comentarios
-    # con enlaces.
-    "respuesta_desborde": (
-        ("¡Hola {nombre}! 🙌 Nos está escribiendo muchísima gente. Mándanos «{palabra}» por Messenger y te pasamos "
-         "toda la información al momento."),
-        "{nombre}, ¡gracias por comentar! 🔥 Escríbenos «{palabra}» por Messenger y te mandamos todo enseguida.",
-        ("¡Qué tal {nombre}! 📩 Para darte la información, mándanos «{palabra}» por mensaje privado y te respondemos "
-         "al momento."),
-    ),
-    # El mensaje privado no se pudo enviar (error de Meta o Meta sin responder; CONTRATOS §12). Mismas reglas.
-    "respuesta_error": (
-        "{nombre}, ¡gracias por comentar! 🙏 Escríbenos «{palabra}» por Messenger y te pasamos toda la información.",
-        ("¡Hola {nombre}! 🙌 Para mandarte la información, escríbenos «{palabra}» por mensaje privado y te "
-         "respondemos enseguida."),
-        "¡Qué tal {nombre}! 📩 Mándanos «{palabra}» por Messenger y te damos todos los detalles al momento.",
+        "¡Te mando la info por privado, salvaje! Si no te llega, escríbeme {palabra} 👊",
+        "¡Qué onda, salvaje! Ahí te escribo por mensaje. Si no lo ves, mándame {palabra} por privado 🔥",
+        "¡Vamos, salvaje! Te paso todo por DM. Si no te aparece, escríbeme {palabra} 👉🏼",
     ),
     "confirmar_numero": (
         "Ya tenemos tu número salvaje, en un minuto mi equipo se comunica por WhatsApp.",
@@ -79,15 +57,8 @@ TEXTOS_DE_FABRICA: dict[str, tuple[str, ...]] = {
 
 # Textos de fábrica que ya no se usan: si siguen tal cual en la base, `sembrar` los cambia por los nuevos (nunca toca
 # lo que escribió el cliente). «INFO» fijo pasó a ser {palabra} (CONTRATOS §12.1).
-TEXTOS_DE_FABRICA_VIEJOS: dict[str, tuple[str, ...]] = {
-    "respuesta_desborde": (
-        ("¡Hola {nombre}! 🙌 Nos está escribiendo muchísima gente. Mándanos «INFO» por Messenger y te pasamos toda "
-         "la información al momento."),
-        "{nombre}, ¡gracias por comentar! 🔥 Escríbenos «INFO» por Messenger y te mandamos todo enseguida.",
-        "¡Qué tal {nombre}! 📩 Para darte la información, mándanos «INFO» por mensaje privado y te respondemos al momento.",
-    ),
-}
-PALABRA_DE_FABRICA = "ACADEMIA"
+TEXTOS_DE_FABRICA_VIEJOS: dict[str, tuple[str, ...]] = {}  # Plan 2.0: los de desborde ya no existen (migración v5)
+PALABRA_DE_FABRICA = "Salvaje"  # Plan 2.0 (§4.5)
 
 
 class SinTextos(RuntimeError):

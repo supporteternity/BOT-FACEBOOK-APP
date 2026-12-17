@@ -177,18 +177,6 @@ def test_8_comentarios_durante_6_horas_todos_reciben_dm_y_el_bot_no_se_para(conn
     assert not sin_trabajar(conn, reloj())  # la alarma del panel no salta
 
 
-def test_9_si_no_se_le_puede_escribir_contesta_en_publico_y_sigue_con_los_demas(conn, bot):
-    agente, reloj = bot
-    reel(agente, "900")
-    agente.cerrados.add("701")  # Messenger no le deja escribir a esta persona
-    agente.posts["900"] = [comentario("1", "701", INICIO + timedelta(seconds=10)),
-                           comentario("2", "702", INICIO + timedelta(seconds=20))]
-    c = cerebro(conn, agente, reloj)
-    correr(c, agente, reloj, 15 * 60)
-    assert estado(conn, "900", "1") == "completado_alt"  # respuesta pública alternativa
-    assert estado(conn, "900", "2") == "completado" and dms_a(agente, "702") == 1
-
-
 def test_10_si_la_computadora_se_apaga_un_rato_los_comentarios_esperan_y_salen_al_volver(conn, bot):
     agente, reloj = bot
     reel(agente, "900")

@@ -4,10 +4,7 @@
 {% block contenido %}
 {%- set INFO = {
   'dm':            ('enviar',  'verde', 'Lo que recibe por Messenger cada persona que comenta. Debe llevar {landing}. No uses acortadores de enlaces: Meta los marca rápido.'),
-  'respuesta':     ('publico', 'azul',  'Respuesta en el comentario cuando el mensaje privado llegó.'),
-  'respuesta_alt': ('publico', 'ambar', 'Respuesta en el comentario cuando el mensaje privado no se pudo entregar. Nunca dice «revisa tus mensajes».'),
-  'respuesta_desborde': ('publico', 'azul', 'Respuesta en el comentario cuando no hay hueco para el mensaje privado (tope del día, límite de Meta o Meta caído). Pide escribir la palabra clave ({palabra}) por Messenger: a quien escribe, el bot le manda la información. Nunca dice «revisa tus mensajes» y mejor sin enlaces: Facebook esconde los comentarios con enlaces.'),
-  'respuesta_error': ('publico', 'ambar', 'Respuesta en el comentario cuando el mensaje privado no pudo salir (un error raro de Meta, o Meta no respondió tras 3 intentos). Pide escribir la palabra clave ({palabra}) por Messenger: a quien escribe, el bot le manda la información. Nunca dice «revisa tus mensajes».'),
+  'respuesta':     ('publico', 'azul',  'Respuesta en el comentario, antes del mensaje privado (el bot elige una de las versiones activas). Debe haber al menos una.'),
   'confirmar_numero': ('leads', 'verde', 'Mensaje privado en cuanto la persona deja su número. Después la atiende tu equipo.'),
 } -%}
 <div class="encabezado">
@@ -55,7 +52,7 @@
   {% elif not g.activos %}
   <p class="aviso aviso-ambar grupo-aviso">{{ c.icono('info') }}<span>Sin ninguna versión activa: el bot no mandará este mensaje.</span></p>
   {% endif %}
-  {% if g.activos and g.activos < 3 and tipo in ('dm', 'respuesta', 'respuesta_alt') %}
+  {% if g.activos and g.activos < 3 and tipo in ('dm', 'respuesta') %}
   <p class="aviso aviso-ambar grupo-aviso">{{ c.icono('info') }}<span>Recomendado: 3 o más versiones activas. Enviar siempre el mismo texto es lo que Meta detecta antes como spam; el bot va alternando entre ellas.</span></p>
   {% endif %}
 

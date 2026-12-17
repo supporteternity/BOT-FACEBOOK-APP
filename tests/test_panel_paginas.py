@@ -132,7 +132,7 @@ def test_inicio_estado_cola_dms_y_fallidos_de_hoy(clientes, conn):
     config.guardar(conn, "tope_diario_dm", 40)
     meter_comentario(conn, "p1", "ana")
     meter_comentario(conn, "r1", "bea", estado="reintentar")
-    meter_comentario(conn, "d1", "cris", estado="dm_enviado")
+    meter_comentario(conn, "d1", "cris", estado="publica_enviada")
     meter_comentario(conn, "f1", "dani", estado="fallido")
     with conn:
         conn.execute("UPDATE comentarios SET actualizado_en = ? WHERE id = 'f1'", (iso(ahora),))
@@ -144,7 +144,7 @@ def test_inicio_estado_cola_dms_y_fallidos_de_hoy(clientes, conn):
     assert 'data-cifra="enviados">1<' in html
     assert 'data-cifra="fallidos_hoy">1<' in html and 'href="/registro?estado=fallido"' in html
     assert 'data-cifra="pendiente">1<' in html and 'data-cifra="reintentar">1<' in html
-    assert 'data-cifra="dm_enviado">1<' in html
+    assert 'data-cifra="publica_enviada">1<' in html
     assert "Último aviso de Meta" in html and "un comentario" in html and "Hace 3 min" in html
     assert "Todavía sin comprobar" in html
 
@@ -184,7 +184,7 @@ def test_inicio_paso_quitar_modo_de_prueba(clientes, conn):
     config.guardar(conn, "landing", "")
     html = clientes["dueno"].get("/").text
     assert "Quitar el modo de prueba" in html and "cuando las pruebas salgan bien" in html
-    assert "de 7 pasos necesarios hechos" in html  # sigue siendo opcional: no cuenta como necesario
+    assert "de 5 pasos necesarios hechos" in html  # sigue siendo opcional: no cuenta como necesario
     # el equipo ve los pasos, pero sin botones a páginas que no puede abrir
     html = clientes["equipo"].get("/").text
     assert "Conecta la Página de Facebook" in html and 'href="/conexion"' not in html
@@ -429,25 +429,26 @@ def test_reintentar_que_no_se_puede(clientes, conn, monkeypatch):
 
 
 def test_reintentar_de_verdad_con_el_nucleo(clientes, conn):
-    """Con procesar.reintentar del núcleo: sin DM previo vuelve a «pendiente»; con DM, solo la pública."""
+    """Con procesar.reintentar del núcleo (Plan 2.0): sin pública vuelve a «pendiente»; con el DM ya dado no se
+    reintenta (nunca un segundo DM)."""
     meter_comentario(conn, "f1", "luis", estado="fallido")
     meter_comentario(conn, "f2", "marta", estado="fallido", post=f"{PAGINA}_2")
     with conn:
         conn.execute("UPDATE comentarios SET dm_en = ? WHERE id = 'f2'", (iso(datetime.now(UTC)),))
-    assert "Reintentar la respuesta pública" in clientes["dueno"].get("/registro?estado=fallido").text
+    assert "Ya tiene su mensaje privado" in clientes["dueno"].get("/registro?estado=fallido").text
     clientes["dueno"].post("/registro/f1/reintentar")
     clientes["dueno"].post("/registro/f2/reintentar")
     estados = dict(conn.execute("SELECT id, estado FROM comentarios WHERE id IN ('f1', 'f2')").fetchall())
-    assert estados == {"f1": "pendiente", "f2": "dm_enviado"}
+    assert estados == {"f1": "pendiente", "f2": "fallido"}
 
 
 def test_registro_filtros_con_todos_los_estados_en_espanol(clientes, conn):
     html = clientes["dueno"].get("/registro").text
-    for nombre in ("En cola", "Error: se reintentará", "Mensaje enviado: falta responder en público", "Hecho",
-                   "Hecho: no se le pudo escribir, se le contestó en público", "Saltado",
+    for nombre in ("En cola", "Error: se reintentará", "Respondido en público: falta el mensaje privado", "Hecho",
+                   "Saltado",
                    "Modo de prueba: no se envió", "Fallido: revisar"):
         assert nombre in html, nombre
-    for estado in ("pendiente", "reintentar", "dm_enviado", "completado", "completado_alt", "saltado", "simulado",
+    for estado in ("pendiente", "reintentar", "publica_enviada", "completado", "saltado", "simulado",
                    "fallido"):
         assert f'href="/registro?estado={estado}"' in html
 
@@ -473,13 +474,13 @@ def test_registro_busqueda_y_motivos(clientes, conn):
 
 def test_publicaciones_cuentas_e_interruptor(clientes, conn):
     meter_comentario(conn, "a", "ana", estado="completado")
-    meter_comentario(conn, "b", "bea", estado="completado_alt")
+    meter_comentario(conn, "b", "bea", estado="completado")
     meter_comentario(conn, "c", "cris", estado="fallido")
     meter_comentario(conn, "d", "dani", estado="pendiente")
     with conn:
         conn.execute("UPDATE publicaciones SET enlace = 'https://www.facebook.com/reel/42', tipo = 'reel'")
     html = clientes["equipo"].get("/publicaciones").text
-    assert "<strong>4</strong>" in html and "1 hecho" in html and "1 sin privado" in html and "1 fallido" in html
+    assert "<strong>4</strong>" in html and "2 hechos" in html and "sin privado" not in html and "1 fallido" in html
     assert "1 en curso" in html and "https://www.facebook.com/reel/42" in html and "Reel …" in html
     r = clientes["equipo"].post(f"/publicaciones/{PAGINA}_1/activa", data={"activa": "0"}, follow_redirects=False)
     assert r.status_code == 303

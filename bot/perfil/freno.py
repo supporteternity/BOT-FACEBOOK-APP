@@ -14,9 +14,7 @@ Recibe las `ParadaCanal` que devuelve el agente y decide el modo de la fila 2 de
 | `verificacion`, `captcha`, `desconocido` | `parado_revision` (se prueba otra vez solo cada 15 min) | solo o una persona |
 | `contenido`, `suspendida` (§15, punto 9) | `parado_revision` sin reintento solo | una persona («Reanudar» / «Ya entré») |
 
-Cada parada manda un correo. El freno de la Página no se toca. Si la parada vino de una respuesta de desborde, el
-evento `perfil_frenado` empieza por «respuesta de desborde»: `procesar.desborde_por_modo` tampoco sigue con el
-desborde hasta que pase la espera.
+Cada parada manda un correo. El freno de la Página no se toca.
 """
 
 from __future__ import annotations
@@ -29,7 +27,6 @@ from datetime import datetime, timedelta
 from bot import alertas, db, redaccion
 from bot.canal import PERFIL, ParadaCanal
 from bot.freno import Alerta, Freno
-from bot.procesar import QUE_DESBORDE
 from bot.ritmo import _fecha, iso
 
 log = logging.getLogger("bot.perfil.freno")
@@ -88,13 +85,13 @@ def _alertar_parada(conn: sqlite3.Connection, alerta: Alerta, ahora: datetime) -
 
 
 def aplicar(conn: sqlite3.Connection, p: ParadaCanal, ahora: datetime, que: str = "",
-            desborde: bool = False, trabajo_id: int | None = None) -> str:
+            trabajo_id: int | None = None) -> str:
     """Para el perfil según la clase de la parada. Devuelve el modo en que queda."""
     clase = p.clase_parada
     reprobar = ahora + REPROBAR
     solo = " El bot lo vuelve a intentar solo cada 15 minutos y sigue en cuanto Facebook lo deje."
     freno = Freno(conn, PERFIL)
-    detalle = f"{QUE_DESBORDE + ': ' if desborde else ''}{que + ': ' if que else ''}{clase}: {p.mensaje}"[:500]
+    detalle = f"{que + ': ' if que else ''}{clase}: {p.mensaje}"[:500]
     captura = _captura(conn, trabajo_id)
     if clase == "sesion_cerrada":
         freno.poner("sesion_cerrada", ahora, "Facebook cerró la sesión del perfil (se prueba otra vez cada 15 min)",
@@ -121,8 +118,8 @@ def aplicar(conn: sqlite3.Connection, p: ParadaCanal, ahora: datetime, que: str 
         alertar(conn, Alerta("frenado", redaccion.asunto(redaccion.SOLO_AVISO,
                                                           f"Facebook frenó al perfil: pausa de {horas} h"),
                               f"Facebook pidió al perfil que vaya más despacio. El perfil no manda mensajes "
-                              f"privados durante {horas} h y después sigue solo. Mientras tanto responde en público "
-                              "con el texto de desborde (si Facebook frena también eso, espera). La Página sigue."
+                              f"privados ni responde comentarios durante {horas} h y después sigue solo. La Página "
+                              "sigue."
                               + consejo + redaccion.tecnico(detalle), captura), ahora)
         return PERFIL.modo_freno
     explicacion = EXPLICACION.get(clase, EXPLICACION["desconocido"])

@@ -60,11 +60,12 @@ def test_mensaje_con_telefono_lead_email_y_confirmacion(base, smtp):
     assert ("chat", "ok") in [tuple(f) for f in base.execute("SELECT tipo, resultado FROM acciones")]
 
 
-def test_mensaje_sin_telefono_no_hace_nada(base, smtp):
+def test_mensaje_sin_telefono_no_es_lead_pero_recibe_la_info(base, smtp):
+    """Plan 2.0 (P4, P1): en la Página, cualquier mensaje recibe la información una vez, como en el perfil."""
     llega(base, "¿cuánto cuesta?")
     falso = GraphFalso()
-    assert procesar.procesar_mensajes(base, falso.graph(), AHORA) == 1
-    assert falso.llamadas == [] and smtp.mensajes == []
+    procesar.procesar_mensajes(base, falso.graph(), AHORA)
+    assert len(falso.de("mensaje")) == 1 and smtp.mensajes == []
     assert base.execute("SELECT COUNT(*) FROM leads").fetchone()[0] == 0
     assert base.execute("SELECT procesado FROM mensajes").fetchone()[0] == 1
 
@@ -255,7 +256,7 @@ def test_sin_telefono_no_se_pregunta_el_nombre(base):
     llega(base, "hola")
     falso = GraphFalso()
     procesar.procesar_mensajes(base, falso.graph(), AHORA)
-    assert falso.llamadas == []
+    assert falso.de("perfil") == []  # Plan 2.0 (P4): sí recibe la información, pero no se busca su nombre
 
 
 def test_correo_caido_el_lead_se_guarda_y_se_reintenta(conn, monkeypatch):

@@ -191,11 +191,12 @@ def test_resumen_diario_a_las_9_de_utah_una_vez(conn, correo):
     # AHORA = 18:00 UTC = 11:00 en Utah (MST, UTC-7) → ya pasó la hora del resumen
     ayer = AHORA - timedelta(days=1)
     with conn:
-        conn.execute("INSERT INTO acciones (tipo, resultado, hecho_en) VALUES ('dm','ok',?), ('dm','error',?), ('respuesta_alt','ok',?)",
+        conn.execute("INSERT INTO acciones (tipo, resultado, hecho_en) VALUES ('dm','ok',?), ('dm','error',?), ('respuesta','ok',?)",
                      (iso(ayer), iso(ayer), iso(ayer)))
     meter_comentario(conn, "c1", "ana", hace_min=60 * 24)
     with conn:
-        conn.execute("UPDATE comentarios SET estado = 'completado_alt', actualizado_en = ?", (iso(ayer),))
+        conn.execute("UPDATE comentarios SET estado = 'completado', motivo = 'no_acepta_dm', actualizado_en = ?",
+                     (iso(ayer),))  # Plan 2.0: sin completado_alt
     assert alertas.revisar_resumen(conn, AHORA)
     assert not alertas.revisar_resumen(conn, AHORA + timedelta(hours=1))
     cuerpo = correo[0].get_body().get_content()

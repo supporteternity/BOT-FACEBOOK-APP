@@ -61,11 +61,13 @@
       <td role="cell" class="col-detalle" data-titulo="Detalle">{% if f.motivo %}{{ c.MOTIVOS.get(f.motivo, f.motivo) }}{% endif %}{% if f.ultimo_error %} {{ f.ultimo_error }}{% endif %}{% if f.codigo_error %} <span class="tenue pequena">(código {{ f.codigo_error }})</span>{% endif %}
         {%- if f.enlace %} <a class="pequena" href="{{ f.enlace }}" target="_blank" rel="noopener noreferrer">Ver publicación</a>{% endif %}
         {%- if f.user_id %}<br><span class="tenue pequena">id de Facebook: <code class="id-facebook">{{ f.user_id }}</code></span>{% endif %}</td>
-      <td role="cell" class="col-accion" data-titulo="">{% if f.estado == 'fallido' and f.plataforma == 'facebook_perfil' and not f.dm_en and f.motivo == 'dm_incierto' %}
+      <td role="cell" class="col-accion" data-titulo="">{% if f.estado == 'fallido' and f.dm_en %}
+        <p class="pequena tenue">Ya tiene su mensaje privado.</p>
+      {%- elif f.estado == 'fallido' and f.motivo == 'dm_incierto' %}
         <p class="pequena tenue">No se sabe si llegó: míralo en el chat.</p>
       {%- elif f.estado == 'fallido' %}
         <form method="post" action="/registro/{{ f.id | urlencode }}/reintentar">
-          <button class="secundario" data-ocupado="Reintentando…" aria-label="Reintentar el comentario de {{ f.nombre or 'esta persona' }}">{{ c.icono('play') }}<span>{{ 'Reintentar la respuesta pública' if f.dm_en else 'Reintentar' }}</span></button>
+          <button class="secundario" data-ocupado="Reintentando…" aria-label="Reintentar el comentario de {{ f.nombre or 'esta persona' }}">{{ c.icono('play') }}<span>Reintentar</span></button>
         </form>
       {%- elif f.estado == 'saltado' and f.motivo == 'lote_sospechoso' %}
         <form method="post" action="/registro/{{ f.id | urlencode }}/reintentar">

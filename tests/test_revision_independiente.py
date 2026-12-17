@@ -116,8 +116,7 @@ def test_prueba_reintentar_con_otro_dm_ya_entregado_no_manda_otro(base, falso):
     config.guardar(base, "modo_prueba", True)
     uno(base, falso, "c1")
     config.guardar(base, "modo_prueba", False)
-    assert procesar.reintentar(base, "c1", AHORA)
-    assert uno(base, falso, "c1") == "fallido"
+    assert not procesar.reintentar(base, "c1", AHORA)  # Plan 2.0 (I1): un DM en el aire no se reintenta
     assert falso.llamadas == [] and fila(base, "c1")["motivo"] == procesar.DM_INCIERTO
 
 
@@ -248,29 +247,6 @@ def test_flujo_cursor_repetido_seis_vueltas_nunca_publica(base, falso):
     assert falso.de("respuesta") == [] and falso.de("dm") == []
 
 
-def test_flujo_alt_incierta_con_respuesta_en_pagina_2(base, falso):
-    meter_comentario(base, "c1", "Ana", estado="reintentar")
-    poner(base, "c1", motivo=procesar.ALT_INCIERTA)
-    falso.poner("comprobar", pagina(["u"], after="k1"), pagina([PAGINA], next_=False))
-    assert uno(base, falso, "c1") == "completado_alt"
-    assert falso.de("respuesta") == [] and falso.de("dm") == []
-
-
-def test_flujo_alt_incierta_agota_intentos_y_reintentar_del_panel_vuelve_a_comprobar(base, falso):
-    meter_comentario(base, "c1", "Ana", estado="reintentar")
-    poner(base, "c1", motivo=procesar.ALT_INCIERTA)
-    falso.poner("comprobar", pagina(["u"], after="mismo"))
-    ahora = AHORA
-    for _ in range(8):
-        uno(base, falso, "c1", ahora)
-        ahora += timedelta(minutes=31)
-    assert fila(base, "c1")["estado"] == "fallido" and fila(base, "c1")["motivo"] == procesar.ALT_INCIERTA
-    assert procesar.reintentar(base, "c1", ahora)
-    falso.poner("comprobar", pagina([PAGINA], next_=False))
-    assert uno(base, falso, "c1", ahora) == "completado_alt"
-    assert falso.de("respuesta") == [] and falso.de("dm") == []
-
-
 def test_flujo_publica_normal_no_pagina(base, falso):
     """Regresión: sin marca de incierta no se comprueba nada y se publica una sola vez."""
     meter_comentario(base, "c1", "Ana", estado="dm_enviado")
@@ -316,21 +292,6 @@ def test_borrado_entre_leer_y_reclamar_el_dm(base, falso, monkeypatch):
     monkeypatch.setattr(procesar.textos, "preparar", preparar)
     assert uno(base, falso, "c1") == "saltado"
     assert falso.llamadas == []
-
-
-def test_borrado_entre_los_dos_reclamos_de_la_alternativa(base, falso, monkeypatch):
-    meter_comentario(base, "c1", "Ana", estado="reintentar")
-    poner(base, "c1", motivo=procesar.PENDIENTE_ALT)
-    original = textos.preparar
-
-    def preparar(conn, tipo, *a, **k):
-        if tipo == "respuesta_alt":
-            webhook.guardar(conn, [], [], AHORA, borrados=["c1"])
-        return original(conn, tipo, *a, **k)
-
-    monkeypatch.setattr(procesar.textos, "preparar", preparar)
-    assert uno(base, falso, "c1") == "saltado"
-    assert falso.de("respuesta") == []
 
 
 # ================================================================ D. base bloqueada con mensajes (leads)

@@ -30,8 +30,8 @@ def test_la_migracion_crea_las_tablas_del_contrato(conn):
             "estado_bot", "mensajes", "leads", "usuarios", "auditoria", "telemetria"} <= tablas
     assert not {"reels", "seguidores", "conversaciones", "envios"} & tablas
     # v2 (canal «perfil», fase P1): ver tests/test_db_v2.py. v3: `publicaciones.vista_en` (CONTRATOS §42).
-    # v4 (Plan 2.0, data-model.md §3): el índice «un DM por persona y publicación» mira `dm_en`.
-    assert db.VERSION_ESQUEMA == 4 and conn.execute("PRAGMA user_version").fetchone()[0] == 4
+    # v4 (Plan 2.0, data-model.md §3): el índice «un DM por persona y publicación» mira `dm_en`. v5: datos y textos.
+    assert db.VERSION_ESQUEMA == 5 and conn.execute("PRAGMA user_version").fetchone()[0] == 5
 
     assert _columnas(conn, "publicaciones") == {"id", "tipo", "enlace", "primera_vez", "activa", "plataforma",
                                                 "vista_en"}

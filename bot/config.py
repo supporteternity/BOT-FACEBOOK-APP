@@ -31,14 +31,11 @@ DEFAULTS: dict[str, Any] = {
     # Topes y pausas (CONTRATOS §5). Meta no publica un límite de DMs: el tope diario y la escalera de pausas
     # (reglas.PAUSAS_LIMITE) lo mitigan.
     "tope_diario_dm": 1000,  # máximo de mensajes privados al día
-    # Modo desborde (decisión del usuario, 1 dic): sin hueco para el DM (tope, límite de Meta o Meta caído), respuesta
-    # pública que pide escribir por Messenger; a quien escribe se le manda la información.
-    "desborde": True,
-    "tope_diario_desborde": 1000,  # máximo de respuestas de desborde al día
-    "cada_dm": 0,  # segundos entre DM y DM de la Página; 0 = en cuanto comentan (CONTRATOS §14.1)
+    # Plan 2.0 (P6): sin modo desborde. P1: la Página va al mismo ritmo que el perfil (antes 0, en cuanto comentan).
+    "cada_dm": 60,  # segundos entre un comentario y el siguiente de la Página (CONTRATOS §14.1)
     # «Que el bot no se frene» (CONTRATOS §12, 1 dic). Palabra(s) que la persona escribe por Messenger para recibir la
     # información (sin distinguir mayúsculas ni acentos); la primera va en los textos con {palabra}.
-    "palabras_clave": ["ACADEMIA"],
+    "palabras_clave": ["Salvaje"],  # Plan 2.0 (§4.5): antes «ACADEMIA»; no se cambia donde ya hay otra
     "descanso": "02:00-06:00",  # descanso de noche de la Página, en la zona `perfil_zona`; "" = sin descanso
     "me_gusta": False,  # «me gusta» al comentario además del DM y la respuesta
     "responder_respuestas": False,  # atender también las respuestas a otros comentarios (no solo los de primer nivel)
@@ -65,8 +62,6 @@ DEFAULTS: dict[str, Any] = {
     # `canal.CLAVES_DE_CANAL` llevan el prefijo `perfil_`; los demás (landing, utm, textos…) son compartidos.
     "perfil_cuenta_id": "",  # número de la cuenta del perfil (lo pone el VPS al ver la sesión)
     "perfil_tope_diario_dm": 1000,  # Plan 2.0 (P2), antes 500. Botones de TOPES_DIA; calentamiento en `ritmo.tope_dm`
-    "perfil_desborde": True,
-    "perfil_tope_diario_desborde": 300,
     "perfil_cada_dm": 60,  # «Cada cuánto escribe» (CADAS; CONTRATOS §14.1). Plan 2.0 (D2): 60 ±15 s; antes 150
     "perfil_modo_prueba": True,
     "perfil_usuarios_prueba": [],  # números o alias de Facebook (con o sin «perfil:»)
@@ -242,9 +237,7 @@ def _zona_valida(valor: str) -> bool:
 # guardaba y el bot dejaba de atender (fecha fuera de rango en cada vuelta). Mínimo y máximo razonables:
 RANGOS: dict[str, tuple[int, int]] = {
     "tope_diario_dm": (0, 5000),          # 0 = no se manda ningún mensaje privado
-    "tope_diario_desborde": (0, 5000),    # 0 = ninguna respuesta de desborde
     "cola_alerta": (1, 1_000_000),
-    "perfil_tope_diario_desborde": (0, 1000),
     "perfil_dias_publicaciones": (1, 30),
     "perfil_antiguos_dia": (1, 200),
 }
@@ -259,12 +252,6 @@ TOPES_DIA: dict[str, tuple[tuple[int, ...], int]] = {
 CADAS: dict[str, tuple[tuple[int, ...], int, tuple[int, ...]]] = {
     "perfil_cada_dm": ((450, 240, 150, 90, 60, 40), 150, (40,)),  # Plan 2.0 (D2): 60 ya no va en rojo
     "cada_dm": ((0, 30, 60, 150, 240), 0, ()),
-}
-# Extra cuando se llena el máximo (el desborde): clave del tope → (opciones, recomendada). 0 = apagado. Las de más
-# de la recomendada, en rojo.
-EXTRAS: dict[str, tuple[tuple[int, ...], int]] = {
-    "perfil_tope_diario_desborde": ((0, 100, 300, 500), 300),
-    "tope_diario_desborde": ((0, 250, 500, 1000, 1500), 1000),
 }
 # Ajustes que solo admiten unos valores (los botones del panel).
 OPCIONES: dict[str, tuple] = {

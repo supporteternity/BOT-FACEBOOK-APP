@@ -186,7 +186,7 @@ def test_resumen_con_perfil_lleva_su_seccion_sin_datos_personales(conn):
     with conn:
         conn.execute("INSERT INTO acciones (tipo, resultado, hecho_en, plataforma) VALUES "
                      "('dm','ok',?,'facebook_perfil'), ('dm','ok',?,'facebook_perfil'), "
-                     "('respuesta_desborde','ok',?,'facebook_perfil')", (ayer, ayer, ayer))
+                     "('respuesta','ok',?,'facebook_perfil')", (ayer, ayer, ayer))
         conn.execute("INSERT INTO leads (user_id, usuario, nombre, telefono, creado_en, plataforma) VALUES "
                      "('perfil:100012345678', 'Luis Pérez', 'Luis', ?, ?, 'facebook_perfil')", (TELEFONO, ayer))
         conn.execute("UPDATE estado_bot SET modo = 'frenado' WHERE id = 2")
@@ -196,7 +196,7 @@ def test_resumen_con_perfil_lleva_su_seccion_sin_datos_personales(conn):
     pagina, perfil = cuerpo.split("Perfil personal de Facebook (ayer)")
     assert "Página de Facebook\nMensajes privados enviados: 1\n" in pagina and "Leads (dejaron su número): 0" in pagina
     assert "Mensajes privados enviados: 2\n" in perfil
-    assert "Respuestas sin mensaje privado (desborde): 1\n" in perfil
+    assert "Respuestas en público: 1\n" in perfil and "desborde" not in perfil  # Plan 2.0 (P6)
     assert "Leads (dejaron su número): 1\n" in perfil
     assert "Sin computadora vinculada" in perfil and "estado del perfil: frenado" in perfil
     for dato in (TELEFONO, "801 555", "Luis", "100012345678", "perfil:1", "perfil:u"):

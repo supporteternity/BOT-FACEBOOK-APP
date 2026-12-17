@@ -77,8 +77,8 @@ def test_v1_con_datos_pasa_a_v2_sin_perder_nada(tmp_path, monkeypatch):
     ruta.parent.mkdir()
     _base_v1(ruta, monkeypatch)
     conn = db.conectar(ruta)
-    assert db.migrar(conn) == 4 == db.VERSION_ESQUEMA  # v1 → v2 → v3 (§42) → v4 (Plan 2.0, índice por dm_en)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert db.migrar(conn) == 5 == db.VERSION_ESQUEMA  # v1 → … → v4 (índice por dm_en) → v5 (Plan 2.0, datos y textos)
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
     for tabla, fila in FILAS_V1.items():
         filas = conn.execute(f"SELECT * FROM {tabla}").fetchall()
         assert len(filas) == 1, tabla
@@ -111,7 +111,7 @@ def test_preparar_sobre_una_v1_deja_la_fila_1_intacta_y_crea_la_fila_2(tmp_path,
 
 
 def test_esquema_v2(conn):
-    assert db.VERSION_ESQUEMA == 4  # v3: `publicaciones.vista_en` (CONTRATOS §42); v4: índice por dm_en (Plan 2.0)
+    assert db.VERSION_ESQUEMA == 5  # v5: Plan 2.0 (data-model.md §2 y §4); v3: `publicaciones.vista_en` (CONTRATOS §42); v4: índice por dm_en (Plan 2.0)
     for tabla in ("publicaciones", "acciones", "eventos", "comentarios", "contactos", "mensajes", "leads"):
         assert "plataforma" in _columnas(conn, tabla), tabla
     assert "ultimo_visto" in _columnas(conn, "contactos")
@@ -139,8 +139,8 @@ def test_migrar_dos_veces_no_hace_nada(tmp_path, monkeypatch):
     conn = db.preparar(sembrar=False)
     esquema = conn.execute("SELECT type, name, sql FROM sqlite_master ORDER BY name").fetchall()
     estado = [tuple(f) for f in conn.execute("SELECT * FROM estado_bot ORDER BY id")]
-    assert db.migrar(conn) == 4
-    assert db.migrar(conn) == 4
+    assert db.migrar(conn) == 5
+    assert db.migrar(conn) == 5
     conn.close()
     conn = db.preparar(sembrar=False)  # y preparar otra vez tampoco
     assert conn.execute("SELECT type, name, sql FROM sqlite_master ORDER BY name").fetchall() == esquema

@@ -497,23 +497,22 @@ def test_otros_topes_no_valen(dueno, conn, valor):
 
 def test_ajustes_del_perfil_se_guardan_y_no_tocan_la_pagina(dueno, conn):
     r = perfil(dueno).post("/ajustes/perfil", data={
-        "perfil_tope_diario_dm": "500", "perfil_tope_diario_desborde": "120", "perfil_desborde": "1",
+        "perfil_tope_diario_dm": "500",
         "perfil_usuarios_prueba": "100012345\n@amiga.prueba", "descanso_desde": "01:30", "descanso_hasta": "05:30",
         "perfil_zona": "America/Mexico_City"})
     assert r.status_code == 200, r.text
-    assert config.leer(conn, "perfil_tope_diario_desborde") == 120
     assert config.leer(conn, "perfil_modo_prueba") is False  # casilla desmarcada
     assert config.leer(conn, "perfil_usuarios_prueba") == ["100012345", "amiga.prueba"]
     assert config.leer(conn, "perfil_descanso") == "01:30-05:30"
     assert config.leer(conn, "perfil_zona") == "America/Mexico_City"
-    assert config.leer(conn, "modo_prueba") is True and config.leer(conn, "tope_diario_desborde") != 120
+    assert config.leer(conn, "modo_prueba") is True
     ev = conn.execute("SELECT plataforma FROM eventos WHERE tipo = 'modo_prueba'").fetchall()
     assert [e[0] for e in ev] == ["facebook_perfil"]
 
 
 @pytest.mark.parametrize("datos, texto", [
-    ({"perfil_tope_diario_desborde": "5000"}, "entre 0 y 1000"),
-    ({"perfil_tope_diario_desborde": "x"}, "tiene que ser un número"),
+    ({"perfil_antiguos_dia": "5000"}, "entre 1 y 200"),
+    ({"perfil_antiguos_dia": "x"}, "tiene que ser un número"),
     ({"perfil_zona": "Marte/Base"}, "zona horaria"),
     ({"descanso_desde": "02:00", "descanso_hasta": "02:00"}, "descanso diario"),
 ])
@@ -527,7 +526,7 @@ def test_ajustes_del_perfil_malos_no_se_guardan(dueno, conn, datos, texto):
 
 
 def test_ajustes_de_la_pagina_siguen_igual_con_el_selector_en_perfil(dueno, conn):
-    r = perfil(dueno).post("/ajustes", data={"tope_diario_dm": "1300", "tope_diario_desborde": "100"})
+    r = perfil(dueno).post("/ajustes", data={"tope_diario_dm": "1300"})
     assert r.status_code == 200 and config.leer(conn, "tope_diario_dm") == 1300
     assert 'name="tope_diario_dm" value="1300" checked' in r.text  # responde con la vista de la Página
 
@@ -560,11 +559,12 @@ def test_reintentar_un_fallido_normal_del_perfil_si_vale(dueno, conn):
     assert conn.execute("SELECT estado FROM comentarios WHERE id = ?", (cid,)).fetchone()[0] == "pendiente"
 
 
-def test_en_la_pagina_un_dm_incierto_se_sigue_reintentando(dueno, conn):
+def test_en_la_pagina_un_dm_incierto_tampoco_se_reintenta(dueno, conn):
+    """Plan 2.0 (I1): un DM «en el aire» nunca se repite, tampoco en la Página."""
     cid = meter(conn, "1", "ana", estado="fallido", motivo="dm_incierto")
-    assert "/reintentar" in dueno.get("/registro?estado=fallido").text
+    assert "No se sabe si llegó: míralo en el chat." in dueno.get("/registro?estado=fallido").text
     r = dueno.post(f"/registro/{cid}/reintentar", follow_redirects=False)
-    assert "hecho=reintentar" in r.headers["location"]
+    assert "fallo=dm-incierto" in r.headers["location"]
 
 
 # ---------------------------------------------------------------- permisos

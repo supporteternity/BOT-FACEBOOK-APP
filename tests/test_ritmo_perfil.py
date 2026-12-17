@@ -115,11 +115,6 @@ def test_descanso_largo_cada_12_a_20_acciones():
     assert all(timedelta(minutes=5) <= d <= timedelta(minutes=15) for d in duraciones)
 
 
-def test_desborde_frenado_de_20_a_40_s():
-    rng = random.Random(2)
-    assert all(20 <= ritmo.pausa_desborde(rng).total_seconds() <= 40 for _ in range(100))
-
-
 def test_como_mucho_120_lecturas_por_hora(conn):
     """§36: 120 por hora (antes 20)."""
     for i in range(ritmo.LECTURAS_HORA):

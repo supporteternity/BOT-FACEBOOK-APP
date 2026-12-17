@@ -81,3 +81,25 @@ def test_vigilante_3_min():
     from bot.agente import vigilante
 
     assert vigilante.LIMITE == 3 * 60
+
+
+# ---------------------------------------------------------------- tarea 12 (P5)
+
+
+def test_un_reintento_a_los_5_min_y_fallido():
+    """P5: un solo reintento, a los 5 min; después, fallido (antes 1, 2, 5, 15 y 30 min)."""
+    from datetime import timedelta
+
+    from bot import procesar
+
+    assert procesar.REINTENTOS == (timedelta(minutes=5),)
+    assert procesar.MAX_INTENTOS == 2
+
+
+def test_filtros_quitados():
+    """P5: sin filtro de palabras ofensivas, de cuentas del equipo ni de «sin teléfono en público»."""
+    from bot import config, reglas, textos
+
+    assert not hasattr(reglas, "es_equipo") and not hasattr(reglas, "es_ofensivo")
+    assert not hasattr(textos, "numero_en_publico")
+    assert "palabras_ofensivas" not in config.DEFAULTS and "cuentas_equipo" not in config.DEFAULTS

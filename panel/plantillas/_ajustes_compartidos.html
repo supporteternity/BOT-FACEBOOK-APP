@@ -24,20 +24,6 @@
     </div>
   </section>
 
-  <section class="tarjeta" aria-labelledby="t-quien">
-    <h2 id="t-quien">A quién atiende</h2>
-    <div class="campo">
-      <label for="ofensivas">Palabras ofensivas</label>
-      <textarea id="ofensivas" name="palabras_ofensivas" rows="5">{{ cfg.palabras_ofensivas | join('\n') }}</textarea>
-      <p class="ayuda">Una por línea. A los comentarios y los mensajes de Messenger que las usen, el bot no les contesta (en la Página y en el perfil).</p>
-    </div>
-    <div class="campo">
-      <label for="equipo">Cuentas del equipo</label>
-      <textarea id="equipo" name="cuentas_equipo" rows="3" placeholder="Nombre Apellido">{{ cfg.cuentas_equipo | join('\n') }}</textarea>
-      <p class="ayuda">Una por línea: el nombre de Facebook o su número de usuario (en el perfil, también el alias con @ delante, por ejemplo @ana.lopez). Sus comentarios se saltan. Los de la propia Página, siempre.</p>
-    </div>
-  </section>
-
   <section class="tarjeta" id="leads" aria-labelledby="t-leads">
     <h2 id="t-leads">Leads (personas que dejan su número)</h2>
     <div class="campo">

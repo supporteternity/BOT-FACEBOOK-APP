@@ -215,16 +215,14 @@ def test_modo_de_prueba_solo_usuarios_de_prueba_y_el_resto_no_se_quema(base, can
     assert (fila(base, otro)["estado"], fila(base, otro)["motivo"]) == ("saltado", "anterior")
 
 
-def test_respuestas_equipo_ofensivos_e_inactivas_no_entran(base, canal):
-    config.guardar(base, "cuentas_equipo", ["Persona 2"])
+def test_respuestas_e_inactivas_no_entran(base, canal):
+    """Plan 2.0 (P5): el equipo y los insultos ya no se filtran; las respuestas y las publicaciones apagadas, sí."""
     with base:
         base.execute("INSERT INTO publicaciones (id, primera_vez, activa, plataforma) VALUES ('perfil:900', ?, 0, ?)",
                      (LEIDO, PLATAFORMA))
     r = antiguo(base, 1)
     with base:
         base.execute("UPDATE comentarios SET es_respuesta = 1 WHERE id = ?", (r,))
-    antiguo(base, 2)
-    antiguo(base, 3, "ventas pendejo")
     antiguo(base, 4, post="perfil:900")
     assert atender(base, canal) is False and canal.llamadas == []
 
@@ -630,9 +628,10 @@ def test_chat_con_mensaje_sin_revisar_no_entra(base, canal):
     assert antiguos.siguiente_chat(base, procesar._cfg(base, PERFIL)) is None
 
 
-def test_chat_ofensivo_no_entra(base, canal):
+def test_chat_con_insulto_entra(base, canal):
+    """Plan 2.0 (P5): sin filtro de palabras ofensivas."""
     chat(base, "301", [(False, "info pendejo")])
-    assert atender(base, canal) is False and canal.llamadas == []
+    assert atender(base, canal) is True and canal.de("enviar_mensaje")
 
 
 def test_chat_con_modo_de_prueba_solo_usuarios_de_prueba(base, canal):

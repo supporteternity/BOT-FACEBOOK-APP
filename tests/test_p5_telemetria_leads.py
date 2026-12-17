@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 from conftest import AHORA, PAGINA, meter_comentario
 
-from bot import alertas, config, leads, reglas
+from bot import alertas, config, leads
 from bot.perfil import computadora, vinculo
 from bot.ritmo import iso
 from panel import telemetria
@@ -121,33 +121,6 @@ def test_marcar_hablado_funciona_con_ids_del_perfil(conn, correos):
     lid = leads.registrar(conn, "perfil:u:luis.perez", TELEFONO, AHORA)
     leads.marcar_hablado(conn, lid, "Marta", AHORA)
     assert conn.execute("SELECT etapa FROM contactos WHERE user_id = 'perfil:u:luis.perez'").fetchone()[0] == "D"
-
-
-# ---------------------------------------------------------------- equipo con ids del perfil
-
-
-@pytest.mark.parametrize("entrada", ["100012345678", "perfil:100012345678", " PERFIL:100012345678 "])
-def test_equipo_reconoce_el_numero_del_perfil(entrada):
-    assert reglas.es_equipo("perfil:100012345678", "Otro Nombre", [entrada])
-
-
-@pytest.mark.parametrize("entrada", ["ana.lopez", "@ana.lopez", "perfil:u:ana.lopez", "perfil:ana.lopez",
-                                     "u:ana.lopez", "Ana.Lopez"])
-def test_equipo_reconoce_el_alias_del_perfil(entrada):
-    assert reglas.es_equipo("perfil:u:ana.lopez", None, [entrada])
-
-
-def test_equipo_del_perfil_no_confunde_a_otros():
-    assert not reglas.es_equipo("perfil:100012345678", "Luis", ["10001234567", "perfil:u:luis.perez"])
-    assert not reglas.es_equipo("perfil:u:ana.lopez", None, ["ana", "perfil:100012345678"])
-    assert not reglas.es_equipo("perfil:u:ana.lopez", None, [])
-
-
-def test_equipo_en_la_pagina_igual_que_antes():
-    assert reglas.es_equipo("psid-1", "Ana López", ["ana lopez"])
-    assert reglas.es_equipo("12345", None, ["12345"])
-    assert not reglas.es_equipo("12345", None, ["perfil:12345"])  # el prefijo del perfil no vale para la Página
-    assert not reglas.es_equipo(None, None, ["x"])
 
 
 # ---------------------------------------------------------------- resumen diario

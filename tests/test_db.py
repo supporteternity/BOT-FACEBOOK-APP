@@ -70,12 +70,13 @@ def test_preparar_dos_veces_no_pisa_nada(datos):
 def test_config_toml_da_valores_iniciales(datos):
     datos.mkdir(parents=True)
     (datos / "config.toml").write_text(
-        'tope_diario_dm = 120\nme_gusta = true\ncuentas_equipo = ["setter1"]\n', encoding="utf-8"
+        'tope_diario_dm = 120\nme_gusta = true\ncuentas_equipo = ["setter1"]\ndescanso = "02:00-06:00"\n', encoding="utf-8"
     )
     conn = db.preparar()
     assert config.leer(conn, "tope_diario_dm") == 120
     assert config.leer(conn, "me_gusta") is True
-    assert config.leer(conn, "cuentas_equipo") == ["setter1"]
+    # Plan 2.0: claves quitadas de un config.toml viejo se ignoran, sin parar el arranque.
+    assert conn.execute("SELECT COUNT(*) FROM config WHERE clave IN ('cuentas_equipo', 'descanso')").fetchone()[0] == 0
 
 
 def test_config_toml_con_clave_desconocida_o_valor_invalido_falla(datos):

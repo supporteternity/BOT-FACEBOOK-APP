@@ -224,3 +224,30 @@ def test_pagina_me_gusta_opcional_tras_la_publica(base, falso, canal):
     cid = meter(base, canal, 1)
     uno(base, falso, cid, canal)
     assert [m for m, _ in falso.llamadas][:2] == ["responder_comentario", "me_gusta"]
+
+
+# ---------------------------------------------------------------- tarea 12 (P5, P7, P8)
+
+
+def test_comentario_con_insulto_se_atiende(base, falso, canal):
+    """P5: sin filtro de palabras ofensivas. Un insulto recibe respuesta y DM como cualquiera."""
+    cid = meter(base, canal, 1)
+    with base:
+        base.execute("UPDATE comentarios SET texto = 'eres un IDIOTA' WHERE id = ?", (cid,))
+    assert uno(base, falso, cid, canal) == "publica_enviada"
+    assert uno(base, falso, cid, canal, AHORA + timedelta(seconds=5)) == "completado"
+    assert falso.pasos == ["responder", "dm"]
+
+
+def test_comentario_propio_se_salta(base, falso, canal):
+    """P8: el bot no se responde a sí mismo. P7: una respuesta dentro de otro comentario se salta."""
+    if canal is PAGINA:
+        cid = meter_comentario(base, "c9", "SALVAJE", user_id=PAGE_ID)
+    else:
+        cid = meter(base, canal, 9, persona="100200300")
+    assert uno(base, falso, cid, canal) == "saltado" and fila(base, cid)["motivo"] == "propio"
+    otro = meter(base, canal, 2, persona="888")
+    with base:
+        base.execute("UPDATE comentarios SET es_respuesta = 1 WHERE id = ?", (otro,))
+    assert uno(base, falso, otro, canal) == "saltado" and fila(base, otro)["motivo"] == "respuesta_a_comentario"
+    assert falso.pasos == []

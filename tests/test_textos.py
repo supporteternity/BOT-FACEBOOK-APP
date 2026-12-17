@@ -129,7 +129,6 @@ def test_tres_variantes_de_fabrica_por_tipo_y_bien_formadas():
     for tipo, lista in textos.TEXTOS_DE_FABRICA.items():
         assert len(lista) == 3 and len(set(lista)) == 3, tipo
         for t in lista:
-            assert not textos.numero_en_publico(tipo, t), t
             for sin in ("", "Ana"):  # con y sin nombre queda bien
                 final = textos.rellenar(t, sin, "https://x.com")
                 assert "{" not in final and "  " not in final, final
@@ -140,9 +139,3 @@ def test_tres_variantes_de_fabrica_por_tipo_y_bien_formadas():
 def test_sin_nombre_los_saludos_quedan_limpios():
     assert textos.rellenar(textos.TEXTOS_DE_FABRICA["dm"][0], "", "https://x.com").startswith("¡Hola! 👋 Gracias")
     assert textos.rellenar(textos.TEXTOS_DE_FABRICA["respuesta"][0], "", None).startswith("¡Te mando la info")
-
-
-def test_un_texto_publico_con_telefono_no_se_publica(conn):
-    meter_texto(conn, "respuesta", "Llámanos al 801 555 1234")
-    with pytest.raises(textos.NumeroEnPublico):
-        textos.preparar(conn, "respuesta", "Ana", "1", random.Random(0))

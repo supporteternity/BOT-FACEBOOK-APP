@@ -18,7 +18,6 @@ Reglas de seguridad:
 - **Antes de cada llamada** se apunta el intento y una marca (`publica_incierta`, `dm_incierto`) y se hace commit:
   si el proceso muere a mitad, al rearrancar no se repite nada. **Nunca se manda el DM dos veces** (I1) ni dos
   respuestas públicas (I2).
-- Un texto público nunca lleva un teléfono (`textos.numero_en_publico`, lo comprueba `textos.preparar`).
 - Cada llamada se apunta en `acciones` (tipo `dm`, `respuesta`, `me_gusta`, `chat`; resultado `ok`, `simulado` o la
   clase del error) con su duración.
 - Plan 2.0 (R6, P6): sin respuesta alternativa, de error ni de desborde (migración v5 de `db.py`).
@@ -63,9 +62,8 @@ from bot.ritmo import _fecha, iso
 
 log = logging.getLogger("bot.procesar")
 
-REINTENTOS = (timedelta(minutes=1), timedelta(minutes=2), timedelta(minutes=5), timedelta(minutes=15),
-              timedelta(minutes=30))
-MAX_INTENTOS = len(REINTENTOS) + 1  # 1 intento + 5 reintentos
+REINTENTOS = (timedelta(minutes=5),)  # Plan 2.0 (P5): 1 reintento a los 5 min y siguiente
+MAX_INTENTOS = len(REINTENTOS) + 1  # 1 intento + 1 reintento
 CADUCIDAD = timedelta(days=7)  # Meta solo deja responder en privado a un comentario de hace menos de 7 días
 VENTANA_MENSAJES = timedelta(hours=24)  # Messenger: se puede contestar dentro de las 24 h del mensaje
 ESPERA_SIN_TEXTOS = timedelta(minutes=15)
@@ -446,10 +444,6 @@ def _motivo_salto(conn: sqlite3.Connection, c: sqlite3.Row, page_id: str, cfg: d
         return "publicacion_inactiva"
     if reglas.es_propio(c["user_id"], page_id):
         return "propio"
-    if reglas.es_equipo(c["user_id"], c["nombre"], cfg["cuentas_equipo"]):
-        return "equipo"
-    if reglas.es_ofensivo(c["texto"], cfg["palabras_ofensivas"]):
-        return "ofensivo"
     if c["es_respuesta"] and not cfg["responder_respuestas"]:
         return "respuesta_a_comentario"
     if reglas.ya_atendido(conn, c["user_id"], c["post_id"], sin=c["id"]):
@@ -473,7 +467,7 @@ def es_usuario_prueba(user_id: str | None, nombre: str | None, cfg: dict) -> boo
             resto = uid.removeprefix(PREFIJO_PERFIL)
             candidatos |= {resto, resto.removeprefix("u:")}
         return bool(candidatos & set(lista))
-    return bool(nombre) and reglas.es_equipo(None, nombre, lista)
+    return bool(nombre) and reglas._nombre(nombre) in {reglas._nombre(x) for x in lista}
 
 
 # ---------------------------------------------------------------- reclamar un paso (antes de llamar a Graph)
@@ -740,7 +734,7 @@ def _publica_v2(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: d
     cid = c["id"]
     try:
         texto_id, texto = textos.preparar(conn, "respuesta", c["nombre"], c["post_id"], rng)
-    except (textos.SinTextos, textos.SinLanding, textos.NumeroEnPublico) as e:
+    except (textos.SinTextos, textos.SinLanding) as e:
         _evento(conn, "error", f"{cid}: no se puede preparar la respuesta pública: {e}", ahora, canal)
         _cambiar(conn, cid, ahora, listo_desde=iso(ahora + ESPERA_SIN_TEXTOS))
         return c["estado"], "textos"
@@ -1024,7 +1018,7 @@ def _simular(conn: sqlite3.Connection, c: sqlite3.Row, ahora: datetime, rng: ran
         try:
             ids[tipo], texto = textos.preparar(conn, tipo, c["nombre"], c["post_id"], rng)
             partes.append(f"{que}: «{texto}»")
-        except (textos.SinTextos, textos.SinLanding, textos.NumeroEnPublico) as e:
+        except (textos.SinTextos, textos.SinLanding) as e:
             partes.append(f"{que}: no se podría ({e})")
     with db.junto(conn, inmediata=True):
         _cambiar(conn, c["id"], ahora, estado="simulado", listo_desde=None,
@@ -1392,15 +1386,6 @@ def _nombre_conocido(conn: sqlite3.Connection, psid: str) -> str:
 
 def _mensaje(conn: sqlite3.Connection, graph: Graph | None, m: sqlite3.Row, ahora: datetime, canal: Canal) -> None:
     psid = m["user_id"]
-    if reglas.es_ofensivo(m["texto"], config.leer(conn, "palabras_ofensivas")):
-        # CONTRATOS §19: un mensaje con palabras ofensivas no hace nada (ni lead, ni información). Queda revisado.
-        with db.junto(conn, inmediata=True):
-            if conn.execute("UPDATE mensajes SET procesado = 1, clase = 'otro' WHERE id = ? AND procesado = 0",
-                            (m["id"],)).rowcount:
-                conn.execute("INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES (?, ?, ?, ?)",
-                             ("mensaje_ofensivo", "mensaje con palabras ofensivas: el bot no contesta", iso(ahora),
-                              canal.plataforma))
-        return
     telefono = conversacion.extraer_telefono(m["texto"])
     k = conn.execute("SELECT humano, telefono FROM contactos WHERE user_id = ?", (psid,)).fetchone()
     sera_lead = bool(telefono) and not (k and (k["humano"] or k["telefono"] == telefono))

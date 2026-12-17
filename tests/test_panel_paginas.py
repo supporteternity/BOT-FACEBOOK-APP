@@ -493,9 +493,10 @@ def test_ajustes_utm_landing_y_acortadores(clientes, conn):
 
 def test_ajustes_tiene_todo_lo_del_contrato(clientes):
     html = clientes["dueno"].get("/ajustes").text
-    for campo in ("landing", "utm_campaign", "palabras_ofensivas", "cuentas_equipo", "me_gusta",
+    for campo in ("landing", "utm_campaign", "me_gusta",
                   "responder_respuestas", "tope_diario_dm", "modo_prueba", "usuarios_prueba"):
         assert f'name="{campo}"' in html, campo
+    assert 'name="palabras_ofensivas"' not in html and 'name="cuentas_equipo"' not in html  # Plan 2.0 (P5)
 
 
 # ---------------------------------------------------------------- Administración

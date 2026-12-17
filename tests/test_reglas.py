@@ -6,28 +6,10 @@ from conftest import PAGINA, meter_comentario
 POST = f"{PAGINA}_1"
 
 
-def test_es_ofensivo_sin_mayusculas_ni_tildes_y_palabra_entera():
-    palabras = ["imbécil", "pendejo"]
-    assert reglas.es_ofensivo("Eres un IMBECIL", palabras)
-    assert reglas.es_ofensivo("pendejo!!", palabras)
-    assert not reglas.es_ofensivo("despendejoso no es palabra entera", palabras)
-    assert not reglas.es_ofensivo("info por favor", palabras)
-    assert not reglas.es_ofensivo(None, palabras)
-
-
 def test_es_propio_solo_la_propia_pagina():
     assert reglas.es_propio(PAGINA, PAGINA)
     assert not reglas.es_propio("psid-ana", PAGINA)
     assert not reglas.es_propio(None, PAGINA) and not reglas.es_propio(PAGINA, None)
-
-
-def test_es_equipo_por_nombre_o_id_sin_mayusculas_ni_tildes():
-    equipo = ["José Pérez", "998877"]
-    assert reglas.es_equipo("123", "jose perez", equipo)
-    assert reglas.es_equipo("998877", "Otro Nombre", equipo)
-    assert not reglas.es_equipo("555", "Ana López", equipo)
-    assert not reglas.es_equipo(None, None, equipo)
-    assert not reglas.es_equipo("123", "Ana", [])
 
 
 def test_una_vez_por_persona_y_publicacion(conn):

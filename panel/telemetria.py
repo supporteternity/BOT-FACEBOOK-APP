@@ -283,7 +283,7 @@ def anonimizador(conn: sqlite3.Connection, ahora: datetime | None = None) -> Ano
     for sql in consultas:
         for fila in conn.execute(sql):
             nombres.update(str(v) for v in fila if v)
-    for clave in ("usuarios_prueba", "perfil_usuarios_prueba", "cuentas_equipo"):
+    for clave in ("usuarios_prueba", "perfil_usuarios_prueba"):
         nombres.update(str(v) for v in (config.leer(conn, clave) or []))
     # Ids del perfil («perfil:123», «perfil:u:ana.lopez»): también el número o el alias sueltos.
     nombres.update(n.removeprefix("perfil:").removeprefix("u:") for n in list(nombres) if n.startswith("perfil:"))

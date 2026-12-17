@@ -23,9 +23,6 @@
 {% if error == 'landing' %}
 <div class="aviso aviso-rojo" role="alert">{{ c.icono('alerta') }}<div><h2>No se ha guardado</h2><p>El mensaje privado tiene que llevar <strong>{landing}</strong>. Sin el enlace, el perfil no puede comprobar que el mensaje llegó y no se lo manda a nadie. Escribe {landing} tal cual (no pegues la URL): el bot pone tu enlace.</p></div></div>
 {% endif %}
-{% if error == 'numero' %}
-<div class="aviso aviso-rojo" role="alert">{{ c.icono('alerta') }}<div><h2>No se ha guardado</h2><p>Ese texto se publica en los comentarios y parece llevar un número de teléfono. Los números van siempre por mensaje privado.</p></div></div>
-{% endif %}
 
 <nav class="saltos" aria-label="Tipos de texto">
   {% for tipo, g in grupos.items() %}

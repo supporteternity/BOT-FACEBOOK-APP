@@ -135,8 +135,7 @@ def siguiente_comentario(conn: sqlite3.Connection, cfg: dict, page_id: str) -> s
             continue
         if cfg["modo_prueba"] and not procesar.es_usuario_prueba(c["user_id"], c["nombre"], cfg):
             continue
-        if (reglas.es_propio(c["user_id"], page_id) or reglas.es_equipo(c["user_id"], c["nombre"], cfg["cuentas_equipo"])
-                or reglas.es_ofensivo(c["texto"], cfg["palabras_ofensivas"]) or _ya_escrito(conn, c["user_id"])):
+        if reglas.es_propio(c["user_id"], page_id) or _ya_escrito(conn, c["user_id"]):
             continue
         return c
     return None
@@ -184,7 +183,7 @@ def siguiente_chat(conn: sqlite3.Connection, cfg: dict) -> sqlite3.Row | None:
             continue
         if cfg["modo_prueba"] and not procesar.es_usuario_prueba(uid, k["usuario"], cfg):
             continue
-        if reglas.es_equipo(uid, k["usuario"], cfg["cuentas_equipo"]) or _ya_escrito(conn, uid):
+        if _ya_escrito(conn, uid):
             continue
         mensajes = conn.execute("SELECT * FROM mensajes WHERE user_id = ? AND de = 'persona' ORDER BY id",
                                 (uid,)).fetchall()
@@ -195,8 +194,6 @@ def siguiente_chat(conn: sqlite3.Connection, cfg: dict) -> sqlite3.Row | None:
             continue  # sin revisar, el último del chat no es suyo o el bot ya le escribió después
         ultimos = ultimos_seguidos(uid.removeprefix("perfil:"), mensajes)
         if not any(procesar.escribio_palabra(t, palabras) for t in ultimos):
-            continue
-        if any(reglas.es_ofensivo(t, cfg["palabras_ofensivas"]) for t in ultimos):
             continue
         return k
     return None

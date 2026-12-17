@@ -138,11 +138,11 @@ def test_ya_no_hay_aviso_ni_ajuste_de_desborde(dueno, conn):  # noqa: F811
 # ---------------------------------------------------------------- CONTRATOS §19: ajustes compartidos en el perfil
 
 COMPARTIDOS = {"landing": "https://salvaje.example/clase", "utm_campaign": "reels", "utm_source": "facebook",
-               "palabras_clave": "ACADEMIA\nINFO", "palabras_ofensivas": "feo", "cuentas_equipo": "@ana.lopez",
+               "palabras_clave": "ACADEMIA\nINFO",
                "emails_leads": "ventas@salvaje.example", "webhook_leads": "https://hooks.example/x"}
 PERFIL_BASE = {"perfil_tope_diario_dm": "500",
-               "perfil_modo_prueba": "1", "perfil_usuarios_prueba": "", "descanso_desde": "02:00",
-               "descanso_hasta": "06:00", "perfil_zona": "America/Denver"}
+               "perfil_modo_prueba": "1", "perfil_usuarios_prueba": "",
+               "perfil_zona": "America/Denver"}
 
 
 def test_ajustes_del_perfil_ensenan_los_compartidos(dueno, conn):  # noqa: F811
@@ -157,9 +157,9 @@ def test_guardar_desde_el_perfil_cambia_los_compartidos(dueno, conn):  # noqa: F
     assert r.status_code == 200 and "Guardado" in r.text
     cfg = config.leer_todo(conn)
     assert cfg["landing"] == "https://salvaje.example/clase" and cfg["utm"]["utm_campaign"] == "reels"
-    assert cfg["palabras_clave"] == ["ACADEMIA", "INFO"] and cfg["cuentas_equipo"] == ["ana.lopez"]
+    assert cfg["palabras_clave"] == ["ACADEMIA", "INFO"]
     assert cfg["emails_leads"] == ["ventas@salvaje.example"] and cfg["webhook_leads"] == "https://hooks.example/x"
-    assert cfg["palabras_ofensivas"] == ["feo"]
+    assert "palabras_ofensivas" not in cfg and "cuentas_equipo" not in cfg  # Plan 2.0 (P5)
     assert 'value="https://salvaje.example/clase"' in dueno.get("/ajustes?vista=pagina").text  # la Página lo ve
 
 
@@ -185,7 +185,7 @@ def test_guardar_el_perfil_sin_los_campos_compartidos_no_los_borra(dueno, conn):
     assert config.leer(conn, "palabras_clave") == ["ACADEMIA"]
 
 
-# ---------------------------------------------------------------- CONTRATOS §19: mensajes con palabras ofensivas
+# ---------------------------------------------------------------- Plan 2.0 (P5): mensajes sin filtro de ofensivas
 
 from bot.perfil import bandeja  # noqa: E402
 
@@ -196,20 +196,9 @@ def mensaje_perfil(conn, texto, numero="999"):
                                       "firma_ultima": "m1"}]}, AHORA)
 
 
-def test_mensaje_ofensivo_no_recibe_informacion_ni_hace_lead(conn):
-    config.guardar(conn, "palabras_ofensivas", ["idiota"])
-    mensaje_perfil(conn, "Idiota, pásame lo de la academia, mi número es 801 555 1234")
-    procesar.procesar_mensajes(conn, None, AHORA, canal=PERFIL)
-    assert conn.execute("SELECT COUNT(*) FROM leads").fetchone()[0] == 0
-    assert conn.execute("SELECT resultado FROM contactos WHERE user_id = 'perfil:999'").fetchone()[0] != \
-        "info_pendiente"
-    assert conn.execute("SELECT procesado FROM mensajes").fetchone()[0] == 1
-    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'mensaje_ofensivo'").fetchone()[0] == 1
-
-
-def test_mensaje_sin_palabras_ofensivas_sigue_igual(conn):
-    config.guardar(conn, "palabras_ofensivas", ["idiota"])
-    mensaje_perfil(conn, "Hola, pásame lo de la academia")
+def test_mensaje_con_insulto_recibe_la_informacion(conn):
+    """Plan 2.0 (P5): sin filtro de palabras ofensivas también en Messenger."""
+    mensaje_perfil(conn, "Idiota, pásame lo de la academia")
     procesar.procesar_mensajes(conn, None, AHORA, canal=PERFIL)
     assert conn.execute("SELECT resultado FROM contactos WHERE user_id = 'perfil:999'").fetchone()[0] == \
         "info_pendiente"

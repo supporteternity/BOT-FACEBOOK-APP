@@ -27,6 +27,10 @@ VAR_CARPETA_DATOS = "BOT_FB_DATOS"
 CARPETA_POR_DEFECTO = Path.home() / ".bot-facebook"
 ZONA_HORARIA = "America/Denver"  # Utah, como el bot de TikTok (el cliente es el mismo)
 
+# Plan 2.0 (tareas 7, 11 y 12): claves que ya no existen. Si un config.toml viejo las trae, se ignoran (no se para).
+CLAVES_QUITADAS = frozenset({"desborde", "perfil_desborde", "tope_diario_desborde", "perfil_tope_diario_desborde",
+                             "descanso", "perfil_descanso", "palabras_ofensivas", "cuentas_equipo"})
+
 DEFAULTS: dict[str, Any] = {
     # Topes y pausas (CONTRATOS §5). Meta no publica un límite de DMs: el tope diario y la escalera de pausas
     # (reglas.PAUSAS_LIMITE) lo mitigan.
@@ -43,8 +47,6 @@ DEFAULTS: dict[str, Any] = {
     "cola_alerta": 1000,
     "landing": "",
     "utm": {"utm_source": "facebook", "utm_medium": "dm", "utm_campaign": "bot"},
-    "palabras_ofensivas": ["pendejo", "idiota", "imbécil", "estúpido", "cabrón", "puta", "mierda", "fuck", "bitch"],
-    "cuentas_equipo": [],  # nombres o ids de Facebook del equipo: sus comentarios se saltan
     "emails_alerta": [],
     # A4 (29 nov): informar al servidor central de soporte. Solo hace algo si la instalación está conectada (código de
     # alta en Administración › Salud). Interruptor solo para soporte.
@@ -260,6 +262,7 @@ def leer_toml(ruta: Path) -> dict[str, Any]:
         return {}
     with ruta.open("rb") as f:
         valores = tomllib.load(f)
+    valores = {c: v for c, v in valores.items() if c not in CLAVES_QUITADAS}
     for clave, valor in valores.items():
         validar(clave, valor)
     return valores

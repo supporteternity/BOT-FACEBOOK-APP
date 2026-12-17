@@ -1563,16 +1563,11 @@ def crear_app() -> FastAPI:
                 except textos.SinLanding:
                     vista = "(falta el enlace de tu página en Ajustes)"
                 aviso = "Este mensaje privado no lleva {landing}." if tipo == "dm" and "{landing}" not in t["contenido"] else None
-                if textos.numero_en_publico(tipo, t["contenido"]):
-                    aviso = "Parece llevar un número de teléfono: el bot nunca lo publicará en un comentario."
                 filas.append({"t": t, "vista": vista, "aviso": aviso,
                               "vista_sin_nombre": textos.rellenar(t["contenido"], "", url, palabra)})
             grupos[tipo] = {"titulo": titulo, "filas": filas, "activos": sum(f["t"]["activo"] for f in filas),
                             "necesario": tipo in TEXTOS_NECESARIOS, "privado": tipo not in textos.PUBLICOS}
         return pagina(request, "textos.html", conn, grupos=grupos, error=error)
-
-    def _numero_en_publico(tipo: str, contenido: str) -> bool:
-        return textos.numero_en_publico(tipo, contenido)
 
     def _sin_cr(contenido: str) -> str:
         """El navegador manda cada salto de línea como CR+LF: se guarda solo LF (un CR tecleado sería Intro)."""
@@ -1588,8 +1583,6 @@ def crear_app() -> FastAPI:
     @app.post("/textos/nuevo")
     def nuevo_texto(tipo: str = Form(...), contenido: str = Form(...), conn=Depends(conexion)):
         if tipo in TIPOS_TEXTO and contenido.strip():
-            if _numero_en_publico(tipo, contenido):  # D44
-                return RedirectResponse(f"/textos?error=numero#grupo-{tipo}", status_code=303)
             if _dm_sin_landing(tipo, contenido, True):
                 return RedirectResponse(f"/textos?error=landing#grupo-{tipo}", status_code=303)
             with conn:
@@ -1604,8 +1597,6 @@ def crear_app() -> FastAPI:
             return RedirectResponse(f"/textos?error=vacio#grupo-{tipo}" if tipo else "/textos?error=vacio",
                                     status_code=303)
         if contenido.strip():
-            if _numero_en_publico(tipo, contenido):  # D44
-                return RedirectResponse(f"/textos?error=numero#grupo-{tipo}", status_code=303)
             if _dm_sin_landing(tipo, contenido, activo == "1"):
                 return RedirectResponse(f"/textos?error=landing#grupo-{tipo}", status_code=303)
             with conn:
@@ -1648,8 +1639,6 @@ def crear_app() -> FastAPI:
         return {
             "landing": str(form.get("landing", cfg["landing"])).strip(),
             "utm": utm,
-            "palabras_ofensivas": _lineas(str(form.get("palabras_ofensivas", "\n".join(cfg["palabras_ofensivas"])))),
-            "cuentas_equipo": _lineas(str(form.get("cuentas_equipo", "\n".join(cfg["cuentas_equipo"])))),
             "emails_leads": _lineas(str(form.get("emails_leads", "\n".join(cfg["emails_leads"])))),
             "webhook_leads": str(form.get("webhook_leads", cfg["webhook_leads"])).strip(),
             "ghl_location_id": str(form.get("ghl_location_id", cfg["ghl_location_id"])).strip(),

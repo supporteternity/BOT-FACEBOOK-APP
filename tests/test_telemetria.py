@@ -321,12 +321,11 @@ def _persona(conn):
 def test_no_sale_ningun_nombre_id_telefono_comentario_ni_mensaje(conn, conectada):
     _persona(conn)
     config.guardar(conn, "usuarios_prueba", ["Pedro Gómez Ruiz"])
-    config.guardar(conn, "cuentas_equipo", ["Setter Uno"])
     detalles = [
         f"meta_permisos: DM a {NOMBRE} ({PSID}) en el comentario 123456789_987654321: status=403 code=200 subcode=2534025",
         f"pasado_a_persona: {NOMBRE.lower()} escribió «{MENSAJE}» y dio su número 801 555 1234",
         f"comentario de {PSID}: {COMENTARIO[:40]}…",
-        f"error: Pedro Gómez Ruiz y Setter Uno; otro id 9876543210123 (100/33)",
+        f"error: Pedro Gómez Ruiz; otro id 9876543210123 (100/33)",
     ]
     with conn:
         estado = f"Necesita a una persona: {NOMBRE} (100/33)"
@@ -341,7 +340,7 @@ def test_no_sale_ningun_nombre_id_telefono_comentario_ni_mensaje(conn, conectada
     telemetria.enviar_si_toca(conn, AHORA.replace(hour=17))  # con resumen diario
     texto = json.dumps(conectada.lotes(), ensure_ascii=False)
     for prohibido in (NOMBRE, NOMBRE.lower(), "Ana María", "López", PSID, "987654321", "123456789", "9876543210123",
-                      "Pedro Gómez", "Setter Uno", "8015551234", "801 555 1234", "5551234", COMENTARIO[:25],
+                      "Pedro Gómez", "8015551234", "801 555 1234", "5551234", COMENTARIO[:25],
                       "info del curso", MENSAJE[:20], "ocho cero uno"):
         assert prohibido not in texto, prohibido
     # los códigos de error de Meta sí salen (hacen falta para el diagnóstico)

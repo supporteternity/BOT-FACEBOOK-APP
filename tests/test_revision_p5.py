@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from bot import config, reglas
+from bot import config
 from bot.perfil import api
 from bot.ritmo import iso
 from panel import admin
@@ -67,25 +67,6 @@ def test_salud_cuenta_solo_la_pagina_y_respeta_el_perfil_apagado(conn):
 
 
 # ---------------------------------------------------------------- D4
-
-
-def test_un_nombre_del_equipo_no_salta_a_un_alias_del_perfil_igual():
-    assert not reglas.es_equipo("perfil:u:salvaje", "Pepe Pérez", ["Salvaje"])
-
-
-@pytest.mark.parametrize("entrada", ["@salvaje", "perfil:u:salvaje", "u:salvaje"])
-def test_el_alias_con_prefijo_si_es_del_equipo(entrada):
-    assert reglas.es_equipo("perfil:u:salvaje", "Pepe Pérez", [entrada])
-
-
-@pytest.mark.parametrize("uid, entrada", [("perfil:123456", "123456"), ("perfil:123456", "perfil:123456"),
-                                          ("perfil:u:ana.lopez", "ana.lopez")])
-def test_numeros_y_alias_con_punto_siguen_valiendo(uid, entrada):
-    assert reglas.es_equipo(uid, "Otra Persona", [entrada])
-
-
-def test_el_nombre_visible_sigue_valiendo_en_el_perfil():
-    assert reglas.es_equipo("perfil:u:xyz", "Salvaje", ["Salvaje"])
 
 
 # ---------------------------------------------------------------- D5

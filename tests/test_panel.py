@@ -213,11 +213,12 @@ def test_textos_crear_editar_desactivar_y_aviso_sin_landing(cliente, conn):
     assert fila["activo"] == 0 and "{landing}" in fila["contenido"]
 
 
-def test_textos_publicos_no_aceptan_telefonos(cliente, conn):
+def test_textos_publicos_ya_no_filtran_telefonos(cliente, conn):
+    """Plan 2.0 (P5, R7): sin el filtro «sin teléfono en público». Los textos los escribe el equipo."""
     r = cliente.post("/textos/nuevo", data={"tipo": "respuesta", "contenido": "Llama al 801 555 1234"},
                      follow_redirects=False)
-    assert "error=numero" in r.headers["location"]
-    assert conn.execute("SELECT COUNT(*) FROM textos WHERE tipo = 'respuesta'").fetchone()[0] == 0
+    assert "error=numero" not in r.headers["location"]
+    assert conn.execute("SELECT COUNT(*) FROM textos WHERE tipo = 'respuesta'").fetchone()[0] == 1
 
 
 def test_textos_de_tiktok_no_se_pueden_crear(cliente, conn):
@@ -227,14 +228,11 @@ def test_textos_de_tiktok_no_se_pueden_crear(cliente, conn):
 
 def test_ajustes_se_guardan_y_validan(cliente, conn):
     r = cliente.post("/ajustes", data={
-        "landing": "https://academia.com", "tope_diario_dm": "150", "palabras_ofensivas": "pendejo\nidiota\n",
-        "cuentas_equipo": "@setter1\nJosé Pérez\n", "emails_alerta": "a@b.com", "modo_prueba": "1",
+        "landing": "https://academia.com", "tope_diario_dm": "150", "emails_alerta": "a@b.com", "modo_prueba": "1",
         "usuarios_prueba": "Ana López\n12345", "me_gusta": "1",
     })
     assert r.status_code == 200
     assert config.leer(conn, "tope_diario_dm") == 150
-    assert config.leer(conn, "palabras_ofensivas") == ["pendejo", "idiota"]
-    assert config.leer(conn, "cuentas_equipo") == ["setter1", "José Pérez"]
     assert config.leer(conn, "usuarios_prueba") == ["Ana López", "12345"]
     assert config.leer(conn, "me_gusta") is True
     assert config.leer(conn, "responder_respuestas") is False  # casilla desmarcada = no
@@ -374,10 +372,9 @@ def test_inicio_lista_los_primeros_pasos_que_faltan(cliente, conn):
 
 
 def test_ajustes_con_error_conserva_lo_escrito(cliente, conn):
-    r = cliente.post("/ajustes", data={"landing": "https://nueva.com/x", "tope_diario_dm": "abc",
-                                       "palabras_ofensivas": "feo\nmalo", "cuentas_equipo": "ana"})
+    r = cliente.post("/ajustes", data={"landing": "https://nueva.com/x", "tope_diario_dm": "abc"})
     assert r.status_code == 400 and "No se ha guardado" in r.text
-    assert 'value="https://nueva.com/x"' in r.text and "feo\nmalo" in r.text and 'value="abc"' in r.text
+    assert 'value="https://nueva.com/x"' in r.text and 'value="abc"' in r.text
     assert config.leer(conn, "landing") != "https://nueva.com/x"  # no se guardó nada
 
 

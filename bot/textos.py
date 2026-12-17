@@ -4,7 +4,6 @@
 - Rellena {nombre} (nombre de pila; si no hay, quita el saludo con nombre limpiamente), {landing}
   (enlace de Ajustes + UTM con `utm_source=facebook` y el ID de la publicación en `utm_content`) y {palabra} (la
   primera palabra clave de Ajustes, CONTRATOS §12).
-- Un texto público nunca lleva algo que parezca un número de teléfono (`numero_en_publico`).
 - Los textos de fábrica vienen ya cargados (`sembrar`), solo en los tipos vacíos: 3 variantes por tipo para no
   repetir el mismo mensaje (Meta restringe la mensajería con mensajes idénticos).
 """
@@ -17,7 +16,6 @@ import sqlite3
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from bot import config
-from bot.conversacion import extraer_telefono
 
 # Privados (Messenger) y públicos (comentarios). El orden es el del panel. Plan 2.0 (R6): sin `respuesta_alt`,
 # `respuesta_desborde` ni `respuesta_error` (las filas viejas quedan apagadas, migración v5).
@@ -69,10 +67,6 @@ class SinLanding(RuntimeError):
     """El texto lleva {landing} pero no hay enlace configurado."""
 
 
-class NumeroEnPublico(RuntimeError):
-    """Un texto público parece llevar un número de teléfono."""
-
-
 # ---------------------------------------------------------------- nombre
 
 
@@ -109,11 +103,6 @@ def rellenar(plantilla: str, nombre: str | None, landing: str | None, palabra: s
             raise SinLanding("El texto lleva {landing} pero no hay landing configurada en Ajustes.")
         texto = texto.replace("{landing}", landing)
     return texto
-
-
-def numero_en_publico(tipo: str, texto: str) -> bool:
-    """¿Es un texto público que parece llevar un teléfono?"""
-    return tipo in PUBLICOS and extraer_telefono(texto) is not None
 
 
 # ---------------------------------------------------------------- landing
@@ -166,8 +155,6 @@ def preparar(
         landing = landing_con_utm(cfg["landing"], cfg["utm"], post_id or "chat", medio=medio)
     palabras = cfg.get("palabras_clave") or [PALABRA_DE_FABRICA]
     texto = rellenar(variante["contenido"], nombre_de_pila(nombre_visible), landing, palabras[0].strip())
-    if numero_en_publico(tipo, texto):
-        raise NumeroEnPublico(f"Un texto público ({tipo}) parece llevar un número de teléfono: no se publica.")
     return variante["id"], texto
 
 

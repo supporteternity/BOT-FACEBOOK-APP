@@ -367,10 +367,6 @@ def test_ya_atendido_cuenta_aunque_la_publica_fallara(base, falso):
 
 @pytest.mark.parametrize(("preparar", "motivo"), [
     (lambda c: meter_comentario(c, "c1", "SALVAJE", user_id=PAGINA), "propio"),
-    (lambda c: (config.guardar(c, "cuentas_equipo", ["carlos vendedor"]),
-                meter_comentario(c, "c1", "Carlos Vendedor")), "equipo"),
-    (lambda c: (config.guardar(c, "cuentas_equipo", ["psid-Luis"]), meter_comentario(c, "c1", "Luis")), "equipo"),
-    (lambda c: meter_comentario(c, "c1", "Ana", texto="eres un IDIOTA"), "ofensivo"),
     (lambda c: (meter_comentario(c, "c1", "Ana"), c.execute("UPDATE comentarios SET es_respuesta = 1"),
                 c.commit()), "respuesta_a_comentario"),
     (lambda c: (meter_comentario(c, "c1", "Ana"), c.execute("UPDATE publicaciones SET activa = 0"), c.commit()),

@@ -788,6 +788,8 @@ def _publica_v2(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: d
                 _cambiar(conn, cid, ahora, estado=PUBLICA_ENVIADA, intentos=0, listo_desde=luego,
                          codigo_error=_codigo(e), ultimo_error=_detalle(e))
                 return PUBLICA_ENVIADA, "ritmo"
+            if getattr(e, "otra_publicacion", False):
+                return _otra_publicacion(conn, c, e, ahora), None
             ultimo = e
             if getattr(e, "sin_caja", False):
                 break  # el agente ya hizo su reintento y la @mención (contracts/agente-vps.md): no se repite
@@ -815,6 +817,19 @@ def _publica_v2(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: d
              codigo_error=_codigo(ultimo), ultimo_error=_detalle(ultimo))
     _evento(conn, "error", f"{cid}: la respuesta pública no salió ({_detalle(ultimo)}); el DM sale igual", ahora, canal)
     return PUBLICA_ENVIADA, "ritmo"
+
+
+def _otra_publicacion(conn: sqlite3.Connection, c: sqlite3.Row, e: ErrorRed, ahora: datetime) -> str:
+    """CONTRATOS §45: la página abierta no era la publicación pedida y no se escribió nada. Sin DM: vuelve a
+    `pendiente` (gasta el intento) y se reintenta en `REINTENTOS`; agotados, `fallido` sin DM."""
+    intentos = c["intentos"] + 1  # el de `_reclamar`
+    comun = {"codigo_error": _codigo(e), "ultimo_error": _detalle(e), "intentos": intentos, "motivo": None}
+    if intentos >= MAX_INTENTOS:
+        _cambiar(conn, c["id"], ahora, estado="fallido", listo_desde=None, **comun)
+        log.warning("Comentario %s fallido: la página no era su publicación tras %s intentos", c["id"], intentos)
+        return "fallido"
+    _cambiar(conn, c["id"], ahora, listo_desde=iso(ahora + REINTENTOS[intentos - 1]), **comun)
+    return _estado(conn, c["id"])
 
 
 def _responder_comentario(graph: Graph, cid: str, texto: str, nombre: str | None) -> dict:

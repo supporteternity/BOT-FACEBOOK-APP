@@ -17,6 +17,7 @@ from typing import Any
 
 from bot.agente import carpeta_datos, sesion
 from bot.agente.pantallas import AntesDeEnviar, NavegadorCerrado, NoDisponible, SinCaja
+from bot.agente.pantallas.comentarios import OtraPublicacion
 from bot.agente.selectores import RE_RUTA_CHAT, es_de_facebook, url_publicacion
 from bot.agente.trabajos import MAX_TEXTO, Trabajo, ok
 
@@ -238,6 +239,8 @@ class Ejecutor:
             r = self._p().responder(url, cid, _texto(t.datos), antes_de_pulsar, _alias(t.datos), nombre)
         except SinCaja as e:
             return {"error": "sin_caja", "detalle": str(e)}
+        except OtraPublicacion as e:  # CONTRATOS §45: no se escribió nada y el VPS no manda el DM
+            return {"error": "otra_publicacion", "detalle": str(e)}
         return ok(**r)
 
     def _leer_comentarios(self, t: Trabajo, _antes) -> dict:

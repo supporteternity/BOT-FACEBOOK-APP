@@ -10,6 +10,7 @@ import pytest
 from bot.agente import red, sesion, trabajos, vigilante
 from bot.agente.ejecutor import DatosNoValidos, Ejecutor, NoEmpezado, SesionAbierta
 from bot.agente.pantallas import SinCaja
+from bot.agente.pantallas.comentarios import OtraPublicacion
 from bot.agente.pantallas.chat import Envio
 
 
@@ -39,6 +40,8 @@ class PantallasFalsas:
         self.llamadas.append(("responder", url, cid))
         if nombre == "sin caja":
             raise SinCaja("No apareció la caja del comentario ni la de la publicación")
+        if nombre == "otra publicacion":
+            raise OtraPublicacion("La página abierta no es la publicación pedida")
         return {"respuesta_id": "77", "via": "respuesta", "existe": True}
 
     def estado_comentario(self, url, cid, alias=""):
@@ -170,6 +173,12 @@ def test_responder_sin_caja_devuelve_el_error_sin_caja(ej, pf):
     """Plan 2.0 (contracts/agente-vps.md): sin caja tras el reintento ni @mención posible → `sin_caja`."""
     r = ej.hacer(T("responder", post_id="5", comentario_id="9", texto="x", nombre="sin caja"), nada)
     assert r["error"] == "sin_caja"
+
+
+def test_responder_en_otra_publicacion_devuelve_otra_publicacion(ej, pf):
+    """CONTRATOS §45: la página abierta no era la publicación pedida → `otra_publicacion` (el VPS no manda el DM)."""
+    r = ej.hacer(T("responder", post_id="5", comentario_id="9", texto="x", nombre="otra publicacion"), nada)
+    assert r["error"] == "otra_publicacion"
 
 
 def test_leer_comentarios_conocidos_sin_prefijo(ej, pf):

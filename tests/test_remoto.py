@@ -185,6 +185,14 @@ def test_parada_contenido_es_una_parada_con_su_clase():
     assert e.value.clase_parada == "contenido"
 
 
+def test_otra_publicacion_no_salio_y_lleva_su_marca():
+    """CONTRATOS §45: nada escrito → `quiza_enviado = False` y `otra_publicacion` (procesar no manda el DM)."""
+    with pytest.raises(ErrorRed) as e:
+        interpretar("responder", {"error": "otra_publicacion", "detalle": "la página era otra"})
+    assert e.value.quiza_enviado is False and e.value.otra_publicacion is True
+    assert not getattr(e.value, "sin_caja", False)
+
+
 def test_ok_devuelve_los_datos():
     assert interpretar("comprobar_sesion", {"ok": True, "cuenta_id": "1", "sesion": True}) == {"cuenta_id": "1",
                                                                                                "sesion": True}

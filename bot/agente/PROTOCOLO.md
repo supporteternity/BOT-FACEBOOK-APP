@@ -82,6 +82,7 @@ Uno de:
 - `{"error": "cerrado"}`, `{"error": "chat_sin_confirmar"}`, `{"error": "no_disponible"}`
 - `{"error": "parada", "clase": "...", "sin_enviar": bool, "detalle": "..."}`. Clases: `sesion_cerrada`, `verificacion`, `captcha`, `demasiado_rapido`, `restringido`, `suspendida`, `contenido`, `desconocido`.
 - `{"error": "no_empezado", "detalle"?}`, `{"error": "ya_empezado"}`
+- Solo `responder`: `{"error": "sin_caja", "detalle"?}` (nada publicado; el VPS manda el DM igual) y `{"error": "otra_publicacion", "detalle"?}` (CONTRATOS §45: la página abierta no era la publicación pedida; nada escrito, sin DM, el VPS lo reintenta más tarde).
 
 Decisiones:
 

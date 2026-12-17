@@ -49,7 +49,8 @@ def margen_para_empezar(tipo: str) -> float:
     return MARGEN_MINIMO_S
 
 ERRORES = frozenset({"antes_de_enviar", "tras_enviar", "cerrado", "chat_sin_confirmar", "no_disponible",
-                     "no_empezado", "ya_empezado", "parada", "sin_caja"})  # sin_caja: Plan 2.0 (D7)
+                     "no_empezado", "ya_empezado", "parada", "sin_caja",  # sin_caja: Plan 2.0 (D7)
+                     "otra_publicacion"})  # CONTRATOS §45
 # `detalle` de un «cerrado» que salió DESPUÉS de pulsar Intro (CONTRATOS §29): a esa persona ya se le escribió.
 CERRADO_TRAS_PULSAR = "tras_pulsar"
 CLASES_PARADA = frozenset({"sesion_cerrada", "verificacion", "captcha", "demasiado_rapido", "restringido",

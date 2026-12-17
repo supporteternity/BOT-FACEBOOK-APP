@@ -35,6 +35,7 @@ from bot.agente.selectores import (
     OPERACIONES_COMENTARIOS,
     OPERACIONES_CREAR_COMENTARIO,
     RE_CAJA_RESPUESTA,
+    RE_ENLACE_POST,
     RE_FILTRO_RECIENTES,
     RE_FILTRO_RELEVANTES,
     RE_RESPONDER,
@@ -653,9 +654,57 @@ def _publicar(ctx: Contexto) -> tuple[str | None, str | None]:
     return None, None
 
 
-def _mencion(ctx: Contexto, texto: str, nombre: str, antes: str = "") -> dict:
+class OtraPublicacion(ErrorPantalla):
+    """CONTRATOS §45: la página abierta no es la publicación pedida (p. ej. el visor pasó a otro reel). No se escribió
+    nada; el VPS no manda el DM y vuelve a intentarlo más tarde (`otra_publicacion`)."""
+
+
+def _id_publicacion(url: str) -> tuple[str, str] | None:
+    """(tipo, id) de la publicación de una dirección: ("reel", n), ("pfbid", token) o ("numero", n). None si no se
+    sabe. Tipos distintos no se pueden comparar (Facebook redirige /<número> a /posts/pfbid…)."""
+    try:
+        u = urlparse(url or "")
+    except ValueError:
+        return None
+    reel = id_reel(url)
+    if reel is not None:
+        return ("reel", reel)
+    m = re.search(r"(?:^|[/=])(pfbid[0-9A-Za-z]+)", f"{u.path}?{u.query}")
+    if m:
+        return ("pfbid", m.group(1))
+    m = RE_ENLACE_POST.search(f"{u.path}?{u.query}")
+    if m:
+        return ("numero", next(g for g in m.groups() if g))
+    m = re.fullmatch(r"/(\d{1,25})/?", u.path)
+    return ("numero", m.group(1)) if m else None
+
+
+def _en_la_publicacion(ctx: Contexto, url: str, cid: str) -> bool:
+    """§45: ¿la página abierta es la publicación pedida? Reel: el mismo número en las dos direcciones. Publicación
+    normal: el mismo id si son del mismo tipo; si no se pueden comparar, solo si ESE comentario está en la página."""
+    try:
+        actual = _id_publicacion(ctx.pagina.url)
+        pedido = _id_publicacion(url)
+        if "reel" in ((pedido or ("",))[0], (actual or ("",))[0]):
+            return pedido is not None and pedido == actual
+        if pedido is not None and actual is not None and pedido[0] == actual[0]:
+            return pedido[1] == actual[1]
+        return bool(_articulo_por_id(ctx, cid).count())
+    except Exception:  # noqa: BLE001 — sin poder mirarlo, no se sabe: no se escribe
+        return False
+
+
+def _mencion(ctx: Contexto, url: str, cid: str, texto: str, nombre: str, antes: str = "") -> dict:
     """D7: comentario de primer nivel en la publicación con «@nombre» delante, eligiendo a la persona en el
-    desplegable de mención si sale (si no, queda «@nombre» escrito). SinCaja si no está la caja de la publicación."""
+    desplegable de mención si sale (si no, queda «@nombre» escrito). SinCaja si no está la caja de la publicación.
+    §45: antes de tocar nada, la página abierta tiene que ser la publicación pedida; si no, OtraPublicacion."""
+    if not _en_la_publicacion(ctx, url, cid):
+        try:
+            abierta = str(ctx.pagina.url)[:200]
+        except Exception:  # noqa: BLE001
+            abierta = "?"
+        raise ctx.error(f"La página abierta ({abierta}) no es la publicación pedida: no se escribe la "
+                        "@mención" + (f" (último intento: {antes})" if antes else ""), OtraPublicacion)
     nombre = normalizar(nombre).lstrip("@")
     marca = f"p{time.monotonic_ns()}"
     try:
@@ -714,7 +763,7 @@ def responder(ctx: Contexto, url: str, cid: str, texto: str, nombre: str = "", c
         bien = bool(nuevo) and _comprobar_padre(ctx, cid, nuevo, padre)
         return {"respuesta_id": nuevo if bien else None, "via": "respuesta", "existe": True}
     log.info("Sin caja en el comentario %s tras %s intentos: comentario con @mención (D7)", cid, INTENTOS_CAJA)
-    return _mencion(ctx, texto, nombre, ultimo)
+    return _mencion(ctx, url, cid, texto, nombre, ultimo)
 
 
 def _padre_en_pagina(ctx: Contexto, nuevo: str) -> str | None:

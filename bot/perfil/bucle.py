@@ -428,7 +428,7 @@ class Cerebro:
         relevantes = leido.get("orden") == "relevantes"
         # §42: la primera lectura de una publicación dada de alta por un aviso: el comentario del aviso (el primero
         # sin fecha, con «Más recientes» puesto) no es `anterior`.
-        aviso_nuevo = pid in self.por_aviso and leido.get("filtro") is True and not relevantes
+        aviso_nuevo = pid in self.por_aviso and leido.get("filtro") in (True, "recientes") and not relevantes
         detector.guardar_comentarios(self.conn, pid, leido.get("comentarios"), self.reloj(), aviso_nuevo=aviso_nuevo)
         self.por_aviso.discard(pid)
         if relevantes:

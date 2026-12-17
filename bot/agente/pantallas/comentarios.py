@@ -488,7 +488,13 @@ def _reel_ajeno(ctx: Contexto, url: str) -> bool:
 
 def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False,
          max_paginas: int = MAX_PAGINAS) -> dict:
-    """Comentarios de una publicación. Para al ver uno conocido (salvo `completo`: repaso de toda la publicación)."""
+    """Comentarios de una publicación. Para al ver uno conocido (salvo `completo`: repaso de toda la publicación).
+    Plan 2.0 (C9): primero la lectura directa, sin abrir el visor; si no sale, con Chrome (`origen = "chrome"`)."""
+    from bot.agente.pantallas.lectura_directa import leer_directo  # aquí: lectura_directa importa este módulo
+
+    directo = leer_directo(ctx, url, conocidos)
+    if directo is not None:
+        return directo
     vistos: dict[str, dict] = {}
     para_parar: set[str] = set()  # ids que llegaron con «Más recientes» puesto (los únicos que dejan parar)
     with Escucha(ctx.pagina, RUTA_GRAPHQL) as escucha:
@@ -552,10 +558,9 @@ def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False,
         recoger(filtro)
         conocido = any(c in conocidos for c in para_parar)
     _sigue_en(ctx, url)
-    origen = "json"
+    origen = "chrome"
     if not vistos:
         # Plan B: el DOM (artículos con enlace permanente). Sin JSON no hay número de autor fiable: solo el enlace.
-        origen = "dom"
         for art in articulos(ctx):
             cid, rid = _id_de_articulo(art)
             if cid is None or art.get("dentro"):

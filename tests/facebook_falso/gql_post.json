@@ -1,0 +1,60 @@
+{
+ "_nota": "SINTÉTICO (Plan 2.0, tarea 1): no es una captura real. Imita la forma de los comentarios que ya lee bot/agente/pantallas/comentarios.py (legacy_fbid, author, body, created_time, comment_parent). Nombres e ids falsos. Sustituir por una captura real anonimizada cuando haya cuenta de prueba.",
+ "data": {
+  "node": {
+   "__typename": "Feedback",
+   "id": "ZmVlZGJhY2s6MjAwMDAwMDAwMg==",
+   "comment_rendering_instance": {
+    "comments": {
+     "edges": [
+      {
+       "node": {
+        "__typename": "Comment",
+        "legacy_fbid": "3000000012",
+        "id": "Y29tbWVudDo3000000012",
+        "body": {
+         "text": "info"
+        },
+        "author": {
+         "__typename": "User",
+         "id": "4000000012",
+         "name": "Persona Falsa Doce",
+         "url": "https://www.facebook.com/profile.php?id=4000000012"
+        },
+        "created_time": 1765901200,
+        "depth": 0,
+        "comment_parent": null
+       }
+      },
+      {
+       "node": {
+        "__typename": "Comment",
+        "legacy_fbid": "3000000011",
+        "id": "Y29tbWVudDo3000000011",
+        "body": {
+         "text": "me interesa"
+        },
+        "author": {
+         "__typename": "User",
+         "id": "4000000011",
+         "name": "Persona Falsa Once",
+         "url": "https://www.facebook.com/profile.php?id=4000000011"
+        },
+        "created_time": 1765901100,
+        "depth": 0,
+        "comment_parent": null
+       }
+      }
+     ],
+     "page_info": {
+      "has_next_page": true,
+      "end_cursor": "Y3Vyc29yLWZhbHNvLTE="
+     }
+    }
+   }
+  }
+ },
+ "extensions": {
+  "is_final": true
+ }
+}

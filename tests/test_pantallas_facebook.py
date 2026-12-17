@@ -317,7 +317,7 @@ def test_estado_comentario_dice_si_el_comentario_esta_en_su_publicacion(fb):
 def test_lee_todos_los_comentarios_hasta_uno_conocido(fb):
     r = fb.leer_comentarios(f"{B}/5", {"9005"}, completo=False)
     ids = [c["id"] for c in r["comentarios"]]
-    assert r["filtro"] is True and r["conocido"] is True and r["origen"] == "json"
+    assert r["filtro"] is True and r["conocido"] is True and r["origen"] == "chrome"
     assert {"9008", "9007", "9006", "9005"} <= set(ids)  # con «Más relevantes» solo saldrían 9008 y 9002
     assert "9001" not in ids  # paró al llegar a uno conocido
 
@@ -326,7 +326,7 @@ def test_lee_aunque_facebook_cambie_el_nombre_de_la_consulta(fb, falso):
     # Auditoría 2 dic: con un nombre interno que no está en la lista, antes no leía nada por JSON.
     falso.op_lista = "CometUFICommentsProviderPaginationQuery"
     r = fb.leer_comentarios(f"{B}/5", {"9005"}, completo=False)
-    assert r["origen"] == "json" and {"9008", "9007", "9006", "9005"} <= {c["id"] for c in r["comentarios"]}
+    assert r["origen"] == "chrome" and {"9008", "9007", "9006", "9005"} <= {c["id"] for c in r["comentarios"]}
     assert all(c["fecha"] for c in r["comentarios"])  # con fecha: no se saltan como «anteriores»
 
 
@@ -334,7 +334,7 @@ def test_lee_los_comentarios_que_ya_vienen_en_la_pagina(fb, falso):
     # Auditoría 2 dic: los primeros comentarios vienen dentro del HTML, no por /api/graphql/.
     falso.inicial_en_html = True
     r = fb.leer_comentarios(f"{B}/5", set(), completo=False)
-    assert r["origen"] == "json"
+    assert r["origen"] == "chrome"
     primeros = {c["id"] for c in r["comentarios"]}
     assert len(primeros) >= 3 and all(c["fecha"] for c in r["comentarios"])
 

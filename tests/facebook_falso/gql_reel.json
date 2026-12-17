@@ -1,0 +1,102 @@
+{
+ "_nota": "SINTÉTICO (Plan 2.0, tarea 1): no es una captura real. Imita la forma de los comentarios que ya lee bot/agente/pantallas/comentarios.py (legacy_fbid, author, body, created_time, comment_parent). Nombres e ids falsos. Sustituir por una captura real anonimizada cuando haya cuenta de prueba.",
+ "data": {
+  "video": {
+   "id": "2000000001",
+   "feedback": {
+    "id": "ZmVlZGJhY2s6MjAwMDAwMDAwMQ==",
+    "comment_rendering_instance": {
+     "comments": {
+      "edges": [
+       {
+        "node": {
+         "__typename": "Comment",
+         "legacy_fbid": "3000000003",
+         "id": "Y29tbWVudDo3000000003",
+         "body": {
+          "text": "info"
+         },
+         "author": {
+          "__typename": "User",
+          "id": "4000000003",
+          "name": "Persona Falsa Tres",
+          "url": "https://www.facebook.com/profile.php?id=4000000003"
+         },
+         "created_time": 1765900300,
+         "depth": 0,
+         "comment_parent": null
+        }
+       },
+       {
+        "node": {
+         "__typename": "Comment",
+         "legacy_fbid": "3000000002",
+         "id": "Y29tbWVudDo3000000002",
+         "body": {
+          "text": "quiero info"
+         },
+         "author": {
+          "__typename": "User",
+          "id": "4000000002",
+          "name": "Persona Falsa Dos",
+          "url": "https://www.facebook.com/persona.falsa.dos"
+         },
+         "created_time": 1765900200,
+         "depth": 0,
+         "comment_parent": null
+        }
+       },
+       {
+        "node": {
+         "__typename": "Comment",
+         "legacy_fbid": "3000000004",
+         "id": "Y29tbWVudDo3000000004",
+         "body": {
+          "text": "yo también"
+         },
+         "author": {
+          "__typename": "User",
+          "id": "4000000004",
+          "name": "Persona Falsa Cuatro",
+          "url": "https://www.facebook.com/profile.php?id=4000000004"
+         },
+         "created_time": 1765900400,
+         "depth": 1,
+         "comment_parent": {
+          "legacy_fbid": "3000000002"
+         }
+        }
+       },
+       {
+        "node": {
+         "__typename": "Comment",
+         "legacy_fbid": "3000000001",
+         "id": "Y29tbWVudDo3000000001",
+         "body": {
+          "text": "info porfa"
+         },
+         "author": {
+          "__typename": "User",
+          "id": "4000000001",
+          "name": "Persona Falsa Uno",
+          "url": "https://www.facebook.com/profile.php?id=4000000001"
+         },
+         "created_time": 1765900100,
+         "depth": 0,
+         "comment_parent": null
+        }
+       }
+      ],
+      "page_info": {
+       "has_next_page": false,
+       "end_cursor": null
+      }
+     }
+    }
+   }
+  }
+ },
+ "extensions": {
+  "is_final": true
+ }
+}

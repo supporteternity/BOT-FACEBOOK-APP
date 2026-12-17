@@ -81,3 +81,28 @@ def _sin_chats_recordados():
     chat._CIFRADOS.clear()
     yield
     chat._CIFRADOS.clear()
+
+
+@pytest.fixture(autouse=True)
+def _sin_lectura_directa_real(monkeypatch):
+    """Plan 2.0 (C9): `contexto.request` de Playwright NO pasa por las rutas del Facebook falso (comprobado el 16 dic):
+    iría al Facebook real. En los tests contesta siempre 404 (→ plan B con Chrome), salvo que el test ponga su falso."""
+    try:
+        from bot.agente.pantallas import lectura_directa
+    except ImportError:  # sin Playwright no hay agente; y antes de la tarea 1 el módulo no existe
+        return
+
+    class _Cortado:
+        status, ok = 404, False
+
+        def text(self) -> str:
+            return ""
+
+    class _SinRed:
+        def get(self, *_a, **_k):
+            return _Cortado()
+
+        def post(self, *_a, **_k):
+            return _Cortado()
+
+    monkeypatch.setattr(lectura_directa, "_http", lambda _ctx: _SinRed())

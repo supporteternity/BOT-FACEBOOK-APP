@@ -37,7 +37,6 @@ def correos(monkeypatch):
 def base(conn, correos):
     textos.sembrar(conn)
     config.guardar(conn, "modo_prueba", False)
-    config.guardar(conn, "descanso", config.DEFAULTS["descanso"])  # conftest lo quita; aquí, el de fábrica
     return conn
 
 
@@ -288,37 +287,20 @@ def test_quien_recibio_el_privado_nunca_recibe_la_info(base, falso):
     assert info_mandada(falso) == []
 
 
-# ---------------------------------------------------------------- 7. descanso de noche
+# ---------------------------------------------------------------- 7. sin descanso de noche (Plan 2.0, D3)
 
 
 UTAH = AHORA.replace(hour=9)  # 02:00 en Utah (MST, UTC-7)
 
 
-def test_fin_del_descanso_de_la_pagina(base):
-    assert ritmo.fin_descanso(base, AHORA) is None  # 11:00 en Utah
-    fin = ritmo.fin_descanso(base, UTAH + timedelta(hours=1))
-    assert fin is not None and fin.astimezone(UTC) == AHORA.replace(hour=13)
-    config.guardar(base, "descanso", "")
-    assert ritmo.fin_descanso(base, UTAH) is None
-
-
-def test_en_el_descanso_no_sale_nada_y_a_las_6_sigue(base, falso):
+def test_a_las_2_de_la_noche_sale_igual(base, falso):
+    """Plan 2.0 (D3): sin descanso de noche. A las 02:30 de Utah el comentario se atiende."""
     meter_comentario(base, "c1", "Ana")
-    mensaje(base, "psid-tel", "mi número es 801 555 1234", cuando=UTAH)
     t = trabajador.Trabajador(base, graph_factory=falso.graph, rng=rng())
     t.vuelta(UTAH + timedelta(minutes=30))
-    assert falso.llamadas == []
-    assert fila(base, "c1")["estado"] == "pendiente"
-    assert base.execute("SELECT confirmacion FROM leads").fetchone()[0] == "pendiente"  # el lead sí se registra
-    t.vuelta(AHORA.replace(hour=13))  # 06:00
+    t.vuelta(UTAH + timedelta(minutes=31))
+    assert falso.llamadas
     assert fila(base, "c1")["estado"] == "completado"
-    assert falso.de("mensaje")  # la confirmación del número sale al acabar
-
-
-@pytest.mark.parametrize("valor", ["25:00-06:00", "02:00", "02:00-02:00"])
-def test_descanso_no_valido(valor):
-    with pytest.raises(config.ErrorConfig):
-        config.validar("descanso", valor)
 
 
 # ---------------------------------------------------------------- panel
@@ -336,19 +318,17 @@ def panel(base):
     return c
 
 
-def test_config_por_defecto_trae_el_descanso_de_noche():
-    assert config.DEFAULTS["descanso"] == "02:00-06:00" and config.DEFAULTS["palabras_clave"] == ["Salvaje"]
+def test_config_por_defecto_sin_descanso_de_noche():
+    assert "descanso" not in config.DEFAULTS and config.DEFAULTS["palabras_clave"] == ["Salvaje"]
 
 
-def test_ajustes_guarda_palabras_clave_y_descanso(panel, base):
+def test_ajustes_guarda_palabras_clave_sin_descanso(panel, base):
     r = panel.post("/ajustes", data={"tope_diario_dm": "1000", "tope_diario_desborde": "1000",
-                                     "palabras_clave": "Salvaje\ncurso gratis", "descanso_desde": "01:00",
-                                     "descanso_hasta": "05:30"})
+                                     "palabras_clave": "Salvaje\ncurso gratis"})
     assert r.status_code == 200
     assert config.leer(base, "palabras_clave") == ["Salvaje", "curso gratis"]
-    assert config.leer(base, "descanso") == "01:00-05:30"
     pagina = panel.get("/ajustes").text
-    assert 'name="palabras_clave"' in pagina and "curso gratis" in pagina and 'name="descanso_desde"' in pagina
+    assert 'name="palabras_clave"' in pagina and "curso gratis" in pagina and 'name="descanso_desde"' not in pagina
 
 
 def test_ajustes_rechaza_sin_palabra_clave(panel, base):
@@ -356,17 +336,12 @@ def test_ajustes_rechaza_sin_palabra_clave(panel, base):
     assert r.status_code == 400 and config.leer(base, "palabras_clave") == ["Salvaje"]
 
 
-def test_ajustes_sin_descanso_deja_la_pagina_sin_descanso(panel, base):
-    panel.post("/ajustes", data={"tope_diario_dm": "1000", "tope_diario_desborde": "1000", "palabras_clave": "ACADEMIA",
-                                 "descanso_desde": "", "descanso_hasta": ""})
-    assert config.leer(base, "descanso") == ""
-
-
 def test_textos_ya_no_ensena_la_respuesta_de_error(panel):
     assert "respuesta_error" not in panel.get("/textos").text  # Plan 2.0 (R6, P6)
 
 
-def test_inicio_ensena_descansando_en_el_descanso_de_la_pagina(panel, base, monkeypatch):
+def test_inicio_nunca_ensena_descansando(panel, base, monkeypatch):
+    """Plan 2.0 (D3): ni de noche sale «Descansando»."""
     from graph_falso import TOKEN
 
     from panel import app as panel_app
@@ -376,7 +351,7 @@ def test_inicio_ensena_descansando_en_el_descanso_de_la_pagina(panel, base, monk
     monkeypatch.setattr(panel_app, "ahora", lambda: UTAH + timedelta(hours=1))
     with base:
         base.execute("UPDATE estado_bot SET ultimo_latido = ? WHERE id = 1", (iso(UTAH + timedelta(hours=1)),))
-    assert "Descansando" in panel.get("/").text
+    assert "Descansando" not in panel.get("/").text
     monkeypatch.setattr(panel_app, "ahora", lambda: AHORA)
     with base:
         base.execute("UPDATE estado_bot SET ultimo_latido = ? WHERE id = 1", (iso(AHORA),))

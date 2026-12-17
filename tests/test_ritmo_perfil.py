@@ -1,5 +1,5 @@
-"""Ritmo del perfil (DISENO-PERFIL.md §5; CONTRATOS §9.5): 500/750/1000 con calentamiento, descanso en la zona del
-dueño, pausas, descansos largos y tope de lecturas."""
+"""Ritmo del perfil (DISENO-PERFIL.md §5; CONTRATOS §9.5): 500/750/1000 con calentamiento, pausas y tope de lecturas.
+Plan 2.0 (D3): sin descanso de noche ni descanso largo."""
 
 import random
 from datetime import UTC, datetime, timedelta
@@ -20,23 +20,6 @@ def dm_ok(conn, momento, n=1):
         for _ in range(n):
             conn.execute("INSERT INTO acciones (tipo, resultado, hecho_en, plataforma) VALUES ('dm', 'ok', ?, ?)",
                          (iso(momento), PERFIL.plataforma))
-
-
-def test_horas_activas_restan_el_descanso(conn):
-    assert ritmo.horas_activas(conn) == 20
-    config.guardar(conn, "perfil_descanso", "23:00-05:00")
-    assert ritmo.horas_activas(conn) == 18
-
-
-@pytest.mark.parametrize("tope", [500, 750, 1000])
-@pytest.mark.parametrize("cada", [450, 150, 40])
-def test_pausa_media_es_la_elegida_tras_el_calentamiento(conn, tope, cada):
-    """CONTRATOS §14.1: la pausa ya no sale del tope, sale de «Cada cuánto escribe»."""
-    config.guardar(conn, "perfil_tope_diario_dm", tope)
-    config.guardar(conn, "perfil_cada_dm", cada)
-    dm_ok(conn, AHORA - timedelta(days=20))  # el primer DM, hace 20 días: ya no hay calentamiento
-    assert ritmo_base.tope_dm(conn, AHORA, PERFIL) == tope
-    assert ritmo.pausa_media(conn, AHORA).total_seconds() == pytest.approx(cada)
 
 
 def test_por_defecto_cada_minuto(conn):
@@ -81,38 +64,9 @@ def test_pausa_minima_de_30_s(conn, monkeypatch):
     assert ritmo.pausa(conn, AHORA, random.Random(1)) == timedelta(seconds=30)
 
 
-@pytest.mark.parametrize("utc,descansa", [("08:59", False), ("09:00", True), ("12:59", True), ("13:00", False)])
-def test_descanso_de_2_a_6_en_la_hora_del_duenio(conn, utc, descansa):
-    h, m = map(int, utc.split(":"))
-    momento = datetime(2026, 12, 2, h, m, tzinfo=UTC)  # 02:00–06:00 en Utah = 09:00–13:00 UTC en invierno
-    fin = ritmo.fin_descanso(conn, momento)
-    assert (fin is not None) is descansa
-    if fin:
-        assert fin.astimezone(UTC) == datetime(2026, 12, 2, 13, 0, tzinfo=UTC)
-
-
-def test_descanso_en_verano_sigue_la_hora_del_duenio(conn):
-    assert ritmo.fin_descanso(conn, datetime(2026, 7, 1, 8, 30, tzinfo=UTC))  # 02:30 MDT (UTC−6)
-    assert ritmo.fin_descanso(conn, datetime(2026, 7, 1, 12, 30, tzinfo=UTC)) is None  # 06:30 MDT
-
-
-def test_descanso_que_cruza_la_medianoche_y_otra_zona(conn):
-    config.guardar(conn, "perfil_descanso", "23:00-05:00")
-    config.guardar(conn, "perfil_zona", "Europe/Madrid")
-    fin = ritmo.fin_descanso(conn, datetime(2026, 12, 1, 22, 30, tzinfo=UTC))  # 23:30 en Madrid
-    assert fin.astimezone(UTC) == datetime(2026, 12, 2, 4, 0, tzinfo=UTC)
-    assert ritmo.fin_descanso(conn, datetime(2026, 12, 2, 3, 0, tzinfo=UTC))  # 04:00 en Madrid
-    assert ritmo.fin_descanso(conn, datetime(2026, 12, 2, 4, 0, tzinfo=UTC)) is None
-
-
-def test_descanso_largo_cada_12_a_20_acciones():
-    c = ritmo.Contador(random.Random(5))
-    largos = [i for i in range(1, 200) if c.accion() is not None]
-    huecos = [b - a for a, b in zip([0, *largos], largos, strict=False)]
-    assert all(12 <= h <= 20 for h in huecos)
-    c2 = ritmo.Contador(random.Random(5))
-    duraciones = [d for d in (c2.accion() for _ in range(200)) if d]
-    assert all(timedelta(minutes=5) <= d <= timedelta(minutes=15) for d in duraciones)
+def test_sin_descanso_de_noche_ni_descanso_largo():
+    """Plan 2.0 (D3): ni descanso de 2 a 6 ni descanso largo cada 12-20 acciones."""
+    assert not hasattr(ritmo, "fin_descanso") and not hasattr(ritmo, "Contador")
 
 
 def test_cada_publicacion_cada_60_s():

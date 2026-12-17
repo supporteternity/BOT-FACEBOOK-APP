@@ -27,7 +27,7 @@ from bot.agente.procesos import sin_ventana
 
 log = logging.getLogger("bot.agente.vigilante")
 
-LIMITE = 10 * 60  # segundos sin ningún toque = colgado
+LIMITE = 3 * 60  # segundos sin ningún toque = colgado (Plan 2.0: antes 10 min)
 CADA = 30  # cada cuánto mira el hilo
 CODIGO_SALIDA = 3  # «reiniciado por cuelgue»
 ESPERA_CIERRE_S = 10  # lo que se deja a Chrome para cerrarse bien (guarda las cookies) antes de forzarlo

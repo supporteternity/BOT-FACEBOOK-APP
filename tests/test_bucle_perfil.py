@@ -1,5 +1,5 @@
 """Proceso `perfil` (DISENO-PERFIL.md §2.1, §5 y §6.3; CONTRATOS §9.5): modos de la fila 2, latidos, computadora sin
-señal, descanso, sesión, desborde con el perfil frenado y paradas."""
+señal, sesión, desborde con el perfil frenado y paradas."""
 
 import itertools
 import random
@@ -155,7 +155,8 @@ def test_pausa_y_apagado_del_panel(conn, vps):
     assert conn.execute("SELECT COUNT(*) FROM trabajos_perfil").fetchone()[0] == antes
 
 
-def test_descanso_de_2_a_6_nada_sale_y_los_comentarios_esperan(conn, vps):
+def test_de_noche_el_perfil_sigue_trabajando(conn, vps):
+    """Plan 2.0 (D3): sin descanso de 2 a 6. A las 02:25 de Utah el comentario se atiende."""
     _, agente, reloj = vps
     activar_post(conn)
     reloj.t = datetime(2026, 12, 2, 8, 50, tzinfo=UTC)  # 01:50 en Utah
@@ -163,14 +164,7 @@ def test_descanso_de_2_a_6_nada_sale_y_los_comentarios_esperan(conn, vps):
     c = cerebro(conn, agente, reloj)
     correr(c, agente, reloj, 5 * 60)
     agente.posts[POST] = [comentario("1", "777", reloj())]
-    correr(c, agente, reloj, 30 * 60)  # 02:25: descansando
-    assert modo(conn) == "descansando"
-    tipos = [f[0] for f in conn.execute("SELECT tipo FROM trabajos_perfil WHERE creado_en >= ?",
-                                        (iso(datetime(2026, 12, 2, 9, 0, tzinfo=UTC)),))]
-    assert tipos == ["autoprueba"]  # en el descanso, solo la autoprueba diaria
-    reloj.t = datetime(2026, 12, 2, 13, 0, tzinfo=UTC)  # 06:00
-    agente.latido()
-    correr(c, agente, reloj, 20 * 60)
+    correr(c, agente, reloj, 30 * 60)  # 02:25
     assert modo(conn) == "activo"
     assert conn.execute("SELECT estado FROM comentarios WHERE id = ?", (f"perfil:{POST}_1",)).fetchone()[0] == \
         "completado"

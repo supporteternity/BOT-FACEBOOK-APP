@@ -498,12 +498,11 @@ def test_otros_topes_no_valen(dueno, conn, valor):
 def test_ajustes_del_perfil_se_guardan_y_no_tocan_la_pagina(dueno, conn):
     r = perfil(dueno).post("/ajustes/perfil", data={
         "perfil_tope_diario_dm": "500",
-        "perfil_usuarios_prueba": "100012345\n@amiga.prueba", "descanso_desde": "01:30", "descanso_hasta": "05:30",
+        "perfil_usuarios_prueba": "100012345\n@amiga.prueba",
         "perfil_zona": "America/Mexico_City"})
     assert r.status_code == 200, r.text
     assert config.leer(conn, "perfil_modo_prueba") is False  # casilla desmarcada
     assert config.leer(conn, "perfil_usuarios_prueba") == ["100012345", "amiga.prueba"]
-    assert config.leer(conn, "perfil_descanso") == "01:30-05:30"
     assert config.leer(conn, "perfil_zona") == "America/Mexico_City"
     assert config.leer(conn, "modo_prueba") is True
     ev = conn.execute("SELECT plataforma FROM eventos WHERE tipo = 'modo_prueba'").fetchall()
@@ -514,7 +513,6 @@ def test_ajustes_del_perfil_se_guardan_y_no_tocan_la_pagina(dueno, conn):
     ({"perfil_antiguos_dia": "5000"}, "entre 1 y 200"),
     ({"perfil_antiguos_dia": "x"}, "tiene que ser un número"),
     ({"perfil_zona": "Marte/Base"}, "zona horaria"),
-    ({"descanso_desde": "02:00", "descanso_hasta": "02:00"}, "descanso diario"),
 ])
 def test_ajustes_del_perfil_malos_no_se_guardan(dueno, conn, datos, texto):
     antes = config.leer_todo(conn)

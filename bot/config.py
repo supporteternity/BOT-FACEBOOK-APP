@@ -36,7 +36,6 @@ DEFAULTS: dict[str, Any] = {
     # «Que el bot no se frene» (CONTRATOS §12, 1 dic). Palabra(s) que la persona escribe por Messenger para recibir la
     # información (sin distinguir mayúsculas ni acentos); la primera va en los textos con {palabra}.
     "palabras_clave": ["Salvaje"],  # Plan 2.0 (§4.5): antes «ACADEMIA»; no se cambia donde ya hay otra
-    "descanso": "02:00-06:00",  # descanso de noche de la Página, en la zona `perfil_zona`; "" = sin descanso
     "me_gusta": False,  # «me gusta» al comentario además del DM y la respuesta
     "responder_respuestas": False,  # atender también las respuestas a otros comentarios (no solo los de primer nivel)
     "modo_prueba": True,  # solo se actúa con `usuarios_prueba`; al resto se le apunta «lo habría enviado»
@@ -72,7 +71,6 @@ DEFAULTS: dict[str, Any] = {
     "perfil_publicaciones": "todas",
     "perfil_bandeja": "todos",  # el bot lee todos los chats del perfil (respuesta del dueño)
     "perfil_dias_publicaciones": 7,
-    "perfil_descanso": "02:00-06:00",  # 4 h cada noche, hora del cliente
     "perfil_zona": ZONA_HORARIA,
     # Lo antiguo con palabra clave (CONTRATOS §38, decisión del usuario, 15 dic): comentarios `saltado/anterior` y
     # chats sin contestar que llevan una de estas palabras reciben la información, solo con la cola nueva vacía.
@@ -181,12 +179,8 @@ def validar(clave: str, valor: Any) -> Any:
         raise ErrorConfig(f"{clave!r} tiene que estar entre {minimo} y {maximo}, llegó {valor!r}")
     if clave in OPCIONES and valor not in OPCIONES[clave]:
         raise ErrorConfig(f"{clave!r} solo admite {', '.join(map(str, OPCIONES[clave]))}, llegó {valor!r}")
-    if clave == "descanso" and valor and not _franja_valida(valor):
-        raise ErrorConfig(f"{clave!r} tiene que ser «HH:MM-HH:MM» (o vacío: sin descanso), llegó {valor!r}")
     if clave in ("palabras_clave", "perfil_palabras_antiguos") and (motivo := _motivo_palabras(valor)):
         raise ErrorConfig(motivo)
-    if clave == "perfil_descanso" and not _franja_valida(valor):
-        raise ErrorConfig(f"{clave!r} tiene que ser «HH:MM-HH:MM», llegó {valor!r}")
     if clave == "perfil_zona" and not _zona_valida(valor):
         raise ErrorConfig(f"{clave!r} no es una zona horaria conocida: {valor!r}")
     if clave == "perfil_version_minima_agente" and valor and not re.fullmatch(r"\d{1,6}(\.\d{1,6}){0,3}", valor):

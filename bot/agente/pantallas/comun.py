@@ -52,7 +52,9 @@ class Contexto:
         return self.pagina.locator(s.con(**valores) if valores else s.css)
 
     def ir(self, url: str) -> None:
+        """Plan 2.0 (C2): cierra las ventanas conocidas ANTES del vigía (como `ir_y_cerrar`)."""
         self.pagina.goto(url, wait_until="domcontentloaded", timeout=self.carga_ms)
+        cerrar_ventanas(self)
         self.revisar()
 
     def error(self, detalle: str, clase: type[ErrorPantalla] = ErrorPantalla) -> ErrorPantalla:

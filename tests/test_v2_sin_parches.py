@@ -21,3 +21,63 @@ def test_chat_py_sin_continue():
     from pathlib import Path
 
     assert "Continue" not in (Path(__file__).parent.parent / "bot/agente/pantallas/chat.py").read_text()
+
+
+# ---------------------------------------------------------------- tarea 11 (D3, C3)
+
+
+def test_sin_descanso_de_noche():
+    """D3: ni descanso de noche ni descansos largos. A las 03:00 (hora del cliente) la pausa sigue en 45-75 s."""
+    import random
+    from datetime import UTC, datetime
+
+    from bot import config, db
+    from bot.perfil import ritmo as ritmo_perfil
+
+    conn = db.conectar(":memory:")
+    db.migrar(conn)
+    a_las_3 = datetime(2026, 12, 17, 9, 0, tzinfo=UTC)  # 03:00 en México (UTC-6)
+    assert not hasattr(ritmo_perfil, "fin_descanso") and not hasattr(ritmo_perfil, "Contador")
+    assert "perfil_descanso" not in config.DEFAULTS and "descanso" not in config.DEFAULTS
+    rng = random.Random(3)
+    for _ in range(200):
+        assert 45 <= ritmo_perfil.pausa(conn, a_las_3, rng).total_seconds() <= 75
+
+
+class _PaginaLigera:
+    """Página de mentira: la URL y lo que contestan los selectores; `content()` no se puede llamar."""
+
+    def __init__(self, url, algo=False):
+        self.url, self.algo = url, algo
+        self.contenidos = 0
+
+    def evaluate(self, _js, _args=None):
+        return self.algo
+
+    def content(self):
+        self.contenidos += 1
+        return "<html><body></body></html>"
+
+
+class _NavLigero:
+    def __init__(self, pagina):
+        self.pagina = pagina
+
+
+def test_vigia_no_lee_toda_la_pagina():
+    """C3: si la URL, la sesión y los selectores de aviso, captcha y ventana están bien, no se copia la página."""
+    from bot.agente.pantallas import vigia
+
+    pagina = _PaginaLigera("https://www.facebook.com/messages/t/111")
+    vigia.revisar(_NavLigero(pagina), "100", "100")
+    assert pagina.contenidos == 0
+    # Si algún selector ve algo, se mira la página entera (como antes).
+    con_algo = _PaginaLigera("https://www.facebook.com/messages/t/111", algo=True)
+    vigia.revisar(_NavLigero(con_algo), "100", "100")
+    assert con_algo.contenidos == 1
+
+
+def test_vigilante_3_min():
+    from bot.agente import vigilante
+
+    assert vigilante.LIMITE == 3 * 60

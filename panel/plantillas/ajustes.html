@@ -71,18 +71,6 @@
     </div>
   </section>
 
-  {%- set franja_pagina = (cfg.descanso or '').split('-') + ['', ''] %}
-  <section class="tarjeta" aria-labelledby="t-descanso-pagina">
-    <h2 id="t-descanso-pagina">Descanso de noche</h2>
-    <div class="campo campo-franja">
-      <label for="descanso-pagina-desde">Desde</label>
-      <input id="descanso-pagina-desde" class="corto" type="time" name="descanso_desde" value="{{ franja_pagina[0] }}">
-      <label for="descanso-pagina-hasta">hasta</label>
-      <input id="descanso-pagina-hasta" class="corto" type="time" name="descanso_hasta" value="{{ franja_pagina[1] }}">
-    </div>
-    <p class="ayuda">Cada noche la Página no escribe a nadie (hora de {{ cfg.perfil_zona }}). Los comentarios de esas horas esperan y se atienden al acabar; los leads se siguen guardando. Deja las dos horas vacías para no descansar.</p>
-  </section>
-
   <section class="tarjeta" aria-labelledby="t-quien">
     <h2 id="t-quien">A quién atiende</h2>
     <div class="campo">

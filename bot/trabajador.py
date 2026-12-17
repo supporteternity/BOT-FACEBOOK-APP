@@ -6,8 +6,7 @@ Cada vuelta:
    `parado_revision` / `token_invalido` → nada; a los 15 min vuelve solo a `activo` para probar otra vez (CONTRATOS
    §12), o antes si una persona pulsa «Reanudar». «Pausar» del panel (`orden_pausa`) → modo `pausado`; al quitarlo,
    vuelve a `activo`.
-3. Descanso de noche (`descanso`, por defecto 02:00–06:00 en la zona del cliente): no sale nada; solo se registran los
-   leads. La Página ya no tiene la pausa de 30 min del cortacircuitos (§12).
+3. Plan 2.0 (D3): sin descanso de noche. La Página ya no tiene la pausa de 30 min del cortacircuitos (§12).
 4. Graph: se crea con los secretos del `.env` y se rehace si el `.env` cambia (token nuevo guardado en Conexión). Si
    faltan secretos META_*, no peta: evento (como mucho uno por hora) y espera.
 5. `procesar_mensajes` SIEMPRE (los leads se registran aunque el bot esté parado; la confirmación espera a que esté
@@ -29,7 +28,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from bot import alertas, config, db, graph, leads, limpieza, procesar, ritmo
+from bot import alertas, config, db, graph, leads, limpieza, procesar
 from bot.canal import PAGINA
 from bot.freno import Freno
 from bot.ritmo import _fecha, iso
@@ -145,11 +144,6 @@ class Trabajador:
         self._latido(ahora)
         self._tareas(ahora)
         modo = self._modo(ahora)
-        if ritmo.fin_descanso(self.conn, ahora):
-            # Descanso de noche (§12, punto 7): no sale nada. Los leads se registran y avisan igual (sin Graph, la
-            # confirmación y la información por Messenger esperan a las 06:00).
-            self._mensajes(None, ahora)
-            return self.espera_larga
         if not _correo_listo():
             # CONTRATOS §13: sin correo de alertas no sale nada; los leads se registran igual (sin Graph).
             alertas.apuntar_sin_correo(self.conn, ahora, CANAL)

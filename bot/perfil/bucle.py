@@ -4,7 +4,7 @@
 Orden de cada vuelta:
 1. Latido del proceso (`telemetria.perfil_latido`) y, cada minuto, las confirmaciones colgadas.
 2. Computadora: estado y correo si no da señales (`computadora`).
-3. Modo (`_modo`): freno (`frenado` vuelve solo), paradas de persona, apagado, pausa, computadora, descanso,
+3. Modo (`_modo`): freno (`frenado` vuelve solo), paradas de persona, apagado, pausa, computadora,
    ventana de inicio de sesión abierta y computadora con problemas (§15, punto 3).
 4. Leads: `procesar_mensajes` siempre (sin computadora o sin poder escribir, solo se registran).
 5. Con el perfil `activo` o `frenado`, la computadora conectada, sin «Pausa» y sin la ventana de inicio de sesión
@@ -16,7 +16,7 @@ Orden de cada vuelta:
 §42 (decisión del usuario, 15 dic): con `perfil_publicaciones = 'todas'`, la ventana de `perfil_dias_publicaciones`
 cuenta desde la última actividad de cada publicación (último comentario guardado, última vez en la biografía o en un
 aviso, o `primera_vez`). Un aviso de una caducada la vuelve a leer ya; el de una propia desconocida la da de alta con
-la dirección del aviso. Lo antiguo (§38) no cuenta para el descanso largo y no retrasa lo nuevo: con un comentario
+la dirección del aviso. Lo antiguo (§38) no retrasa lo nuevo: con un comentario
 nuevo en la cola, el paso siguiente va a los 30 s del antiguo.
 """
 
@@ -79,7 +79,7 @@ ESPERA_LARGA = 10.0
 # deciden el freno o una persona.
 TRANSITORIOS = ("activo", "pausado", "descansando", "sin_computadora", "computadora_desconectada",
                 "sin_internet_pc", "actualizar_computadora", "computadora_con_problemas", "ventana_sesion_abierta")
-MENSAJES = {"activo": "Activo", "pausado": "En pausa desde el panel", "descansando": "Descansando (descanso diario)",
+MENSAJES = {"activo": "Activo", "pausado": "En pausa desde el panel", "descansando": "Activo",
             "sin_computadora": "Falta vincular la computadora del perfil",
             "computadora_desconectada": "La computadora del perfil no da señales",
             "sin_internet_pc": "La computadora del perfil no tiene internet",
@@ -99,7 +99,6 @@ class Cerebro:
         self.reloj = reloj
         self.dormir = dormir
         self.rng = rng or random.Random()
-        self.contador = ritmo_perfil.Contador(self.rng)
         self.proximo_paso: datetime | None = None
         self.proxima_bandeja: datetime | None = None
         self.proximas_publicaciones: datetime | None = None
@@ -151,7 +150,7 @@ class Cerebro:
                 log.exception("Fallo al revisar los avisos del perfil")
 
     def _modo(self, ahora: datetime, pc: str) -> str:
-        """El modo de la fila 2 tras aplicar el freno, el panel, la computadora y el descanso."""
+        """El modo de la fila 2 tras aplicar el freno, el panel y la computadora (Plan 2.0, D3: sin descanso)."""
         if config.leer(self.conn, "perfil_apagado"):
             return "apagado"
         modo = freno_perfil.revisar(self.conn, ahora)
@@ -161,8 +160,6 @@ class Cerebro:
             nuevo = computadora.MODO_DE[pc]
         elif config.leer(self.conn, "perfil_orden_pausa"):
             nuevo = "pausado"
-        elif ritmo_perfil.fin_descanso(self.conn, ahora):
-            nuevo = "descansando"
         elif self._ventana():
             nuevo = "ventana_sesion_abierta"
         elif self._con_problemas(ahora):
@@ -532,22 +529,18 @@ class Cerebro:
                                  (PERFIL.plataforma, procesar.PUBLICA_ENVIADA)).fetchone() is not None
 
     def _pausar(self, antiguo: bool = False) -> None:
-        """La pausa tras una acción que sale (DM, respuesta o mensaje por Messenger), con su descanso largo. §42: lo
-        antiguo lleva la pausa de «Cada cuánto escribe» (los antiguos siguen espaciados) pero no cuenta para el
-        descanso largo."""
+        """La pausa tras una acción que sale (DM, respuesta o mensaje por Messenger): 45-75 s (Plan 2.0, D2), sin
+        descansos largos (D3). §42: lo antiguo lleva la misma pausa (los antiguos siguen espaciados)."""
         momento = self.reloj()
-        if antiguo:
-            espera = ritmo_perfil.pausa(self.conn, momento, self.rng)
-        else:
-            espera = ritmo_perfil.pausa(self.conn, momento, self.rng)
-            largo = self.contador.accion()
-            if largo:
-                log.info("Perfil: descanso largo de %s min", int(largo.total_seconds() // 60))
-                espera += largo
-        self.proximo_paso = momento + espera
+        self.proximo_paso = momento + ritmo_perfil.pausa(self.conn, momento, self.rng)
+
+    def _con_cola(self) -> bool:
+        return self.conn.execute("SELECT 1 FROM comentarios WHERE plataforma = ? AND estado IN "
+                                 "('pendiente', 'reintentar', 'publica_enviada') LIMIT 1",
+                                 (PERFIL.plataforma,)).fetchone() is not None
 
     def _autoprueba(self, ahora: datetime) -> None:
-        """Una vez al día, en el descanso: el agente abre cada pantalla sin actuar y mira los selectores."""
+        """Una vez al día, con la cola vacía: el agente abre cada pantalla sin actuar y mira los selectores."""
         dia = ahora.astimezone(ZoneInfo(config.leer(self.conn, "perfil_zona"))).date()
         if self.autoprueba_dia == dia or not config.leer(self.conn, "perfil_cuenta_id"):
             return
@@ -596,13 +589,12 @@ class Cerebro:
                 alertas.apuntar_sin_correo(self.conn, ahora, PERFIL)
                 self._mensajes(ahora, puede=False)
                 return ESPERA_LARGA
-            if pc == "conectada" and modo == "descansando" and not self._ventana():
-                self._autoprueba(ahora)
+            if pc == "conectada" and modo == "activo" and not self._ventana() and not self._con_cola():
+                self._autoprueba(ahora)  # Plan 2.0 (D3): sin descanso, una vez al día con la cola vacía
             # §15, punto 10: con «Pausa» puesta no se lee nada, aunque el perfil esté frenado. §15, punto 3: con la
             # ventana de inicio de sesión abierta, tampoco se encarga nada de Facebook.
             if pc != "conectada" or modo not in ("activo", PERFIL.modo_freno, "computadora_con_problemas") \
-                    or config.leer(self.conn, "perfil_orden_pausa") or self._ventana() \
-                    or ritmo_perfil.fin_descanso(self.conn, ahora):
+                    or config.leer(self.conn, "perfil_orden_pausa") or self._ventana():
                 self._mensajes(ahora, puede=False)
                 return ESPERA_LARGA
             if not self._sesion(ahora):

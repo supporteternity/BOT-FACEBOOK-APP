@@ -365,13 +365,13 @@ def test_tope_del_perfil_solo_admite_los_botones():
     with pytest.raises(config.ErrorConfig):
         config.validar("perfil_publicaciones", "algunas")
     with pytest.raises(config.ErrorConfig):
-        config.validar("perfil_descanso", "2-6")
+        config.validar("perfil_descanso", "02:00-06:00")  # Plan 2.0 (D3): la clave ya no existe
     with pytest.raises(config.ErrorConfig):
         config.validar("perfil_zona", "Marte/Olimpo")
     # 2 dic: entrar con la cuenta y que el bot ya trabaje: todas las publicaciones recientes, sin activarlas a mano.
     assert config.DEFAULTS["perfil_publicaciones"] == "todas"
     assert config.DEFAULTS["perfil_bandeja"] == "todos"
-    assert config.DEFAULTS["perfil_descanso"] == "02:00-06:00"
+    assert "perfil_descanso" not in config.DEFAULTS
 
 
 # ---------------------------------------------------------------- modo de prueba

@@ -594,8 +594,6 @@ def crear_app() -> FastAPI:
         faltan = bool(datos["pasos_pendientes"]) if "pasos_pendientes" in datos else None
         if modo_bot == "activo" and (faltan if faltan is not None else falta_configurar(conn, canal)):
             modo_bot = "falta_configurar"  # «Trabajando» no: no puede escribir a nadie hasta completar los pasos
-        if modo_bot == "activo" and descansa_pagina(conn, canal):
-            modo_bot = "descansando"
         if sin_computadora(canal):  # no es «no responde»: falta vincularla (capturas P5)
             sin_senal = False
             if modo_bot in ("activo", "falta_configurar"):
@@ -954,18 +952,13 @@ def crear_app() -> FastAPI:
                      cada_elegida=cfg[clave_cada],
                      cada_etiquetas={v: _duracion_corta(v) if v else "En cuanto comentan" for v in cadas})
         if cfg[clave_cada]:
-            horas = 24.0
-            if canal is PERFIL:
-                from bot.perfil import ritmo as ritmo_perfil
-
-                horas = ritmo_perfil.horas_activas(conn)
-            datos.update(al_ritmo=int(horas * 3600 // cfg[clave_cada]))
+            datos.update(al_ritmo=int(24 * 3600 // cfg[clave_cada]))  # Plan 2.0 (D3): sin descanso
         if canal is PERFIL:
             from bot.perfil import computadora
             from bot.perfil import ritmo as ritmo_perfil
 
             datos.update(cada_media=_duracion_corta(ritmo_perfil.pausa_media(conn, momento).total_seconds()),
-                         horas_activas=round(ritmo_perfil.horas_activas(conn)))
+                         horas_activas=24)
             datos.update(calentamiento=calentamiento(conn, momento),
                          tope_elegido=cfg["perfil_tope_diario_dm"],
                          estado_pc=computadora.etiqueta(conn, momento), pc=computadora.estado(conn, momento))
@@ -1066,10 +1059,6 @@ def crear_app() -> FastAPI:
 
         return canal is not PAGINA and not vinculo.vinculada()
 
-    def descansa_pagina(conn: sqlite3.Connection, canal: Canal) -> bool:
-        """La Página está en su descanso de noche (CONTRATOS §12, punto 7). Solo se enseña: el modo no cambia."""
-        return canal is PAGINA and ritmo.fin_descanso(conn, ahora()) is not None
-
     def falta_configurar(conn: sqlite3.Connection, canal: Canal = PAGINA) -> bool:
         return any(not p["hecho"] and not p["opcional"] for p in primeros_pasos(conn, canal))
 
@@ -1085,8 +1074,6 @@ def crear_app() -> FastAPI:
         pendientes = [p for p in pasos if not p["hecho"] and not p["opcional"]]
         if pendientes and datos["estado"]["modo"] == "activo":
             datos["estado"]["modo"] = "falta_configurar"
-        if datos["estado"]["modo"] == "activo" and descansa_pagina(conn, canal):
-            datos["estado"]["modo"] = "descansando"
         if sin_computadora(canal) and datos["estado"]["modo"] in ("activo", "falta_configurar"):
             datos["estado"]["modo"] = "sin_computadora"
         if datos["estado"]["modo"] == "activo" and canal is PERFIL and sin_trabajar(conn, ahora()):
@@ -1715,14 +1702,11 @@ def crear_app() -> FastAPI:
         («activadas» y «todos»). 750 y 1000 al día solo con «Entiendo el riesgo» (respuesta del dueño, 1 dic)."""
         form = await request.form()
         cfg = config.leer_todo(conn)
-        desde = str(form.get("descanso_desde", "")).strip()
-        hasta = str(form.get("descanso_hasta", "")).strip()
         escrito = {
             "perfil_tope_diario_dm": str(form.get("perfil_tope_diario_dm", cfg["perfil_tope_diario_dm"])).strip(),
             "perfil_modo_prueba": form.get("perfil_modo_prueba") == "1",
             "perfil_usuarios_prueba": _lineas(str(form.get("perfil_usuarios_prueba",
                                                            "\n".join(cfg["perfil_usuarios_prueba"])))),
-            "perfil_descanso": f"{desde}-{hasta}" if desde or hasta else cfg["perfil_descanso"],
             "perfil_zona": str(form.get("perfil_zona", cfg["perfil_zona"])).strip(),
             # §38: lo antiguo con palabra clave
             "perfil_antiguos": form.get("perfil_antiguos") == "1",
@@ -1745,9 +1729,6 @@ def crear_app() -> FastAPI:
                 raise ValueError(f"para subir el perfil a {tope} mensajes al día marca la casilla «Entiendo el riesgo». "
                                  "Con tantos mensajes a gente que no es tu amiga, Facebook puede bloquear los "
                                  "mensajes del perfil unos días.")
-            if not config._franja_valida(escrito["perfil_descanso"]):
-                raise ValueError("el descanso diario necesita una hora de inicio y otra de fin distintas "
-                                 "(por ejemplo, de 02:00 a 06:00).")
             if not config._zona_valida(escrito["perfil_zona"]):
                 raise ValueError(f"«{escrito['perfil_zona']}» no es una zona horaria conocida. Escríbela como "
                                  "America/Denver o Europe/Madrid.")
@@ -1791,13 +1772,7 @@ def crear_app() -> FastAPI:
             "usuarios_prueba": _lineas(form.get("usuarios_prueba", "\n".join(cfg["usuarios_prueba"]))),
             "me_gusta": form.get("me_gusta") == "1",
             "responder_respuestas": form.get("responder_respuestas") == "1",
-            # «Que el bot no se frene» (CONTRATOS §12): descanso de noche de la Página.
-            "descanso": cfg["descanso"],
         }
-        if "descanso_desde" in form or "descanso_hasta" in form:
-            desde_p = str(form.get("descanso_desde", "")).strip()
-            hasta_p = str(form.get("descanso_hasta", "")).strip()
-            escrito["descanso"] = f"{desde_p}-{hasta_p}" if desde_p or hasta_p else ""
         try:
             def numero(clave: str, que: str, nota: str = "") -> int:
                 """Número entre el mínimo y el máximo de config.RANGOS (auditoría 26 nov: sin máximo, un número
@@ -1814,9 +1789,6 @@ def crear_app() -> FastAPI:
             nuevos = {**escrito,
                       "tope_diario_dm": numero("tope_diario_dm", "«Máximo de mensajes privados al día»")}
             validar_compartidos(nuevos)
-            if nuevos["descanso"] and not config._franja_valida(nuevos["descanso"]):
-                raise ValueError("el descanso de noche necesita las dos horas, «desde» y «hasta», y que no sean "
-                                 "iguales (o las dos vacías: sin descanso).")
             for clave, valor in nuevos.items():
                 config.validar(clave, valor)
             clave_ghl = clave_ghl_del_form(form, nuevos["ghl_location_id"])

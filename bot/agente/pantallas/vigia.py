@@ -13,6 +13,7 @@ Señales (de más a menos fiables):
   aria-modal (desplegable que no tapa la página) no para por su nombre (11 dic).
 
 Sin Playwright: `analizar` trabaja con el HTML, la URL y la cookie. `revisar` lo aplica al navegador.
+Plan 2.0 (C3): `revisar` es ligero: la página entera solo se copia si la URL, la sesión o 3 selectores ven algo.
 """
 
 from __future__ import annotations
@@ -148,16 +149,47 @@ def analizar(html: str, url: str, cuenta_id: str = "", c_user=SIN_DATO) -> tuple
     return None
 
 
+# Plan 2.0 (C3): vigía ligero. Tres selectores (zona de aviso con texto fuera del contenido de la gente, captcha y
+# ventana modal). Si ninguno ve nada, la página es normal y no se copia entera. Si alguno ve algo, o no se puede
+# mirar, se analiza la página entera como antes.
+_LIGERO = """(marcas) => {
+  const gente = '[role="article"], [role="grid"], [role="row"], [role="log"], [role="gridcell"], [role="feed"]';
+  for (const e of document.querySelectorAll('[role="alert"], [role="alertdialog"], [role="status"], [role="dialog"], [aria-live], [aria-modal="true"]')) {
+    if (e.closest(gente)) continue;
+    if (e.matches('[aria-modal="true"], [role="alertdialog"]') || (e.innerText || '').trim()) return true;
+  }
+  for (const m of marcas) {
+    if (document.querySelector(`[id*="${m}" i], [class*="${m}" i], [name*="${m}" i], iframe[src*="${m}" i]`)) return true;
+  }
+  return false;
+}"""
+
+
+def _hay_algo(pagina) -> bool:
+    try:
+        return bool(pagina.evaluate(_LIGERO, list(MARCAS_CAPTCHA)))
+    except Exception:  # noqa: BLE001 — la página navega: se mira entera
+        return True
+
+
 def revisar(nav, cuenta_id: str, c_user) -> None:
     """Revisa la página actual del navegador del agente. Lanza AvisoFacebook (con captura) si hay que parar.
-    La página se deja tal cual: la persona lo resuelve en esa misma ventana (§4)."""
+    La página se deja tal cual: la persona lo resuelve en esa misma ventana (§4).
+    Plan 2.0 (C3): primero la URL y la sesión; luego 3 selectores; solo si ven algo, la página entera. Una ventana
+    desconocida se intenta cerrar una vez con Escape (C2) antes de parar."""
     pagina = nav.pagina
-    try:
-        html = pagina.content()
-    except Exception:  # noqa: BLE001 — «la página está navegando» justo tras un clic: se espera y se mira otra vez
-        pagina.wait_for_timeout(1_500)
-        html = pagina.content()
-    resultado = analizar(html, pagina.url, cuenta_id, c_user)
+    resultado = analizar("", pagina.url, cuenta_id, c_user)
+    if resultado is None:
+        if not _hay_algo(pagina):
+            return
+        resultado = _entera(pagina, cuenta_id, c_user)
+        if resultado is not None and resultado[0] == "desconocido":
+            try:
+                pagina.keyboard.press("Escape")
+                pagina.wait_for_timeout(800)
+                resultado = _entera(pagina, cuenta_id, c_user)
+            except Exception as e:  # noqa: BLE001 — no se pudo cerrar: se para como antes
+                log.info("No se pudo cerrar la ventana desconocida: %s", e)
     if resultado is None:
         return
     clase, detalle = resultado
@@ -168,3 +200,12 @@ def revisar(nav, cuenta_id: str, c_user) -> None:
         log.warning("No se pudo guardar la captura del aviso: %s", e)
         captura = None
     raise AvisoFacebook(clase, detalle, captura)
+
+
+def _entera(pagina, cuenta_id: str, c_user) -> tuple[str, str] | None:
+    try:
+        html = pagina.content()
+    except Exception:  # noqa: BLE001 — «la página está navegando» justo tras un clic: se espera y se mira otra vez
+        pagina.wait_for_timeout(1_500)
+        html = pagina.content()
+    return analizar(html, pagina.url, cuenta_id, c_user)

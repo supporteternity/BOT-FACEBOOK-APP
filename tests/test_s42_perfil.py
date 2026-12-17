@@ -188,7 +188,6 @@ def test_lo_antiguo_no_cuenta_para_el_descanso_largo_ni_retrasa_lo_nuevo(conn, v
     correr(c, agente, reloj, 60)
     salidos = [v for v in viejos if conn.execute("SELECT dm_en FROM comentarios WHERE id = ?", (v,)).fetchone()[0]]
     assert len(salidos) == 1
-    assert c.contador.hechas == 0  # lo antiguo no cuenta para el descanso largo
     antiguo_en = datetime.fromisoformat(
         conn.execute("SELECT dm_en FROM comentarios WHERE id = ?", (salidos[0],)).fetchone()[0])
     agente.posts[POST] = [comentario("77", "555", reloj())]

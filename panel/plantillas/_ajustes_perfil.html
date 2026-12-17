@@ -2,7 +2,6 @@
     compartido (enlace, palabras, leads…) va en _ajustes_compartidos.html (CONTRATOS §19). perfil_publicaciones y perfil_bandeja no se enseñan:
     los fijó el dueño («activadas» y «todos»). -#}
 {% import "_comun.html" as c with context %}
-{%- set franja = (cfg.perfil_descanso or '').split('-') + ['', ''] -%}
 <div class="encabezado">
   <div>
     <h1>Ajustes del perfil</h1>
@@ -56,17 +55,10 @@
     </div>
   </section>
 
-  <section class="tarjeta" aria-labelledby="t-descanso">
-    <h2 id="t-descanso">Descanso diario</h2>
-    <div class="campo campo-franja">
-      <label for="descanso-desde">Desde</label>
-      <input id="descanso-desde" class="corto" type="time" name="descanso_desde" value="{{ franja[0] }}" required>
-      <label for="descanso-hasta">hasta</label>
-      <input id="descanso-hasta" class="corto" type="time" name="descanso_hasta" value="{{ franja[1] }}" required>
-    </div>
-    <p class="ayuda">Cada noche el perfil descansa unas horas, como una persona: no escribe a nadie. Los comentarios de esas horas esperan y se atienden al acabar.</p>
+  <section class="tarjeta" aria-labelledby="t-zona">
+    <h2 id="t-zona">Zona horaria</h2>
     <div class="campo">
-      <label for="zona-perfil">Zona horaria del descanso</label>
+      <label for="zona-perfil">Zona horaria del dueño</label>
       <input id="zona-perfil" name="perfil_zona" value="{{ cfg.perfil_zona }}" list="zonas-perfil" autocomplete="off" spellcheck="false">
       <datalist id="zonas-perfil">
         {%- for z in ['America/Denver', 'America/Phoenix', 'America/Los_Angeles', 'America/Chicago', 'America/New_York', 'America/Mexico_City', 'America/Bogota', 'America/Lima', 'America/Argentina/Buenos_Aires', 'Europe/Madrid'] %}

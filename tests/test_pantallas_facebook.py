@@ -294,24 +294,6 @@ def test_comentario_no_disponible(fb, falso, url, cid):
     assert r["existe"] is False and falso.publicados == [] and pulsar.veces == 0
 
 
-def test_ya_respondido(fb):
-    assert fb.ya_respondido(f"{B}/5", "9200") is True
-    assert fb.ya_respondido(f"{B}/5", "9007") is False
-    assert fb.ya_respondido(f"{B}/10", "1") is None
-    fb.responder(f"{B}/5", "9007", "Ya te lo mandé", Pulsar())
-    assert fb.ya_respondido(f"{B}/5", "9007") is True
-
-
-def test_estado_comentario_dice_si_el_comentario_esta_en_su_publicacion(fb):
-    """CONTRATOS §44.5 b: el VPS lo mira antes del DM. Uno de otra publicación (16 dic: de otro reel) → False."""
-    assert fb.estado_comentario(f"{B}/5", "9200") == (True, True)
-    assert fb.estado_comentario(f"{B}/5", "9007")[1] is True
-    assert fb.estado_comentario(f"{B}/5", "9700") == (None, False)  # es del reel 12: aquí no está
-    assert fb.estado_comentario(f"{B}/reel/12", "9200") == (None, False)  # y al revés, en un reel
-    assert fb.estado_comentario(f"{B}/10", "1") == (None, False)  # «Este contenido no está disponible»
-    assert fb.estado_comentario(f"{B}/reel/12", "9700")[1] is True
-
-
 # ---------------------------------------------------------------- leer comentarios (§3.1)
 
 
@@ -368,24 +350,6 @@ def fb_alias(nav, falso, tmp_path):
     p.cuenta_id = "100"
     yield p
     nav.pagina.goto("about:blank")
-
-
-def test_ya_respondido_reconoce_las_respuestas_propias_por_alias(fb_alias, falso, tmp_path):
-    assert fb_alias.ya_respondido(f"{B}/5", "9700") is True
-    assert fb_alias.ya_respondido(f"{B}/5", "9800") is False  # la respuesta es de otra persona con alias
-    assert fb_alias.alias_propio() == "salvaje.oficial"
-    assert "salvaje.oficial" in (tmp_path / "cuenta_alias.json").read_text(encoding="utf-8")
-    visitas_perfil = [u for u in falso.visitas if "profile.php?id=100" in u]
-    assert len(visitas_perfil) == 1  # se averiguó una sola vez
-
-
-def test_sin_saber_el_alias_ya_respondido_no_dice_que_no(fb_alias, monkeypatch):
-    from bot.agente.pantallas import perfil
-
-    monkeypatch.setattr(perfil, "alias_de_cuenta", lambda ctx, numero: None)  # no se pudo averiguar
-    assert fb_alias.ya_respondido(f"{B}/5", "9700") is None
-    assert fb_alias.ya_respondido(f"{B}/5", "9800") is None  # una respuesta con alias podría ser nuestra
-    assert fb_alias.ya_respondido(f"{B}/5", "9007") is False  # sin respuestas: se sabe
 
 
 def test_respuesta_con_alias_se_publica_una_vez(fb_alias, falso):
@@ -783,24 +747,26 @@ def test_sin_su_caja_de_respuesta_comenta_con_mencion(fb, falso):
         (None, "@Sin Caja Ya te lo mandé, revisa tus mensajes")]
 
 
-def test_caja_de_respuesta_fuera_del_articulo_se_usa(fb, falso):
-    """Registro del cliente (14 dic, Nan Martinez): en el Facebook real la caja de «Responder» sale DEBAJO del
-    artículo del comentario, fuera de él. Antes: «No apareció el cuadro para responder dentro del comentario» y la
-    respuesta pública no salía nunca. Ahora se usa la caja nueva de SU comentario (y nunca la de la publicación)."""
+def test_caja_de_respuesta_fuera_del_articulo_va_por_mencion(fb, falso):
+    """Registro del cliente (14 dic): en el Facebook real la caja de «Responder» sale DEBAJO del artículo. Plan 2.0
+    (C5, D7): sin `_CAJA_CERCANA`, fuera del artículo no se busca: 1 reintento y comentario con @mención. Nunca en
+    otro comentario. Riesgo: en el real puede que todas las respuestas en publicaciones salgan con @mención."""
     falso.publicaciones["24"] = Publicacion("24", [Comentario("9950", "1950", "Caja Fuera", "Ventas")],
                                             rara="caja_fuera")
     r = fb.responder(f"{B}/24", "9950", "Ya te lo mandé, revisa tus mensajes", Pulsar())
-    assert r["via"] == "respuesta" and r["respuesta_id"]
-    assert [p["padre"] for p in falso.publicados] == ["9950"]
+    assert r["via"] == "mencion"
+    assert [(p["padre"], p["texto"]) for p in falso.publicados] == [
+        (None, "@Caja Fuera Ya te lo mandé, revisa tus mensajes")]
 
 
-def test_caja_fuera_con_varios_comentarios_responde_al_suyo(fb, falso):
+def test_caja_fuera_con_varios_comentarios_menciona_al_suyo(fb, falso):
     falso.publicaciones["25"] = Publicacion("25", [Comentario("9961", "1961", "Otra Persona", "Ventas"),
                                                    Comentario("9960", "1960", "La Buena", "Ventas")],
                                             rara="caja_fuera")
     r = fb.responder(f"{B}/25", "9960", "Ya te lo mandé, revisa tus mensajes", Pulsar())
-    assert r["via"] == "respuesta"
-    assert [p["padre"] for p in falso.publicados] == ["9960"]
+    assert r["via"] == "mencion"
+    assert [(p["padre"], p["texto"]) for p in falso.publicados] == [
+        (None, "@La Buena Ya te lo mandé, revisa tus mensajes")]
 
 
 def test_respuesta_publicada_como_comentario_suelto_para_el_perfil(fb, falso):
@@ -823,16 +789,6 @@ def test_sin_saber_de_que_cuelga_no_se_da_por_buena(fb, falso, monkeypatch):
                                             sin_padre_en_respuesta=True, rara="respuesta_suelta")
     r = fb.responder(f"{B}/22", "9930", "Ya te lo mandé, revisa tus mensajes", Pulsar())
     assert r == {"respuesta_id": None, "via": "respuesta", "existe": True}  # publicada, pero sin dar por buena
-
-
-def test_ya_respondido_no_dice_que_no_si_las_respuestas_estan_fuera_del_articulo(fb, falso):
-    """H2: «Ver 1 respuesta» y las respuestas van fuera del artículo: no se pueden desplegar desde él. Antes decía
-    «no» (y el VPS publicaba otra); ahora «no se sabe»."""
-    falso.publicaciones["23"] = Publicacion("23", [Comentario(
-        "9940", "1940", "Ya Atendida", "info",
-        respuestas=[Comentario("9941", "100", "Salvaje", "Ya te lo mandé, revisa tus mensajes")])],
-        rara="respuestas_fuera")
-    assert fb.ya_respondido(f"{B}/23", "9940") is None
 
 
 @pytest.mark.parametrize("texto, vale", [

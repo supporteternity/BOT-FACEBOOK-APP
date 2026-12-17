@@ -22,7 +22,7 @@ from bot import db
 from bot.ritmo import _fecha, iso
 
 ESCRITURA = frozenset({"enviar_dm", "enviar_mensaje", "responder"})
-LECTURA = frozenset({"dm_ya_enviado", "ya_respondido", "leer_publicaciones", "leer_comentarios",
+LECTURA = frozenset({"dm_ya_enviado", "leer_publicaciones", "leer_comentarios",
                      "leer_notificaciones", "leer_bandeja", "comprobar_sesion", "autoprueba"})
 CONTROL = frozenset({"abrir_sesion", "cerrar_sesion", "actualizar"})
 TIPOS = ESCRITURA | LECTURA | CONTROL
@@ -109,7 +109,7 @@ def guardar_resultado(conn: sqlite3.Connection, tid: int, resultado: dict, momen
             return "repetido" if t["resultado"] == texto else "conflicto"
         if t["estado"] == "caducado" or (t["estado"] == "cancelado" and t["entregado_en"]):
             # Llegó cuando el VPS ya no esperaba: se guarda para soporte y no cambia nada (la próxima vez el
-            # comentario pasa por `dm_ya_enviado` o `ya_respondido`, que miran en Facebook).
+            # comentario pasa por `dm_ya_enviado`, que mira en Facebook).
             conn.execute("UPDATE trabajos_perfil SET resultado = ?, tarde = 1 WHERE id = ? AND resultado IS NULL",
                          (texto, tid))
             return "tarde"

@@ -7,7 +7,7 @@ Cada método encarga un trabajo en `trabajos_perfil` y espera su resultado (lo t
 Al vencer el plazo sin resultado:
 - el trabajo seguía `pendiente` → `cancelado` → `ErrorRed(quiza_enviado=False)`: el agente nunca lo tuvo;
 - ya estaba `entregado` → `caducado` → `ErrorRed(quiza_enviado=True)`: incierto. La marca de la fila se queda y la
-  próxima vez se mira en Facebook (`dm_ya_enviado`, `ya_respondido`). Nunca se repite a ciegas.
+  próxima vez se mira en Facebook (`dm_ya_enviado`). Nunca se repite a ciegas.
 """
 
 from __future__ import annotations
@@ -159,33 +159,6 @@ class PerfilRemoto:
         r = self.encargar("responder", datos, trabajos.PLAZO_RESPUESTA, comment_id)
         via = r.get("via") if r.get("via") in ("respuesta", "mencion") else None
         return {"id": str(r.get("respuesta_id") or "")[:200], "via": via, "existe": r.get("existe") is not False}
-
-    def pagina_ya_respondio(self, comment_id: str) -> bool:
-        post, numero_c, c = self._comentario(comment_id)
-        r = self.encargar("ya_respondido", {"comentario_id": numero_c, "post_id": post, **self._url(c["enlace"])},
-                          trabajos.PLAZO_LECTURA, comment_id)
-        respondido = r.get("respondido")
-        if not isinstance(respondido, bool):
-            # Sin saberlo nunca se publica a ciegas: se reintenta más tarde.
-            raise ErrorRed("no se pudo saber si ya se respondió", quiza_enviado=False)
-        return respondido
-
-    def comentario_en_publicacion(self, comment_id: str) -> bool:
-        """CONTRATOS §44.5 b: ¿el comentario está en su publicación? Se mira antes del DM con el mismo trabajo que
-        `pagina_ya_respondio` (`ya_respondido`, que abre el comentario): una carga de página más por DM.
-        - `existe` true/false (agente de §44.5 b) manda;
-        - sin `existe` (agente anterior): si pudo mirar las respuestas (`respondido` true/false), el comentario se
-          abrió, así que está;
-        - si no se sabe, ErrorRed (fallo temporal): nunca vale como permiso para mandar el DM."""
-        post, numero_c, c = self._comentario(comment_id)
-        r = self.encargar("ya_respondido", {"comentario_id": numero_c, "post_id": post, **self._url(c["enlace"])},
-                          trabajos.PLAZO_LECTURA, comment_id)
-        existe = r.get("existe")
-        if isinstance(existe, bool):
-            return existe
-        if "existe" not in r and isinstance(r.get("respondido"), bool):
-            return True
-        raise ErrorRed("no se pudo comprobar que el comentario está en su publicación", quiza_enviado=False)
 
     def enviar_mensaje(self, persona: str, texto: str) -> dict:
         r = self.encargar("enviar_mensaje", {**self._destino(persona), "texto": texto, "marca": ""},

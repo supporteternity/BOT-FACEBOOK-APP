@@ -146,13 +146,6 @@ def test_responder_sin_caja_devuelve_el_error_sin_caja(ej, pf):
     assert r["error"] == "sin_caja"
 
 
-def test_ya_respondido_devuelve_tambien_si_el_comentario_esta(ej, pf):
-    """CONTRATOS §44.5 b: `existe` va en el resultado de `ya_respondido` (el VPS lo mira antes del DM)."""
-    r = ej.hacer(T("ya_respondido", post_id="5", comentario_id="9"), nada)
-    assert r == {"ok": True, "respondido": None, "existe": False}
-    assert pf.llamadas[-1] == ("estado_comentario", "https://www.facebook.com/5", "9")
-
-
 def test_leer_comentarios_conocidos_sin_prefijo(ej, pf):
     ej.hacer(T("leer_comentarios", post_id="5", conocidos=["perfil:5_9001", "9002"]), nada)
     assert pf.llamadas[-1][2] == {"9001", "9002"}

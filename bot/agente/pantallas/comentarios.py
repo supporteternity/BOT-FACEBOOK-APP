@@ -38,7 +38,6 @@ from bot.agente.selectores import (
     RE_FILTRO_RECIENTES,
     RE_FILTRO_RELEVANTES,
     RE_RESPONDER,
-    RE_VER_RESPUESTAS,
     RUTA_GRAPHQL,
     sel,
     url_comentario,
@@ -240,28 +239,6 @@ def _numero_de_enlace(h: str) -> str | None:
     if len(partes) == 3 and partes[0] == "people" and _digitos(partes[2]):
         return partes[2]
     return None
-
-
-def _es_de_cuenta(enlaces: list[str], cuenta_id: str, cuenta_alias: str | None = "") -> bool | None:
-    """¿El autor (primer enlace del comentario que no es su enlace permanente) es la cuenta del perfil?
-    `cuenta_alias`: el alias de la cuenta (facebook.com/<alias>); "" = no tiene; None = no se sabe.
-    True / False, o None si el autor sale por un alias y no se sabe el de la cuenta (CONTRATOS §15.1)."""
-    autores = [h for h in enlaces if h and not _es_permanente(h)][:2]  # foto y nombre: el mismo enlace
-    dudoso = False
-    for h in autores:
-        numero = _numero_de_enlace(h)
-        if numero is not None:
-            if cuenta_id and numero == cuenta_id:
-                return True
-            continue
-        alias = _alias(h)
-        if alias is None:
-            continue
-        if cuenta_alias is None:
-            dudoso = True
-        elif cuenta_alias and alias.casefold() == cuenta_alias.casefold():
-            return True
-    return None if dudoso else False
 
 
 def _boton(ctx: Contexto, dentro, patron: str):
@@ -514,21 +491,6 @@ _NOMBRE_AUTOR = """(a) => { for (const l of Array.from(a.querySelectorAll('a[hre
     const t = (l.innerText || '').replace(/\\s+/g, ' ').trim(); if (t) return t.slice(0, 80); }
   return ''; }"""
 MAX_RESUMEN = 300
-# La caja nueva más cercana al artículo, subiendo por sus contenedores mientras no lleven otro comentario de primer
-# nivel. Una sola caja nueva → se marca con `marca`; ninguna o varias → false (nunca se elige a ciegas).
-_CAJA_CERCANA = """(a, [cid, s, marca]) => {
-  const otros = (el) => Array.from(el.querySelectorAll('a[href]')).some(l => {
-    let u; try { u = new URL(l.href, location.href); } catch (e) { return false; }
-    const c = u.searchParams.get('comment_id');
-    return !!c && /^\\d+$/.test(c) && c !== cid && !u.searchParams.get('reply_comment_id'); });
-  let nodo = a.parentElement;
-  for (let i = 0; i < 6 && nodo && nodo !== document.body; i++, nodo = nodo.parentElement) {
-    if (otros(nodo)) return false;
-    const nuevas = Array.from(nodo.querySelectorAll(s)).filter(e => !e.hasAttribute('data-bot-previa'));
-    if (nuevas.length === 1) { nuevas[0].setAttribute('data-bot-caja', marca); return true; }
-    if (nuevas.length > 1) return false;
-  }
-  return false; }"""
 
 
 def _marcar_cajas(ctx: Contexto) -> None:
@@ -560,11 +522,11 @@ def resumen_cajas(datos: dict | None) -> str:
 
 
 def _editor(ctx: Contexto, articulo, cid: str = "", nombre: str = ""):
-    """El cuadro de respuesta de ESE comentario (CONTRATOS §28, §32 y §40). Primero, dentro de su artículo. Si no, el
-    que apareció al pulsar «Responder» justo debajo del artículo (así lo pinta el Facebook real, 14 dic), dentro de
-    un contenedor sin ningún otro comentario de primer nivel. Si no, en un reel (15 dic), la ÚNICA caja de la página
-    que «Responder» convirtió en la de responder a ese comentario (`_CAJA_GLOBAL`). Nunca otra: «Write a comment…»
-    sin cambios publica un comentario suelto (auditoría H1). Si falla, el error lleva un resumen de las cajas.
+    """El cuadro de respuesta de ESE comentario. Plan 2.0 (C5, D7): dentro de su artículo; si no, el que llama a
+    esto reintenta una vez y después comenta con @mención. Solo en un reel (15 dic; pendiente de la decisión de
+    Cristian, research.md R3), la ÚNICA caja de la página que «Responder» convirtió en la de responder a ese
+    comentario (`_CAJA_GLOBAL`). Nunca otra: «Write a comment…» sin cambios publica un comentario suelto (auditoría
+    H1). Si falla, el error lleva un resumen de las cajas.
     Devuelve (caja, fuera): `fuera` = es la caja de la página (§40.7: no se borra su mención)."""
     css = sel("comentario_editor").css
     dentro = articulo.locator(css)
@@ -575,13 +537,7 @@ def _editor(ctx: Contexto, articulo, cid: str = "", nombre: str = ""):
     while True:
         if dentro.count() and dentro.first.is_visible():
             return dentro.first, False
-        if cid:
-            try:
-                cerca = articulo.evaluate(_CAJA_CERCANA, [cid, css, marca])
-            except Exception:  # noqa: BLE001 — el artículo se repinta: se vuelve a mirar
-                cerca = False
-            if cerca and caja.count() and caja.first.is_visible():
-                return caja.first, False
+        if cid and es_reel(ctx.pagina.url):
             try:
                 datos = ctx.pagina.evaluate(_CAJA_GLOBAL, [css, nombre, RE_CAJA_RESPUESTA, marca])
             except Exception as e:  # noqa: BLE001 — la página se repinta: se vuelve a mirar
@@ -730,7 +686,7 @@ def responder(ctx: Contexto, url: str, cid: str, texto: str, nombre: str = "", c
     """Plan 2.0 (§4.2, D7): `{"respuesta_id", "via": "respuesta" | "mencion", "existe"}`.
     En la caja de ESE comentario; si no aparece, 1 reintento; si tampoco, comentario en la publicación con @mención.
     Comentario borrado (o la publicación) → `existe = False` y nada publicado (el VPS no manda el DM). Tras Intro
-    nunca se repite. `cuenta_alias` se queda para el trabajo `ya_respondido` (se quita en la tarea 9)."""
+    nunca se repite. `cuenta_alias` ya no se usa (se acepta por compatibilidad con el encargo)."""
     if not normalizar(texto):
         raise ErrorPantalla("Texto vacío: no se publica nada")
     ultimo = ""
@@ -800,90 +756,3 @@ def _comprobar_padre(ctx: Contexto, cid: str, nuevo: str, padre: str | None) -> 
     raise AvisoFacebook("desconocido", detalle, captura)
 
 
-def _desplegar(ctx: Contexto, articulo) -> bool:
-    """Pulsa «Ver N respuestas» hasta que no quede ninguno. False si había y no se pudo."""
-    for _ in range(6):
-        boton = _boton(ctx, articulo, RE_VER_RESPUESTAS)
-        if not boton.count():
-            return True
-        try:
-            boton.first.click()
-        except Exception:  # noqa: BLE001
-            return False
-        ctx.revisar()
-        ctx.pagina.wait_for_timeout(800)
-    return not _boton(ctx, articulo, RE_VER_RESPUESTAS).count()
-
-
-_VER_FUERA = """(args) => { const [css, patron] = args; const re = new RegExp(patron, 'i');
-  return Array.from(document.querySelectorAll(css)).some(b => !b.closest('[role="article"]') &&
-    re.test((b.innerText || b.textContent || '').trim()) && b.getBoundingClientRect().height > 0); }"""
-
-
-def _ver_respuestas_fuera(ctx: Contexto) -> bool:
-    """§28 (auditoría H2): ¿hay un «Ver N respuestas» FUERA de todo artículo? Entonces no se sabe de qué comentario
-    son esas respuestas ni si alguna es nuestra: «no se sabe», nunca «no hay»."""
-    try:
-        return bool(ctx.pagina.evaluate(_VER_FUERA, [sel("comentario_responder").css, RE_VER_RESPUESTAS]))
-    except Exception:  # noqa: BLE001
-        return True
-
-
-def _buscar_propia(ctx: Contexto, url: str, cid: str, cuenta_alias: str | None = "",
-                   prefijo: str = "") -> tuple[str | None, bool]:
-    """(id de una respuesta NUESTRA bajo el comentario —«?» si la hay pero sin id legible— o None, dudoso).
-    `dudoso`: hay respuestas con alias que podrían ser nuestras, pero no se sabe el alias de la cuenta, o hay
-    respuestas sin desplegar fuera del artículo (§28)."""
-    articulo = _abrir_comentario(ctx, url, cid)
-    if not _desplegar(ctx, articulo):
-        raise ctx.error(f"No se pudieron desplegar las respuestas del comentario {cid}")
-    sueltas = _ver_respuestas_fuera(ctx)
-    fin = time.monotonic() + ESPERA_CARGA_MS / 1000
-    while True:
-        dudoso = sueltas
-        for art in articulos(ctx):
-            c, r = _id_de_articulo(art)
-            if c != cid or r is None:
-                continue
-            if not normalizar(art.get("texto") or "").startswith(prefijo):
-                continue
-            propia = _es_de_cuenta(art.get("enlaces") or [], ctx.cuenta_id, cuenta_alias)
-            if propia:
-                return r or "?", False
-            dudoso = dudoso or propia is None
-        if time.monotonic() >= fin:
-            return None, dudoso
-        ctx.pagina.wait_for_timeout(PASO_MS)
-
-
-def _respuesta_propia(ctx: Contexto, url: str, cid: str, cuenta_alias: str | None = "", prefijo: str = "") -> str | None:
-    """Id de una respuesta NUESTRA bajo el comentario («?» si la hay pero sin id legible); None si no hay."""
-    return _buscar_propia(ctx, url, cid, cuenta_alias, prefijo)[0]
-
-
-def estado_comentario(ctx: Contexto, url: str, cid: str,
-                      cuenta_alias: str | None = "") -> tuple[bool | None, bool | None]:
-    """(respondido, existe) del trabajo `ya_respondido`.
-    `respondido` (§3.4): ¿hay una respuesta de la propia cuenta bajo el comentario? None = no se puede saber: también
-    si hay respuestas con alias y no se sabe el alias de la cuenta (CONTRATOS §15.1: nunca False a ciegas).
-    `existe` (CONTRATOS §44.5 b, lo mira el VPS antes del DM): True si se abrió el comentario; False si la publicación
-    dice que no está disponible o cargó con otros comentarios y ese no aparece; None si no se pudo saber."""
-    try:
-        propia, dudoso = _buscar_propia(ctx, url, cid, cuenta_alias)
-    except (NoDisponible, ComentarioNoEncontrado) as e:
-        log.warning("El comentario %s no está en su publicación: %s", cid, e.detalle)
-        return None, False
-    except ErrorPantalla as e:
-        log.warning("No se pudo abrir el comentario %s o mirar sus respuestas: %s", cid, e.detalle)
-        return None, None
-    if propia is not None:
-        return True, True
-    if dudoso:
-        log.warning("Comentario %s: hay respuestas que podrían ser nuestras y no se pueden comprobar: no se sabe", cid)
-        return None, True
-    return False, True
-
-
-def ya_respondido(ctx: Contexto, url: str, cid: str, cuenta_alias: str | None = "") -> bool | None:
-    """`ya_respondido` (§3.4): solo `respondido` de `estado_comentario`."""
-    return estado_comentario(ctx, url, cid, cuenta_alias)[0]

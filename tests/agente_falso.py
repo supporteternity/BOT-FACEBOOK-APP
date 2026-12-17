@@ -193,12 +193,6 @@ class AgenteFalso:
         self.respuestas.setdefault(cid, []).append(d["texto"])
         return {"ok": True, "respuesta_id": f"r{cid}"}
 
-    def _ya_respondido(self, d: dict) -> dict:
-        if not self._esta(d):  # el agente de verdad no puede mirar sus respuestas: no sabe
-            return {"ok": True, "respondido": None} if self.viejo else {"ok": True, "respondido": None, "existe": False}
-        r = {"ok": True, "respondido": bool(self.respuestas.get(d["comentario_id"]))}
-        return r if self.viejo else {**r, "existe": True}
-
     def _leer_publicaciones(self, d: dict) -> dict:
         return {"ok": True, "publicaciones": list(self.publicaciones)}
 

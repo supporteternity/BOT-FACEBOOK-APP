@@ -220,15 +220,6 @@ def test_dm_ya_enviado_sin_respuesta_clara_es_none(conn, vps, monkeypatch):
     assert remoto(conn, reloj, agente).dm_ya_enviado(cid) is None
 
 
-def test_ya_respondido_sin_respuesta_clara_no_publica(conn, vps, monkeypatch):
-    _, agente, reloj = vps
-    cid = comentario_perfil(conn)
-    monkeypatch.setattr(agente, "_ya_respondido", lambda d: {"ok": True, "respondido": None})
-    with pytest.raises(ErrorRed) as e:
-        remoto(conn, reloj, agente).pagina_ya_respondio(cid)
-    assert e.value.quiza_enviado is False
-
-
 def test_id_de_comentario_raro_no_crea_trabajo(conn, vps):
     _, _, reloj = vps
     with pytest.raises(ErrorRed):

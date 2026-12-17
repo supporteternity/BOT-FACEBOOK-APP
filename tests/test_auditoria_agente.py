@@ -59,23 +59,6 @@ B = "https://www.facebook.com"
 PERMA = f"{B}/5?comment_id=9200&reply_comment_id=9201"
 
 
-@pytest.mark.parametrize("enlaces, alias, esperado", [
-    ([f"{B}/profile.php?id=100", PERMA], None, True),  # por número: siempre se sabe
-    ([f"{B}/profile.php?id=111", PERMA], None, False),  # otra persona, por número
-    ([f"{B}/salvaje.oficial", PERMA], "salvaje.oficial", True),
-    ([f"{B}/Salvaje.Oficial/?comment_id=Y29tbWVudDo5MjAx&__cft__[0]=x", PERMA], "salvaje.oficial", True),
-    ([f"{B}/ana.lopez", PERMA], "salvaje.oficial", False),  # alias de otra persona
-    ([f"{B}/ana.lopez", PERMA], "", False),  # la cuenta no tiene alias: un alias nunca es ella
-    ([f"{B}/ana.lopez", PERMA], None, None),  # alias de la cuenta desconocido: no se sabe
-    ([f"{B}/salvaje.oficial", PERMA], None, None),
-    ([PERMA], None, False),  # el enlace permanente de la respuesta no es un autor
-    ([f"{B}/people/Ana-Lopez/111/", PERMA], None, False),
-    ([f"{B}/people/Salvaje/100/", PERMA], None, True),
-])
-def test_quien_es_el_autor_de_una_respuesta(enlaces, alias, esperado):
-    assert com._es_de_cuenta(enlaces, "100", alias) is esperado
-
-
 def _art(autor: str, rid: str, texto: str = "Ya te lo mandé, revisa tus mensajes") -> dict:
     return {"i": 0, "enlaces": [autor, f"{B}/5?comment_id=9200&reply_comment_id={rid}"],
             "perma": [f"{B}/5?comment_id=9200&reply_comment_id={rid}"], "texto": texto, "dentro": True}
@@ -106,23 +89,6 @@ def respuestas(monkeypatch):
         monkeypatch.setattr(com, "ESPERA_CARGA_MS", 0)
         return ctx
     return poner
-
-
-def test_ya_respondido_con_alias_conocido_desconocido_y_sin_respuestas(respuestas, monkeypatch):
-    ctx = respuestas([_art(f"{B}/salvaje.oficial", "9201")])
-    assert com.ya_respondido(ctx, f"{B}/5", "9200", "salvaje.oficial") is True
-    assert com.ya_respondido(ctx, f"{B}/5", "9200", None) is None  # sin saber el alias, nunca False
-    assert com.ya_respondido(ctx, f"{B}/5", "9200", "") is False
-    ctx = respuestas([_art(f"{B}/profile.php?id=111", "9201")])
-    assert com.ya_respondido(ctx, f"{B}/5", "9200", None) is False  # solo respuestas con número: se sabe
-    ctx = respuestas([])
-    assert com.ya_respondido(ctx, f"{B}/5", "9200", None) is False
-
-
-def test_responder_plan_b_no_confirma_con_alias_desconocido(respuestas, monkeypatch):
-    ctx = respuestas([_art(f"{B}/salvaje.oficial", "9201", "Ya te lo mandé")])
-    assert com._buscar_propia(ctx, f"{B}/5", "9200", None, "Ya te lo mandé") == (None, True)
-    assert com._buscar_propia(ctx, f"{B}/5", "9200", "salvaje.oficial", "Ya te lo mandé") == ("9201", False)
 
 
 def test_alias_de_la_url_final_del_perfil():
@@ -183,20 +149,6 @@ def test_alias_propio_que_no_se_pudo_averiguar_no_se_guarda(tmp_path, monkeypatc
     p.cuenta_id = "100"
     assert p.alias_propio() is None
     assert not (tmp_path / facebook.ARCHIVO_ALIAS).exists()
-
-
-def test_el_alias_que_manda_el_vps_manda(tmp_path, monkeypatch):
-    pytest.importorskip("playwright.sync_api")
-    from bot.agente.pantallas import facebook, perfil
-
-    monkeypatch.setattr(perfil, "alias_de_cuenta", lambda ctx, numero: pytest.fail("no hace falta averiguarlo"))
-    llamadas = []
-    monkeypatch.setattr(facebook.comentarios, "ya_respondido",
-                        lambda ctx, url, cid, alias: llamadas.append(alias) or True)
-    monkeypatch.setattr(facebook.PantallasFacebook, "contexto", lambda self, *a: object())
-    p = facebook.PantallasFacebook(NavFalso(), carpeta=tmp_path)
-    assert p.ya_respondido(f"{B}/5", "9200", "Salvaje.Oficial") is True
-    assert llamadas == ["Salvaje.Oficial"]
 
 
 # ---------------------------------------------------------------- 2. sin internet

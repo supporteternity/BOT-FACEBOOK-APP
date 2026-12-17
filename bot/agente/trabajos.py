@@ -20,7 +20,7 @@ from typing import Any
 
 # Trabajos que escriben en Facebook: solo en estos puede haber un «tras_enviar».
 ESCRITURA = frozenset({"enviar_dm", "enviar_mensaje", "responder"})
-LECTURA = frozenset({"dm_ya_enviado", "ya_respondido", "leer_publicaciones", "leer_comentarios",
+LECTURA = frozenset({"dm_ya_enviado", "leer_publicaciones", "leer_comentarios",
                      "leer_notificaciones", "leer_bandeja", "comprobar_sesion", "autoprueba"})
 CONTROL = frozenset({"abrir_sesion", "cerrar_sesion", "actualizar"})
 TIPOS = ESCRITURA | LECTURA | CONTROL

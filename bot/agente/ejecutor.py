@@ -230,12 +230,6 @@ class Ejecutor:
             return {"error": "sin_caja", "detalle": str(e)}
         return ok(**r)
 
-    def _ya_respondido(self, t: Trabajo, _antes) -> dict:
-        """`respondido` y, desde CONTRATOS §44.5 b, `existe` (¿el comentario está en su publicación?)."""
-        cid = _numero(t.datos, "comentario_id")
-        respondido, existe = self._p().estado_comentario(_url_post(t.datos), cid, _alias(t.datos))
-        return ok(respondido=respondido, existe=existe)
-
     def _leer_comentarios(self, t: Trabajo, _antes) -> dict:
         post_id = _numero(t.datos, "post_id")
         conocidos = t.datos.get("conocidos") or []

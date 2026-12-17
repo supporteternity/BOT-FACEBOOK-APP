@@ -11,7 +11,7 @@ pytest.importorskip("playwright.sync_api", reason="Playwright no está instalado
 from falso_facebook import Comentario, Publicacion
 from test_pantallas_facebook import B, Pulsar, falso, fb, nav  # noqa: F401 — fixtures del Facebook falso
 
-from bot.agente.pantallas import AvisoFacebook, ErrorPantalla, SinCaja, comentarios
+from bot.agente.pantallas import AvisoFacebook, SinCaja
 from bot.agente.pantallas import perfil as pantalla_perfil
 
 TEXTO = "Ya te lo mandé, revisa tus mensajes"
@@ -61,21 +61,6 @@ def test_reel_caja_fija_colgada_de_otro_comentario_sigue_parando(fb, falso):
 
 
 # ---------------------------------------------------------------- 2. diagnóstico de la caja
-
-
-def test_sin_caja_el_error_lleva_un_resumen_de_las_cajas(fb, falso, monkeypatch):
-    """Para calibrar con el Facebook real: cuántas cajas había, sus aria-label y si la previa cambió."""
-    falso.publicaciones["43"] = Publicacion("43", [Comentario("8830", "1830", "Sin Caja", "info")], rara="sin_caja")
-    monkeypatch.setattr(comentarios, "RE_CAJA_PUBLICACION", r"^nunca$")  # Plan 2.0: sin @mención posible
-    pulsar = Pulsar()
-    with pytest.raises(SinCaja) as e:
-        fb.responder(f"{B}/43", "8830", TEXTO, pulsar)
-    assert pulsar.veces == 0 and falso.publicados == []
-    detalle = e.value.detalle
-    assert "cajas=1" in detalle and "candidatas=0" in detalle and "Escribe un comentario" in detalle
-    assert "cambió=no" in detalle
-    resumen = detalle.split("[", 1)[1].split("]", 1)[0]
-    assert len(resumen) <= 300
 
 
 # ---------------------------------------------------------------- 4. URLs de reel y biografía larga

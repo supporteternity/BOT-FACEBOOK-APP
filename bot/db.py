@@ -214,7 +214,7 @@ MIGRACIONES: list[str] = [
     -- Trabajos que el VPS encarga a la computadora del perfil (DISENO-PERFIL.md §2.7).
     CREATE TABLE trabajos_perfil (
       id              INTEGER PRIMARY KEY AUTOINCREMENT,
-      tipo            TEXT NOT NULL,          -- enviar_dm | dm_ya_enviado | responder | ya_respondido | enviar_mensaje |
+      tipo            TEXT NOT NULL,          -- enviar_dm | dm_ya_enviado | responder | enviar_mensaje |
                                               -- leer_publicaciones | leer_comentarios | leer_notificaciones |
                                               -- leer_bandeja | comprobar_sesion | abrir_sesion | cerrar_sesion |
                                               -- autoprueba | actualizar

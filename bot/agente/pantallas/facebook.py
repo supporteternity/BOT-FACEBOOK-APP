@@ -172,13 +172,6 @@ class PantallasFacebook:
         """Plan 2.0: `{"respuesta_id", "via", "existe"}` (comentarios.responder)."""
         return comentarios.responder(self.contexto(antes_de_pulsar), url, cid, texto, nombre, cuenta_alias)
 
-    def ya_respondido(self, url: str, cid: str, cuenta_alias: str = "") -> bool | None:
-        return comentarios.ya_respondido(self.contexto(), url, cid, self._alias_para(cuenta_alias))
-
-    def estado_comentario(self, url: str, cid: str, cuenta_alias: str = "") -> tuple[bool | None, bool | None]:
-        """(respondido, existe): lo que devuelve el trabajo `ya_respondido` (CONTRATOS §44.5 b)."""
-        return comentarios.estado_comentario(self.contexto(), url, cid, self._alias_para(cuenta_alias))
-
     def leer_comentarios(self, url: str, conocidos: set[str], completo: bool) -> dict:
         return comentarios.leer(self.contexto(), url, conocidos, completo)
 

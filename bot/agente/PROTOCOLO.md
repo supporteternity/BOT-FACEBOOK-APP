@@ -58,7 +58,6 @@ Códigos:
 | `enviar_mensaje` | `numero`, `texto`, `marca` opcional | igual que `enviar_dm` |
 | `dm_ya_enviado` | `numero`, `marca`, `alias` opcional | `enviado: true \| false \| null` |
 | `responder` | `post_id`, `comentario_id`, `texto`, `url` opcional, `cuenta_alias` opcional | `respuesta_id: str \| null` |
-| `ya_respondido` | `post_id`, `comentario_id`, `url` opcional, `cuenta_alias` opcional | `respondido: true \| false \| null`, `existe: true \| false \| null` (CONTRATOS §44.5 b: el VPS lo mira antes de cada DM del perfil; `false` = la publicación dice «no disponible» o cargó con otros comentarios y ese no está) |
 | `leer_comentarios` | `post_id`, `url` opcional, `conocidos: [ids]`, `completo: bool` | `post_id`, `comentarios: [...]`, `filtro`, `fin`, `conocido`, `origen` |
 | `leer_publicaciones` | `cuenta_id` opcional, `reels: bool` | `publicaciones: [{id, url, tipo}]` |
 | `leer_notificaciones` | — | `publicaciones: [{id, url}]` |
@@ -145,13 +144,9 @@ Decisiones:
 
 - Grupos: el dueño dijo «todos los chats». El agente **no** lee grupos (no son de una persona y `confirmar_numero` en un grupo sería raro). ¿Se confirma?
 - Cabeceras con alias: si Facebook enlaza la cabecera del chat al alias y no al número, hace falta que el VPS mande `alias` en `enviar_dm` / `dm_ya_enviado`. Sin él → `chat_sin_confirmar` → `respuesta_alt`. Se verá en la fase 0.
-- `ya_respondido` y la respuesta confirmada «por recarga» buscan una respuesta de la cuenta bajo el comentario.
-  Resuelto (CONTRATOS §15.1): el agente averigua el alias de la cuenta una vez (abre `profile.php?id=<cuenta>` y lee
-  a qué dirección lleva Facebook) y lo guarda en `cuenta_alias.json` de su carpeta (7 días; «sin alias», 1 día). Si
-  el VPS manda `cuenta_alias`, manda ese. Mientras no lo sepa, una respuesta con alias bajo el comentario hace que
-  `ya_respondido` devuelva `null` (nunca `false`).
-- Lectura de comentarios (CONTRATOS §15.6): se pide **«Más recientes»** (nunca «Todos los comentarios») y se espera a
-  la lista nueva. Solo los comentarios que llegan después de poner el filtro sirven para dejar de leer (los del HTML
-  inicial son los «más relevantes»). Si el filtro no queda puesto, se lee como `completo` (`filtro: false`).
+- Plan 2.0 (tareas 8 y 9): ya no hay trabajo `ya_respondido` ni se busca la respuesta recargando la página. La
+  respuesta se confirma por la respuesta del servidor; si no llega, se da por publicada sin id y nunca se repite.
+- Lectura de comentarios (Plan 2.0, C9): primero la lectura directa sin abrir la página; si falla, Chrome lee la
+  primera página que trae la publicación, sin cambiar el orden ni cargar más.
 - Todos los selectores y textos están `POR_CALIBRAR` (fase 0). Los nombres de operación de `/api/graphql/` también.
 - El VPS debe entender `quedan_s`, `marca` y `contenido` como aquí. Si P2 elige otros nombres, se cambia aquí primero.

@@ -79,7 +79,7 @@ class EjecutorFalso:
 
 def dm_ok(t, pulsar):
     pulsar()
-    return trabajos.ok(recipient_id="perfil:111", message_id="f" * 32, ya_estaba=False)
+    return trabajos.ok(recipient_id="perfil:111", message_id="f" * 32)
 
 
 @pytest.fixture

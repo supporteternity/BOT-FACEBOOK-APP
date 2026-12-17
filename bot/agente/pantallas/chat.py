@@ -69,7 +69,7 @@ class Mensaje:
 
 @dataclass(frozen=True)
 class Envio:
-    """enviado | ya_estaba | cerrado | no_confirmado (se pulsó Intro pero no se pudo confirmar → incierto).
+    """enviado | cerrado | no_confirmado (se pulsó Intro pero no se pudo confirmar → incierto).
     Plan 2.0 (C1): `chat_url` = el chat donde se escribió (/messages/…), para ir directo la vez siguiente."""
 
     estado: str

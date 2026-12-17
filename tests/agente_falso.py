@@ -9,8 +9,8 @@ Lleva dentro un Facebook falso en memoria:
 - `cerrados`: personas que no aceptan mensajes.
 
 Guion (`cortar`, `parar_en`): en el trabajo n.º k de un tipo, cortar la red DESPUÉS de hacerlo en Facebook (el
-resultado no llega) o devolver una parada sin hacer nada. A propósito, el agente falso NO mira si ya mandó el DM
-(`ya_estaba`): así un DM repetido por el VPS se vería como dos mensajes en el chat.
+resultado no llega) o devolver una parada sin hacer nada. A propósito, el agente falso NO mira si ya mandó el DM:
+así un DM repetido por el VPS se vería como dos mensajes en el chat.
 """
 
 from __future__ import annotations
@@ -173,7 +173,7 @@ class AgenteFalso:
             return {"error": "cerrado"}
         firma = self._escribir(numero, d["texto"])
         self.chats_pedidos.append(d.get("chat"))  # contracts/agente-vps.md: el `chat` que mandó el VPS
-        return {"ok": True, "recipient_id": f"perfil:{numero}", "message_id": firma, "ya_estaba": False,
+        return {"ok": True, "recipient_id": f"perfil:{numero}", "message_id": firma,
                 "chat": d.get("chat") or f"/messages/t/{numero}/"}
 
     def _enviar_mensaje(self, d: dict) -> dict:

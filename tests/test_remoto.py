@@ -193,6 +193,15 @@ def test_otra_publicacion_no_salio_y_lleva_su_marca():
     assert not getattr(e.value, "sin_caja", False)
 
 
+def test_sin_caja_llega_como_sin_caja_y_no_como_resultado_no_valido():
+    """contracts/agente-vps.md: `sin_caja` → nada publicado (`quiza_enviado = False`) y su marca, para que procesar
+    deje `publica_fallida` y mande el DM. Antes faltaba en ERRORES y llegaba como «resultado no válido» (incierto)."""
+    with pytest.raises(ErrorRed) as e:
+        interpretar("responder", {"error": "sin_caja", "detalle": "ni caja ni @mención"})
+    assert e.value.quiza_enviado is False and e.value.sin_caja is True
+    assert "no válido" not in str(e.value)
+
+
 def test_ok_devuelve_los_datos():
     assert interpretar("comprobar_sesion", {"ok": True, "cuenta_id": "1", "sesion": True}) == {"cuenta_id": "1",
                                                                                                "sesion": True}

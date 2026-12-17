@@ -213,8 +213,8 @@ class Ejecutor:
         chat = _chat(t.datos)
         extra = {"chat_url": chat} if chat else {}
         envio = self._p().enviar(numero, texto, marca, antes_de_pulsar, _alias(t.datos, "alias"), **extra)
-        if envio.estado in ("enviado", "ya_estaba"):
-            r = ok(recipient_id=f"perfil:{numero}", message_id=envio.firma, ya_estaba=envio.estado == "ya_estaba")
+        if envio.estado == "enviado":  # contracts/agente-vps.md: `ya_estaba` desaparece (Plan 2.0)
+            r = ok(recipient_id=f"perfil:{numero}", message_id=envio.firma)
             if envio.chat_url:  # contracts/agente-vps.md: devuelve `chat` para que el VPS lo recuerde
                 r["chat"] = envio.chat_url
             return r

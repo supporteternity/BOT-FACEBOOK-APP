@@ -111,7 +111,7 @@ def test_tipo_desconocido(ej):
 
 def test_dm_quita_el_prefijo_perfil_y_devuelve_el_formato(ej, pf):
     r = ej.hacer(T("enviar_dm", **{**DM, "numero": "perfil:111"}), nada)
-    assert r == {"ok": True, "recipient_id": "perfil:111", "message_id": "f" * 32, "ya_estaba": False}
+    assert r == {"ok": True, "recipient_id": "perfil:111", "message_id": "f" * 32}
     assert pf.llamadas[-1] == ("enviar", "111", "utm_content=perfil-5", "")
 
 
@@ -128,7 +128,7 @@ def test_dm_con_chat_lo_pasa_a_la_pantalla_y_lo_devuelve(ej, pf, tipo):
     pf.envio = Envio("enviado", "f" * 32, chat_url="/messages/t/999")
     r = ej.hacer(T(tipo, **DM, chat="/messages/t/999"), nada)
     assert pf.chat_url == "/messages/t/999"
-    assert r == {"ok": True, "recipient_id": "perfil:111", "message_id": "f" * 32, "ya_estaba": False,
+    assert r == {"ok": True, "recipient_id": "perfil:111", "message_id": "f" * 32,
                  "chat": "/messages/t/999"}
 
 
@@ -150,13 +150,11 @@ def test_dm_con_chat_raro_lo_ignora_y_va_por_el_perfil(ej, pf, chat):
 
 
 @pytest.mark.parametrize("estado, esperado", [("cerrado", {"error": "cerrado"}),
-                                              ("no_confirmado", "tras_enviar"), ("ya_estaba", True)])
+                                              ("no_confirmado", "tras_enviar")])
 def test_resultados_del_envio(ej, pf, estado, esperado):
-    pf.envio = Envio(estado, "f" * 32 if estado == "ya_estaba" else None)
+    pf.envio = Envio(estado, None)
     r = ej.hacer(T("enviar_dm", **DM), nada)
-    if esperado is True:
-        assert r["ok"] and r["ya_estaba"] is True
-    elif isinstance(esperado, dict):
+    if isinstance(esperado, dict):
         assert r == esperado
     else:
         assert r["error"] == esperado

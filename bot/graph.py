@@ -260,8 +260,8 @@ class Graph:
             raise
         return True
 
-    def responder_comentario(self, comment_id: str, texto: str) -> dict:
-        """POST /{comment_id}/comments {message}."""
+    def responder_comentario(self, comment_id: str, texto: str, nombre: str = "") -> dict:
+        """POST /{comment_id}/comments {message}. `nombre` no se usa (la @mención es del perfil, D7)."""
         return self._llamar("POST", f"/{self._id(comment_id)}/comments", {"message": texto})
 
     def me_gusta(self, comment_id: str) -> None:

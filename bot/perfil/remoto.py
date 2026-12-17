@@ -148,12 +148,17 @@ class PerfilRemoto:
         enviado = r.get("enviado")
         return enviado if isinstance(enviado, bool) else None  # sin saberlo: None (nada público)
 
-    def responder_comentario(self, comment_id: str, texto: str) -> dict:
+    def responder_comentario(self, comment_id: str, texto: str, nombre: str = "") -> dict:
+        """Plan 2.0 (contracts/agente-vps.md): manda `nombre` (para la @mención, D7) y devuelve `via` y `existe`
+        (`existe = False`: el comentario ya no está y el VPS no manda el DM). Sin `existe` (agente anterior): True."""
         post, numero_c, c = self._comentario(comment_id)
         self._esperar_tras_dm(comment_id)
         datos = {"comentario_id": numero_c, "post_id": post, "texto": texto, **self._url(c["enlace"])}
+        if nombre := (nombre or c["nombre"] or "").strip()[:200]:
+            datos["nombre"] = nombre
         r = self.encargar("responder", datos, trabajos.PLAZO_RESPUESTA, comment_id)
-        return {"id": str(r.get("respuesta_id") or "")[:200]}
+        via = r.get("via") if r.get("via") in ("respuesta", "mencion") else None
+        return {"id": str(r.get("respuesta_id") or "")[:200], "via": via, "existe": r.get("existe") is not False}
 
     def pagina_ya_respondio(self, comment_id: str) -> bool:
         post, numero_c, c = self._comentario(comment_id)
@@ -246,6 +251,10 @@ def interpretar(tipo: str, resultado) -> dict:
         raise ErrorPerfil("destinatario_restringido", CODIGO_CERRADO_TRAS_PULSAR, detalle)  # §29: ya se le escribió
     if error in ("cerrado", "chat_sin_confirmar"):
         raise ErrorPerfil("destinatario_restringido", f"perfil/{error}", detalle)
+    if error == "sin_caja":  # Plan 2.0 (D7): reintento y @mención hechos en el agente; nada publicado
+        e = ErrorRed(f"{tipo}: sin_caja {detalle}".strip(), quiza_enviado=False)
+        e.sin_caja = True
+        raise e
     if error == "no_disponible":
         raise ErrorPerfil("no_respondible", "perfil/no_disponible", detalle)
     raise ParadaCanal(r["clase"], r["sin_enviar"], detalle)

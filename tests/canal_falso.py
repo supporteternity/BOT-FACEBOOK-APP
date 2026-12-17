@@ -54,7 +54,7 @@ class CanalFalso:
         self.enviados.append((persona, texto))
         return r
 
-    def responder_comentario(self, comment_id: str, texto: str) -> dict:
+    def responder_comentario(self, comment_id: str, texto: str, nombre: str = "") -> dict:
         r = self._resultado("responder_comentario", (comment_id, texto), {"id": f"resp-{comment_id}"})
         self.publicados.append((comment_id, texto))
         return r

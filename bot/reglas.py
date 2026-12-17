@@ -96,10 +96,10 @@ def ya_atendido(conn: sqlite3.Connection, user_id: str | None, post_id: str, sin
     `respuesta_error`: `completado_error` con `dm_texto_id`, CONTRATOS §41). Nunca se arriesga un segundo DM."""
     if not user_id:
         return False
-    marcas = ",".join("?" * len(CON_DM))
+    # Plan 2.0 (data-model.md §3): con la pública antes del DM, `completado` ya no quiere decir «con DM».
     return conn.execute(
-        f"SELECT 1 FROM comentarios WHERE user_id = ? AND post_id = ? AND (estado IN ({marcas}) OR dm_en IS NOT NULL "
-        "OR dm_texto_id IS NOT NULL OR motivo = 'dm_incierto') AND id != ? LIMIT 1", (user_id, post_id, *CON_DM, sin or "")).fetchone() is not None
+        "SELECT 1 FROM comentarios WHERE user_id = ? AND post_id = ? AND (dm_en IS NOT NULL "
+        "OR dm_texto_id IS NOT NULL OR motivo = 'dm_incierto') AND id != ? LIMIT 1", (user_id, post_id, sin or "")).fetchone() is not None
 
 
 def duracion_pausa(nivel: int) -> timedelta:

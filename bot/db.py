@@ -70,7 +70,7 @@ MIGRACIONES: list[str] = [
     );
     CREATE INDEX comentarios_cola ON comentarios(estado, listo_desde, recibido_en);
     CREATE UNIQUE INDEX un_dm_por_persona_y_post ON comentarios(user_id, post_id)
-      WHERE estado IN ('dm_enviado', 'completado');
+      WHERE estado IN ('dm_enviado', 'completado');  -- v4 (Plan 2.0): WHERE dm_en IS NOT NULL
 
     CREATE TABLE avisos_meta (                        -- últimos webhooks recibidos (Conexión / diagnóstico; 7 días)
       id              INTEGER PRIMARY KEY,
@@ -235,6 +235,12 @@ MIGRACIONES: list[str] = [
     # ventana de `perfil_dias_publicaciones` cuenta desde la última actividad, no desde que el bot la descubrió.
     """
     ALTER TABLE publicaciones ADD COLUMN vista_en TEXT;
+    """,
+    # v4 — Plan 2.0 (data-model.md §3): pública → 5 s → DM. Un comentario `completado` puede no tener DM (ya
+    # atendido, no acepta mensajes): el índice «un DM por persona y publicación» mira `dm_en`, no el estado.
+    """
+    DROP INDEX un_dm_por_persona_y_post;
+    CREATE UNIQUE INDEX un_dm_por_persona_y_post ON comentarios(user_id, post_id) WHERE dm_en IS NOT NULL;
     """,
 ]
 VERSION_ESQUEMA = len(MIGRACIONES)

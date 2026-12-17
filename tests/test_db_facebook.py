@@ -15,13 +15,13 @@ def _columnas(conn, tabla: str) -> set[str]:
     return {f[1] for f in conn.execute(f"PRAGMA table_info({tabla})")}
 
 
-def _comentario(conn, cid, user_id="psid-ana", post=POST, estado="pendiente", ignorar=False):
+def _comentario(conn, cid, user_id="psid-ana", post=POST, estado="pendiente", ignorar=False, dm_en=None):
     with conn:
         conn.execute("INSERT OR IGNORE INTO publicaciones (id, primera_vez) VALUES (?, ?)", (post, iso(AHORA)))
         conn.execute(
             f"INSERT {'OR IGNORE ' if ignorar else ''}INTO comentarios (id, post_id, user_id, nombre, texto, "
-            "recibido_en, estado, actualizado_en) VALUES (?, ?, ?, 'Ana López', 'info', ?, ?, ?)",
-            (cid, post, user_id, iso(AHORA), estado, iso(AHORA)))
+            "recibido_en, estado, actualizado_en, dm_en) VALUES (?, ?, ?, 'Ana López', 'info', ?, ?, ?, ?)",
+            (cid, post, user_id, iso(AHORA), estado, iso(AHORA), dm_en))
 
 
 def test_la_migracion_crea_las_tablas_del_contrato(conn):
@@ -30,7 +30,8 @@ def test_la_migracion_crea_las_tablas_del_contrato(conn):
             "estado_bot", "mensajes", "leads", "usuarios", "auditoria", "telemetria"} <= tablas
     assert not {"reels", "seguidores", "conversaciones", "envios"} & tablas
     # v2 (canal «perfil», fase P1): ver tests/test_db_v2.py. v3: `publicaciones.vista_en` (CONTRATOS §42).
-    assert db.VERSION_ESQUEMA == 3 and conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    # v4 (Plan 2.0, data-model.md §3): el índice «un DM por persona y publicación» mira `dm_en`.
+    assert db.VERSION_ESQUEMA == 4 and conn.execute("PRAGMA user_version").fetchone()[0] == 4
 
     assert _columnas(conn, "publicaciones") == {"id", "tipo", "enlace", "primera_vez", "activa", "plataforma",
                                                 "vista_en"}
@@ -58,25 +59,25 @@ def test_valores_por_defecto_de_un_comentario(conn):
     assert conn.execute("SELECT activa FROM publicaciones WHERE id = ?", (POST,)).fetchone()[0] == 1
 
 
-def test_un_solo_dm_completado_por_persona_y_publicacion(conn):
-    _comentario(conn, "c1", estado="completado")
+def test_un_solo_dm_por_persona_y_publicacion(conn):
+    # Plan 2.0 (data-model.md §3): cuenta `dm_en`, no el estado.
+    _comentario(conn, "c1", estado="completado", dm_en=iso(AHORA))
     with pytest.raises(sqlite3.IntegrityError):
-        _comentario(conn, "c2", estado="completado")  # la misma persona, la misma publicación
-    _comentario(conn, "c3", post=OTRO_POST, estado="completado")  # otra publicación: sí
-    _comentario(conn, "c4", user_id="psid-luis", estado="completado")  # otra persona: sí
-    assert conn.execute("SELECT COUNT(*) FROM comentarios WHERE estado = 'completado'").fetchone()[0] == 3
+        _comentario(conn, "c2", estado="completado", dm_en=iso(AHORA))  # la misma persona, la misma publicación
+    _comentario(conn, "c3", post=OTRO_POST, estado="completado", dm_en=iso(AHORA))  # otra publicación: sí
+    _comentario(conn, "c4", user_id="psid-luis", estado="completado", dm_en=iso(AHORA))  # otra persona: sí
+    assert conn.execute("SELECT COUNT(*) FROM comentarios WHERE dm_en IS NOT NULL").fetchone()[0] == 3
 
 
-def test_dm_enviado_tambien_cuenta_y_los_demas_estados_no(conn):
-    _comentario(conn, "c1", estado="dm_enviado")
-    with pytest.raises(sqlite3.IntegrityError):
-        _comentario(conn, "c2", estado="completado")
-    # Otros comentarios de la misma persona en la misma publicación que no llevan DM sí se guardan.
-    for i, estado in enumerate(("pendiente", "saltado", "simulado", "fallido", "completado_alt", "reintentar")):
+def test_sin_dm_los_demas_comentarios_de_la_persona_no_chocan(conn):
+    _comentario(conn, "c1", estado="completado", dm_en=iso(AHORA))
+    # Plan 2.0: con la pública antes del DM, otros comentarios suyos pueden quedar `completado` sin DM.
+    for i, estado in enumerate(("pendiente", "publica_enviada", "saltado", "simulado", "fallido", "completado",
+                                "reintentar")):
         _comentario(conn, f"x{i}", estado=estado)
-    # Y pasar uno de ellos a «completado» choca con el que ya tiene el DM.
+    # Y darle `dm_en` a uno de ellos choca con el que ya tiene el DM.
     with pytest.raises(sqlite3.IntegrityError), conn:
-        conn.execute("UPDATE comentarios SET estado = 'completado' WHERE id = 'x0'")
+        conn.execute("UPDATE comentarios SET dm_en = ? WHERE id = 'x0'", (iso(AHORA),))
 
 
 def test_comentarios_sin_user_id_no_chocan(conn):

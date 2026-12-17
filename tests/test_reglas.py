@@ -32,6 +32,8 @@ def test_es_equipo_por_nombre_o_id_sin_mayusculas_ni_tildes():
 
 def test_una_vez_por_persona_y_publicacion(conn):
     meter_comentario(conn, "c1", "ana", estado="completado")
+    with conn:  # Plan 2.0 (data-model.md §3): cuenta el DM (`dm_en`), no el estado
+        conn.execute("UPDATE comentarios SET dm_en = '2026-11-24T18:00:00+00:00' WHERE id = 'c1'")
     meter_comentario(conn, "c2", "ana")
     assert reglas.ya_atendido(conn, "psid-ana", POST, sin="c2")
     assert not reglas.ya_atendido(conn, "psid-ana", f"{PAGINA}_2")  # en otra publicación, otro DM
@@ -40,10 +42,12 @@ def test_una_vez_por_persona_y_publicacion(conn):
 
 
 def test_sin_dm_entregado_no_cuenta_como_atendido(conn):
-    for i, estado in enumerate(("completado_alt", "saltado", "simulado", "fallido", "pendiente")):
+    for i, estado in enumerate(("completado", "publica_enviada", "saltado", "simulado", "fallido", "pendiente")):
         meter_comentario(conn, f"c{i}", "ana", estado=estado)
-    assert not reglas.ya_atendido(conn, "psid-ana", POST)
-    meter_comentario(conn, "c9", "ana", estado="dm_enviado")
+    assert not reglas.ya_atendido(conn, "psid-ana", POST)  # Plan 2.0: `completado` sin DM no cuenta
+    meter_comentario(conn, "c9", "ana", estado="completado")
+    with conn:
+        conn.execute("UPDATE comentarios SET dm_en = '2026-11-24T18:00:00+00:00' WHERE id = 'c9'")
     assert reglas.ya_atendido(conn, "psid-ana", POST)
     assert not reglas.ya_atendido(conn, "psid-ana", POST, sin="c9")  # el propio comentario no cuenta
 

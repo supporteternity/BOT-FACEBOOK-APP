@@ -5,7 +5,7 @@ hushreply, trabaja sobre una cola en SQLite: nada se pierde si el proceso se rei
 
 Máquina de estados de `comentarios.estado` (Plan 2.0, data-model.md §2; perfil y Página igual):
 
-    pendiente ──reglas──> saltado (propio, equipo, ofensivo, ya_atendido, respuesta_a_comentario,
+    pendiente ──reglas──> saltado (propio, ya_atendido, respuesta_a_comentario,
         │                          publicacion_inactiva, caducado, no_existe)
         ├──modo de prueba──> simulado (en `motivo`, lo que habría enviado)
         └──respuesta pública (ok, o falla 2 veces: motivo publica_fallida)──> publica_enviada ──5 s──> DM
@@ -958,9 +958,6 @@ def _error_dm_v2(conn: sqlite3.Connection, graph: Graph, cid: str, e: Exception,
     _cambiar(conn, cid, ahora, estado="reintentar", motivo=None, dm_texto_id=None, intentos=intentos,
              listo_desde=iso(ahora + REINTENTO_DM_V2), **comun)
     return "reintentar"
-
-
-NO_ESTA = "no_esta"  # CONTRATOS §44.5 b: el comentario no está en su publicación (p. ej. de otro reel)
 
 
 def _antes_de_su_turno(conn: sqlite3.Connection, ahora: datetime, canal: Canal) -> bool:

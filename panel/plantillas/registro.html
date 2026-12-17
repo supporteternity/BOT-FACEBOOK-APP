@@ -58,7 +58,7 @@
       <td role="cell" class="col-usuario" data-titulo="Persona"><strong>{{ f.nombre or '—' }}</strong></td>
       <td role="cell" class="col-texto" data-titulo="Comentario">{{ f.texto or '' }}</td>
       <td role="cell" class="col-estado" data-titulo="Estado"><span class="etiqueta tono-{{ tono }}" title="{{ f.estado }}">{{ nombre }}</span></td>
-      <td role="cell" class="col-detalle" data-titulo="Detalle">{% if f.motivo %}{{ c.MOTIVOS.get(f.motivo, f.motivo) }}{% endif %}{% if f.ultimo_error %} {{ f.ultimo_error }}{% endif %}{% if f.codigo_error %} <span class="tenue pequena">(código {{ f.codigo_error }})</span>{% endif %}
+      <td role="cell" class="col-detalle" data-titulo="Detalle">{% if f.motivo %}{{ c.MOTIVOS.get(f.motivo, f.motivo) }}{% endif %}{% if f.via == 'mencion' %} <span class="pequena">Respondido con @mención (no salió la caja del comentario).</span>{% endif %}{% if f.ultimo_error %} {{ f.ultimo_error }}{% endif %}{% if f.codigo_error %} <span class="tenue pequena">(código {{ f.codigo_error }})</span>{% endif %}
         {%- if f.enlace %} <a class="pequena" href="{{ f.enlace }}" target="_blank" rel="noopener noreferrer">Ver publicación</a>{% endif %}
         {%- if f.user_id %}<br><span class="tenue pequena">id de Facebook: <code class="id-facebook">{{ f.user_id }}</code></span>{% endif %}</td>
       <td role="cell" class="col-accion" data-titulo="">{% if f.estado == 'fallido' and f.dm_en %}

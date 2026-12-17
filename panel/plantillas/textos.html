@@ -20,6 +20,9 @@
 {% if error == 'vacio' %}
 <div class="aviso aviso-rojo" role="alert">{{ c.icono('alerta') }}<div><h2>No se ha guardado</h2><p>El texto está en blanco. Escribe algo o desactiva esa versión.</p></div></div>
 {% endif %}
+{% if error == 'ultimo' %}
+<div class="aviso aviso-rojo" role="alert">{{ c.icono('alerta') }}<div><h2>No se ha guardado</h2><p>El mensaje privado y la respuesta pública necesitan al menos una versión activa. Activa otra antes de desactivar esta.</p></div></div>
+{% endif %}
 {% if error == 'landing' %}
 <div class="aviso aviso-rojo" role="alert">{{ c.icono('alerta') }}<div><h2>No se ha guardado</h2><p>El mensaje privado tiene que llevar <strong>{landing}</strong>. Sin el enlace, el perfil no puede comprobar que el mensaje llegó y no se lo manda a nadie. Escribe {landing} tal cual (no pegues la URL): el bot pone tu enlace.</p></div></div>
 {% endif %}

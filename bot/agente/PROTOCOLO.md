@@ -1,6 +1,6 @@
 # Protocolo computadora ↔ VPS (lado del agente)
 
-Versión del protocolo: **1**. Base: DISENO-PERFIL.md §2.7 y §3.
+Versión del protocolo: **1**. Plan 2.0: los trabajos cambian (ver §3) y el VPS pide un agente 2.0.0 o más nuevo (`VERSION_MINIMA_AGENTE`). Base: DISENO-PERFIL.md §2.7 y §3.
 Aquí está lo que el agente hace **de verdad** y cómo se leyó lo que §2.7 deja abierto.
 La fase P2 (API y `PerfilRemoto` en el VPS) tiene que cumplir esto, o cambiarlo aquí primero.
 
@@ -56,10 +56,10 @@ Códigos:
 |---|---|---|
 | `enviar_dm` | `numero` (o `alias`), `texto`, **`marca`** (obligatoria), `alias` opcional | `recipient_id: "perfil:<n>"`, `message_id: <firma>`, `ya_estaba: bool` |
 | `enviar_mensaje` | `numero`, `texto`, `marca` opcional | igual que `enviar_dm` |
-| `responder` | `post_id`, `comentario_id`, `texto`, `url` opcional, `cuenta_alias` opcional | `respuesta_id: str \| null` |
-| `leer_comentarios` | `post_id`, `url` opcional, `conocidos: [ids]`, `completo: bool` | `post_id`, `comentarios: [...]`, `filtro`, `fin`, `conocido`, `origen` |
+| `responder` | `post_id`, `comentario_id`, `texto`, `url` opcional, `cuenta_alias` opcional, `nombre` opcional (Plan 2.0, para la @mención) | `respuesta_id: str \| null`, `via: "respuesta" \| "mencion" \| null`, `existe: bool` (`false`: el comentario ya no está y el VPS no manda el DM) |
+| `leer_comentarios` | `post_id`, `url` opcional, `conocidos: [ids]`, `completo: bool` | `post_id`, `comentarios: [...]`, `filtro`, `fin`, `conocido`, `origen: "directo" \| "chrome"` (Plan 2.0, C9: primero sin abrir la página) |
 | `leer_publicaciones` | `cuenta_id` opcional, `reels: bool` | `publicaciones: [{id, url, tipo}]` |
-| `leer_notificaciones` | — | `publicaciones: [{id, url}]` |
+| `leer_notificaciones` | — | Plan 2.0: `avisos: [{post_id, url, comentario_id \| null, agrupado}]` (antes `publicaciones`) |
 | `leer_bandeja` | `firmas: {numero: ultimo_visto}`, `max_chats` (1–50, por defecto 15) | ver §6 |
 | `comprobar_sesion` | — | `cuenta_id: str \| null`, `sesion: bool` |
 | `autoprueba` | — | `correcta: bool`, `fallos: [str]` |

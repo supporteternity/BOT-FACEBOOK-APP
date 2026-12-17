@@ -12,7 +12,7 @@ PAGINA_OPCIONES = (250, 500, 1000, 1300, 1500)
 
 
 def test_opciones_del_contrato():
-    assert config.TOPES_DIA["perfil_tope_diario_dm"] == (PERFIL_OPCIONES, 500)
+    assert config.TOPES_DIA["perfil_tope_diario_dm"] == (PERFIL_OPCIONES, 1000)  # Plan 2.0 (P2)
     assert config.TOPES_DIA["tope_diario_dm"] == (PAGINA_OPCIONES, 1000)
     assert config.OPCIONES["perfil_tope_diario_dm"] == PERFIL_OPCIONES
 
@@ -23,7 +23,7 @@ def test_inicio_del_perfil_enseña_la_tarjeta_con_todos_los_botones(dueno):  # n
     for v in PERFIL_OPCIONES:
         assert f'name="tope" value="{v}"' in html
     assert 'name="tope" value="1000" checked' in html  # Plan 2.0 (P2): tope de fábrica 1000
-    assert html.count("velocidad-riesgo") == 3 and 'name="entiendo_riesgo"' in html  # 750, 1000 y 40 s (sin extra, P6)
+    assert html.count("velocidad-riesgo") == 1 and 'name="entiendo_riesgo"' in html  # solo 40 s (Plan 2.0: 1000 recomendado)
     assert 'name="vista" value="perfil"' in html and "Escribe de media" in html
 
 
@@ -50,9 +50,7 @@ def test_perfil_baja_el_tope_sin_casilla_y_no_toca_la_pagina(dueno, conn, valor)
     assert "Guardado" in html and f'name="tope" value="{valor}" checked' in html
 
 
-@pytest.mark.parametrize("vista, clave, valor, antes", [("perfil", "perfil_tope_diario_dm", 750, 500),
-                                                       ("perfil", "perfil_tope_diario_dm", 1000, 500),
-                                                       ("pagina", "tope_diario_dm", 1300, 1000),
+@pytest.mark.parametrize("vista, clave, valor, antes", [("pagina", "tope_diario_dm", 1300, 1000),
                                                        ("pagina", "tope_diario_dm", 1500, 1000)])
 def test_rojo_sin_entiendo_el_riesgo_no_se_guarda(dueno, conn, vista, clave, valor, antes):  # noqa: F811
     config.guardar(conn, clave, antes)

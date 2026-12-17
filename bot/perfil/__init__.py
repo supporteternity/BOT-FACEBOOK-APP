@@ -9,7 +9,8 @@ vinculación (`vinculo`), el estado de la computadora (`computadora`) y el proce
 from __future__ import annotations
 
 PROTOCOLO = 1  # versión del protocolo PC ↔ VPS (CONTRATOS §9). Igual que `bot.agente.PROTOCOLO`.
-VERSION_MINIMA_AGENTE = "0.1.0"  # la sube cada versión del VPS que necesita un agente más nuevo
+VERSION_MINIMA_AGENTE = "2.0.0"  # la sube cada versión del VPS que necesita un agente más nuevo. Plan 2.0: los
+# trabajos cambiaron (responder devuelve `via`/`existe`; sin `dm_ya_enviado` ni `ya_respondido`)
 
 
 def version_tupla(texto: str | None) -> tuple[int, ...] | None:

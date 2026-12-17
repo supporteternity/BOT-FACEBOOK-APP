@@ -564,3 +564,31 @@ def test_necesitan_atencion_muestra_a_cada_persona_una_sola_vez_con_su_ultimo_co
     assert texto.count("<strong>linda</strong>") == 1
     assert "comentario nuevo" in texto and "comentario viejo" not in texto
     assert cliente.get("/registro").text.count("comentario viejo") == 1  # el Registro completo sigue con todos
+
+
+def test_textos_no_deja_guardar_sin_respuesta(cliente, conn):
+    """Plan 2.0 (R6): no se puede dejar sin ningún texto activo el mensaje privado ni la respuesta pública."""
+    with conn:
+        conn.execute("UPDATE textos SET activo = 0 WHERE tipo = 'respuesta'")
+        conn.execute("INSERT INTO textos (tipo, contenido) VALUES ('respuesta', 'Te escribo por privado')")
+    tid = conn.execute("SELECT id FROM textos WHERE tipo = 'respuesta' AND activo = 1").fetchone()[0]
+    r = cliente.post(f"/textos/{tid}", data={"contenido": "Te escribo por privado", "activo": "0"},
+                     follow_redirects=False)
+    assert "error=ultimo" in r.headers["location"]
+    assert conn.execute("SELECT activo FROM textos WHERE id = ?", (tid,)).fetchone()[0] == 1
+    assert "al menos una versión activa" in cliente.get("/textos?error=ultimo").text
+    dm = conn.execute("SELECT id FROM textos WHERE tipo = 'dm' AND activo = 1").fetchall()
+    assert len(dm) == 1
+    r = cliente.post(f"/textos/{dm[0][0]}", data={"contenido": "Hola {nombre}, mira {landing}", "activo": "0"},
+                     follow_redirects=False)
+    assert "error=ultimo" in r.headers["location"]
+
+
+def test_registro_ensena_la_mencion(cliente, conn):
+    """contracts/panel.md: el Registro dice si la respuesta pública fue una @mención."""
+    with conn:
+        conn.execute("UPDATE comentarios SET estado = 'completado' WHERE id = 'c1'")
+        conn.execute("INSERT INTO trabajos_perfil (tipo, datos, comentario_id, estado, creado_en, resultado) "
+                     "VALUES ('responder', '{}', 'c1', 'hecho', ?, ?)",
+                     (iso(AHORA), '{"ok": true, "respuesta_id": "9", "via": "mencion", "existe": true}'))
+    assert "con @mención" in cliente.get("/registro").text

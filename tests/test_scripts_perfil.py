@@ -299,8 +299,8 @@ def test_probador_solo_acepta_urls_de_facebook(sin_facebook, capsys):
     assert "https://www.facebook.com/" in capsys.readouterr().out
 
 
-def test_probador_no_importa_playwright_en_el_ensayo(selectores_falsos, sin_facebook, monkeypatch):
-    monkeypatch.setitem(sys.modules, "playwright", None)  # si alguien lo importa, falla
+def test_probador_no_importa_patchright_en_el_ensayo(selectores_falsos, sin_facebook, monkeypatch):
+    monkeypatch.setitem(sys.modules, "patchright", None)  # si alguien lo importa, falla
     assert probador.main([]) == 0
 
 

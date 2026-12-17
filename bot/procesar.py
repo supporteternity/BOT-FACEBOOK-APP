@@ -89,8 +89,8 @@ CORTE_ERRORES = 5
 CORTE_PAUSA = timedelta(minutes=30)
 TIPOS_LLAMADA = ("dm", "respuesta", "chat")
 # «Que el bot no se frene» (CONTRATOS §12; solo los canales con `sigue_solo`, la Página).
-INTENTOS_DM_SEGUIDOS = 3  # DM con error temporal: como mucho 3 intentos, uno por minuto
-REINTENTO_DM = timedelta(minutes=1)
+INTENTOS_DM_SEGUIDOS = INTENTOS_DM_V2  # Plan 2.0 (P5): 1 intento + 1 reintento a los 5 min (antes 3, cada minuto)
+REINTENTO_DM = REINTENTO_DM_V2
 REPROBAR_PARADA = timedelta(minutes=15)  # token o permisos: se prueba otra vez solo
 RECORDAR_PARADA = timedelta(hours=24)  # correo de la parada: uno al pararse y un recordatorio al día
 ATENCION_CADA = timedelta(minutes=15)  # correo de «personas que necesitan atención»: agrupado
@@ -408,18 +408,18 @@ def revisar_cortacircuitos(conn: sqlite3.Connection, ahora: datetime, canal: Can
     if len(distintos) < CORTE_ERRORES:
         return False
     minutos = int(CORTE_PAUSA.total_seconds() // 60)
-    if canal.sigue_solo:  # §12: sin pausa; solo el aviso. Cada comentario sigue con sus 3 intentos.
+    if canal.sigue_solo:  # §12: sin pausa; solo el aviso. Cada comentario sigue con su reintento (Plan 2.0, P5).
         quien = "Meta" if canal is PAGINA else "El perfil"
         que = ("Las últimas llamadas a Meta fallaron (sin conexión o Meta caído)" if canal is PAGINA else
                "Las últimas acciones del perfil fallaron (la computadora del perfil o Facebook no responden)")
         _evento(conn, canal.ev_caida, f"{CORTE_ERRORES} errores temporales seguidos ({canal.nombre}): el bot sigue "
-                                      "intentándolo cada minuto", ahora, canal)
+                                      "intentándolo", ahora, canal)
         log.error("%s no responde: el bot sigue intentándolo", quien)
         _alertar(conn, Alerta(
             "frenado", redaccion.asunto(redaccion.SOLO_AVISO,
-                                        f"{quien} no responde: el bot sigue intentándolo cada minuto"),
-            f"{que}. El bot no se para: reintenta cada minuto y, si un mensaje privado no puede salir, contesta en "
-            "el comentario que escriban la palabra clave por Messenger.\n\nSi este aviso se repite durante horas, "
+                                        f"{quien} no responde: el bot sigue intentándolo"),
+            f"{que}. El bot no se para: cada comentario se reintenta una vez a los 5 minutos y después pasa al "
+            "siguiente.\n\nSi este aviso se repite durante horas, "
             "revisa el internet de la computadora o reenvía este correo a soporte."), ahora, canal)
         return False
     if canal is not PAGINA:
@@ -527,10 +527,10 @@ def no_empezado(e: BaseException) -> bool:
 
 def _reintento(conn: sqlite3.Connection, cid: str, e: BaseException, ahora: datetime, fase: str,
                motivo: str | None) -> str:
-    """Error temporal (o desconocido) en una fase: espera 1, 2, 5, 15 y 30 min (5 reintentos, 6 intentos en total);
-    tras el 6.º intento fallido, final. `fase`: dm | publica.
+    """Error temporal (o desconocido) en una fase: Plan 2.0 (P5), un reintento a los 5 min (`REINTENTOS`); tras el 2.º
+    intento fallido, final. `fase`: dm | publica.
 
-    Página (§12, `canal.sigue_solo`): el DM se reintenta cada minuto, como mucho 3 intentos. Después, Plan 2.0 (sin
+    Canales con `canal.sigue_solo`: el DM, igual (1 reintento a los 5 min). Después, Plan 2.0 (sin
     respuesta de error): si alguno quedó en el aire, `completado/dm_incierto` (nunca se repite); si no, `fallido/
     dm_fallido` y aviso de atención."""
     c = _fila(conn, cid)

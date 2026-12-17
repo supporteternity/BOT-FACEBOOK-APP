@@ -17,8 +17,8 @@ PAGINA_CADAS = (0, 30, 60, 150, 240)
 
 
 def test_opciones_del_contrato():
-    assert config.CADAS["perfil_cada_dm"] == (PERFIL_CADAS, 150, (40,))  # Plan 2.0 (D2): 60 ya no va en rojo
-    assert config.CADAS["cada_dm"] == (PAGINA_CADAS, 0, ())
+    assert config.CADAS["perfil_cada_dm"] == (PERFIL_CADAS, 60, (40,))  # Plan 2.0 (D2): 60 recomendado
+    assert config.CADAS["cada_dm"] == (PAGINA_CADAS, 60, ())  # Plan 2.0 (P1): 60 también en la Página
     assert not hasattr(config, "EXTRAS")
     assert config.DEFAULTS["perfil_cada_dm"] == 60 and config.DEFAULTS["cada_dm"] == 60  # P1: la Página, igual
 

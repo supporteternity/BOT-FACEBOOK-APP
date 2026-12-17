@@ -15,7 +15,7 @@ from bot.agente.pantallas import ErrorPantalla
 from bot.agente.selectores import Selector
 
 if TYPE_CHECKING:  # solo tipos: así chat.py y bandeja.py se pueden importar sin Playwright
-    from playwright.sync_api import Locator, Page, Response
+    from patchright.sync_api import Locator, Page, Response
 
 log = logging.getLogger("bot.agente.pantallas")
 

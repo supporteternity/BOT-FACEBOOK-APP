@@ -188,7 +188,7 @@ def test_en_los_tests_nada_sale_a_internet():
 
 @pytest.fixture(scope="module")
 def nav(tmp_path_factory):
-    pytest.importorskip("playwright.sync_api", reason="Playwright no está instalado (uv sync --group perfil)")
+    pytest.importorskip("patchright.sync_api", reason="Patchright no está instalado (uv sync --group perfil)")
     from test_pantallas_facebook import SIN_RED
 
     from bot.agente import navegador

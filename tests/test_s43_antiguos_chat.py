@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-pytest.importorskip("playwright.sync_api", reason="Playwright no está instalado (uv sync --group perfil)")
+pytest.importorskip("patchright.sync_api", reason="Patchright no está instalado (uv sync --group perfil)")
 
 from falso_facebook import FalsoFacebook, Msg, Persona
 from test_s41_chat_perfil import B, MARCA, TEXTO, _sin_recuerdos, fb, nav, pulsar  # noqa: F401

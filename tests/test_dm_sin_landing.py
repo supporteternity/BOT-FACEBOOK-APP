@@ -76,7 +76,7 @@ def test_vinculada_no_se_crea_un_dm_sin_landing(dueno, conn):  # noqa: F811
 
 def test_vinculada_si_se_puede_desactivar_un_dm_sin_landing(dueno, conn):  # noqa: F811
     vincular()
-    poner_dm(conn, SIN)
+    poner_dm(conn, SIN, CON)  # Plan 2.0 (tarea 13): siempre queda al menos un DM activo
     tid = ids_dm(conn)[0]
     r = dueno.post(f"/textos/{tid}", data={"contenido": SIN, "activo": "0"}, follow_redirects=False)
     assert "error" not in r.headers["location"]

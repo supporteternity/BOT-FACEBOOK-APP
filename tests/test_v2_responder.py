@@ -11,7 +11,7 @@ from unittest.mock import ANY
 
 import pytest
 
-pytest.importorskip("playwright.sync_api", reason="Playwright no está instalado (uv sync --group perfil)")
+pytest.importorskip("patchright.sync_api", reason="Patchright no está instalado (uv sync --group perfil)")
 
 from falso_facebook import Comentario, FalsoFacebook, Persona, Publicacion
 from test_pantallas_facebook import SIN_RED
@@ -60,7 +60,7 @@ class CtxFalso(Contexto):
 
     @property
     def teclas(self) -> list:
-        return self.pagina.evaluate("window.__teclas || []")
+        return self.pagina.evaluate("window.__teclas || []", isolated_context=False)  # patchright: el mundo de la página
 
 
 def _ctx(nav, falso) -> CtxFalso:

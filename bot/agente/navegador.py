@@ -19,8 +19,8 @@ from pathlib import Path
 from typing import Self
 from urllib.parse import urlparse
 
-from playwright.sync_api import BrowserContext, Page, Playwright, sync_playwright
-from playwright.sync_api import Error as ErrorPlaywright
+from patchright.sync_api import BrowserContext, Page, Playwright, sync_playwright
+from patchright.sync_api import Error as ErrorPlaywright
 
 from bot.agente import carpeta_datos
 

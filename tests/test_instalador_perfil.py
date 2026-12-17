@@ -576,7 +576,7 @@ def test_instalar_chrome(monkeypatch, tmp_path):
     inst.instalar_chrome(tmp_path, "darwin")
     inst.instalar_chrome(tmp_path, "win32")
     assert mac == [True]
-    assert ordenes == [[str(inst.python_venv(tmp_path, sistema="win32")), "-m", "playwright", "install", "chrome"]]
+    assert ordenes == [[str(inst.python_venv(tmp_path, sistema="win32")), "-m", "patchright", "install", "chrome"]]
 
 
 def test_cerrar_chrome_del_bot_solo_el_de_su_perfil(monkeypatch):
@@ -704,7 +704,7 @@ def test_instalar_sin_poder_descargar_chrome(monkeypatch, instalacion, datos, ca
     monkeypatch.setattr(inst, "ruta_chrome", lambda app=None, sistema=None: None)
 
     def sin_red(app=None, sistema=None):
-        raise subprocess.CalledProcessError(1, ["playwright"])
+        raise subprocess.CalledProcessError(1, ["patchright"])
 
     monkeypatch.setattr(inst, "instalar_chrome", sin_red)
     preguntar = respuestas("2")

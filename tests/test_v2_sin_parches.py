@@ -103,3 +103,28 @@ def test_filtros_quitados():
     assert not hasattr(reglas, "es_equipo") and not hasattr(reglas, "es_ofensivo")
     assert not hasattr(textos, "numero_en_publico")
     assert "palabras_ofensivas" not in config.DEFAULTS and "cuentas_equipo" not in config.DEFAULTS
+
+
+# ---------------------------------------------------------------- tarea 13 (C6, panel)
+
+
+def test_version_no_es_010():
+    """C6: la versión real del código, la misma en bot y en pyproject; el VPS pide un agente del Plan 2.0."""
+    import tomllib
+    from pathlib import Path
+
+    import bot
+    from bot import perfil
+
+    assert bot.__version__ != "0.1.0" and bot.__version__ == "2.0.0"
+    raiz = Path(__file__).parent.parent
+    assert tomllib.loads((raiz / "pyproject.toml").read_text())["project"]["version"] == bot.__version__
+    assert perfil.VERSION_MINIMA_AGENTE == "2.0.0"
+
+
+def test_recomendados_del_panel():
+    """contracts/panel.md: tope 1000 marcado en el perfil; «Cada cuánto escribe» 60 s en los dos canales."""
+    from bot import config
+
+    assert config.TOPES_DIA["perfil_tope_diario_dm"][1] == 1000
+    assert config.CADAS["perfil_cada_dm"][1] == 60 and config.CADAS["cada_dm"][1] == 60

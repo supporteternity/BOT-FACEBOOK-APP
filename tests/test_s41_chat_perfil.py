@@ -13,7 +13,7 @@ import random
 
 import pytest
 
-pytest.importorskip("playwright.sync_api", reason="Playwright no está instalado (uv sync --group perfil)")
+pytest.importorskip("patchright.sync_api", reason="Patchright no está instalado (uv sync --group perfil)")
 
 from canal_falso import meter_perfil, perfil_activo
 from conftest import AHORA

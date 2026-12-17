@@ -261,11 +261,11 @@ def test_nombre_saneado():
 
 def test_datos_que_faltan_salen_como_raya(conn, vps, entrar):
     cliente, agente, _ = vps
-    cliente.post("/api/perfil/latido", headers=agente._cabeceras(), json={"protocolo": 1, "version": "0.1.0"})
+    cliente.post("/api/perfil/latido", headers=agente._cabeceras(), json={"protocolo": 1, "version": "2.0.0"})
     html = entrar("dueno").get("/admin/perfil").text
     for titulo in ("Sistema", "Versión de Chrome", "Espacio libre", "Cuenta con sesión", "Internet"):
         assert _dato(html, titulo) == "—", titulo
-    assert _dato(html, "Versión del agente") == "0.1.0"
+    assert _dato(html, "Versión del agente") == "2.0.0"
     assert "Hay que actualizar la computadora del perfil" not in html
 
 
@@ -278,7 +278,7 @@ def test_sin_ningun_latido_todo_raya(conn, vps, entrar):
 def test_latido_completo_se_ve(conn, vps, entrar):
     cliente, agente, _ = vps
     cliente.post("/api/perfil/latido", headers=agente._cabeceras(), json={
-        "protocolo": 1, "version": "0.1.0", "sistema": "Windows 11", "chrome": "131.0.6778.33",
+        "protocolo": 1, "version": "2.0.0", "sistema": "Windows 11", "chrome": "131.0.6778.33",
         "disco_libre_gb": 42.5, "cuenta": "100200300", "cuenta_alias": "ana.lopez", "internet": True})
     html = entrar("dueno").get("/admin/perfil").text
     assert _dato(html, "Sistema") == "Windows 11"

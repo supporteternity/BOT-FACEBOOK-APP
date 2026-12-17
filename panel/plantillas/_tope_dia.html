@@ -28,7 +28,7 @@
     <div class="ritmo-columnas">
       <fieldset class="ritmo-grupo">
         <legend><span class="ritmo-num">1</span>Cada cuánto escribe</legend>
-        <p class="ayuda">{% if es_perfil %}Tiempo medio entre un mensaje y el siguiente. Además descansa unos minutos cada 12–20 mensajes y 4 horas cada noche.{% else %}Tiempo entre un mensaje privado y el siguiente. Quien comenta mientras tanto espera su turno, en su sitio.{% endif %}</p>
+        <p class="ayuda">{% if es_perfil %}Tiempo medio entre un comentario y el siguiente (±15 s al azar). Sin descansos.{% else %}Tiempo entre un mensaje privado y el siguiente. Quien comenta mientras tanto espera su turno, en su sitio.{% endif %}</p>
         {% for v in cadas %}
         <label class="velocidad{% if v in cadas_rojas %} velocidad-riesgo{% elif v == cada_recomendada %} velocidad-recomendada{% endif %}">
           <input type="radio" name="cada" value="{{ v }}" {% if v == cada_elegida %}checked{% endif %}>

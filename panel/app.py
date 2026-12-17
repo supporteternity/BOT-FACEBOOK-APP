@@ -117,7 +117,7 @@ NOMBRES_MODO = {
     "parado_revision": "Necesita a una persona", "token_invalido": "Hay que reconectar la Página",
     "limite_meta": "En espera: Meta limitó los envíos", "falta_configurar": "Le falta algo para trabajar",
     # Perfil personal (los pone el proceso «perfil» en la fila 2; DISENO-PERFIL §2.6).
-    "descansando": "Descansando", "frenado": "En espera: Facebook frenó al perfil",
+    "frenado": "En espera: Facebook frenó al perfil",
     "sesion_cerrada": "Hay que volver a entrar en Facebook", "sin_computadora": "Falta vincular la computadora",
     "computadora_desconectada": "La computadora no da señales", "actualizar_computadora": "Hay que actualizar la computadora",
     "sin_internet_pc": "La computadora no tiene internet",
@@ -1599,6 +1599,10 @@ def crear_app() -> FastAPI:
         if contenido.strip():
             if _dm_sin_landing(tipo, contenido, activo == "1"):
                 return RedirectResponse(f"/textos?error=landing#grupo-{tipo}", status_code=303)
+            if activo != "1" and tipo in TEXTOS_NECESARIOS and not conn.execute(
+                    "SELECT 1 FROM textos WHERE tipo = ? AND activo = 1 AND id != ?", (tipo, texto_id)).fetchone():
+                # Plan 2.0 (R6): el mensaje privado y la respuesta pública nunca se quedan sin versión activa.
+                return RedirectResponse(f"/textos?error=ultimo#grupo-{tipo}", status_code=303)
             with conn:
                 conn.execute("UPDATE textos SET contenido = ?, activo = ? WHERE id = ?",
                              (_sin_cr(contenido), 1 if activo == "1" else 0, texto_id))
@@ -1878,8 +1882,12 @@ def crear_app() -> FastAPI:
                        buscar: str = "", canal: Canal = PAGINA) -> list:
         """Filas del Registro (comentarios) del canal, lo más reciente arriba. `buscar`: en el nombre, el comentario
         o el id."""
+        # Plan 2.0 (contracts/panel.md): `via` de la respuesta pública del perfil (respuesta o @mención), del resultado
+        # del agente. Sin columna nueva en la base.
         sql = (f"SELECT {', '.join('c.' + k for k in COLUMNAS_REGISTRO)}, c.user_id, c.dm_en, p.enlace AS enlace, "
-               "c.plataforma FROM comentarios c LEFT JOIN publicaciones p ON p.id = c.post_id")
+               "c.plataforma, (SELECT json_extract(t.resultado, '$.via') FROM trabajos_perfil t "
+               "WHERE t.comentario_id = c.id AND t.tipo = 'responder' AND t.estado = 'hecho' "
+               "ORDER BY t.id DESC LIMIT 1) AS via FROM comentarios c LEFT JOIN publicaciones p ON p.id = c.post_id")
         params: list = []
         filtro_buscar = ""
         if buscar:
@@ -1925,8 +1933,7 @@ def crear_app() -> FastAPI:
         espera = (f"{bot} está en pausa: seguirá cuando pulses «Reanudar»."
                   if cfg[clave_canal(canal, "orden_pausa")] or modo == "pausado" else
                   f"{bot} está apagado: seguirá cuando lo enciendas." if cfg[clave_canal(canal, "apagado")] else
-                  f"{bot} está parado o esperando: seguirá cuando vuelva a trabajar." if modo in parados else
-                  f"{bot} está en su descanso diario: seguirá al acabar." if modo == "descansando" else "")
+                  f"{bot} está parado o esperando: seguirá cuando vuelva a trabajar." if modo in parados else "")
         q = request.query_params
         return pagina(request, "registro.html", conn,
                       filas=filas_registro(conn, estado or None, buscar=buscar, canal=canal),

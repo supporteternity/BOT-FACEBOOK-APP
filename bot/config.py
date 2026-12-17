@@ -240,14 +240,14 @@ RANGOS: dict[str, tuple[int, int]] = {
 # Máximo de mensajes privados al día que se elige con botones, como en el bot de TikTok (CONTRATOS §14, 7 dic):
 # clave → (opciones, recomendada). Las de más de la recomendada van en rojo y piden «Entiendo el riesgo».
 TOPES_DIA: dict[str, tuple[tuple[int, ...], int]] = {
-    "perfil_tope_diario_dm": ((100, 200, 300, 500, 750, 1000), 500),
+    "perfil_tope_diario_dm": ((100, 200, 300, 500, 750, 1000), 1000),  # Plan 2.0 (P2): 1000 marcado
     "tope_diario_dm": ((250, 500, 1000, 1300, 1500), 1000),
 }
 # «Velocidad de respuesta» completa (CONTRATOS §14.1, 11 dic). Cada cuánto escribe, en segundos:
 # clave → (opciones, recomendada, rojas). Las rojas piden «Entiendo el riesgo».
 CADAS: dict[str, tuple[tuple[int, ...], int, tuple[int, ...]]] = {
-    "perfil_cada_dm": ((450, 240, 150, 90, 60, 40), 150, (40,)),  # Plan 2.0 (D2): 60 ya no va en rojo
-    "cada_dm": ((0, 30, 60, 150, 240), 0, ()),
+    "perfil_cada_dm": ((450, 240, 150, 90, 60, 40), 60, (40,)),  # Plan 2.0 (D2): 60 ya no va en rojo
+    "cada_dm": ((0, 30, 60, 150, 240), 60, ()),  # Plan 2.0 (P1): 60 s también en la Página
 }
 # Ajustes que solo admiten unos valores (los botones del panel).
 OPCIONES: dict[str, tuple] = {

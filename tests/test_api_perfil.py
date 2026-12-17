@@ -239,9 +239,9 @@ def test_latido_se_guarda_y_contesta_lo_que_espera_el_agente(conn, vps):
     _, agente, reloj = vps
     config.guardar(conn, "perfil_cuenta_id", "100200300")
     r = agente.latido()
-    assert r["version_minima"] == "0.1.0" and r["actualizar"] is False and r["cuenta_id"] == "100200300"
+    assert r["version_minima"] == "2.0.0" and r["actualizar"] is False and r["cuenta_id"] == "100200300"  # Plan 2.0
     lat = computadora.ultimo_latido(conn)
-    assert lat["version"] == "0.1.0" and lat["internet"] is True and lat["recibido_en"] == iso(reloj())
+    assert lat["version"] == "2.0.0" and lat["internet"] is True and lat["recibido_en"] == iso(reloj())
     assert conn.execute("SELECT ultimo_latido FROM estado_bot WHERE id = 2").fetchone()[0] == iso(reloj())
     assert conn.execute("SELECT modo FROM estado_bot WHERE id = 2").fetchone()[0] == "sin_computadora"  # no lo toca
 

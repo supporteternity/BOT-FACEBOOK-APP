@@ -599,13 +599,13 @@ def test_con_pasos_obligatorios_pendientes_no_dice_trabajando(clientes, conn):
 
 
 def test_registro_marcas_internas_con_texto_amable(clientes, conn):
-    for i, marca in enumerate(("dm_incierto", "pendiente_alt", "publica_incierta", "alt_incierta")):
+    for i, marca in enumerate(("dm_incierto", "publica_fallida", "publica_incierta", "no_existe")):
         meter_comentario(conn, f"m{i}", f"persona{i}", estado="reintentar", post=f"{PAGINA}_{i}")
         with conn:
             conn.execute("UPDATE comentarios SET motivo = ? WHERE id = ?", (marca, f"m{i}"))
     html = clientes["equipo"].get("/registro").text
-    for texto in ("No sabemos si el mensaje privado llegó", "falta publicar la respuesta alternativa",
-                  "La respuesta pública quedó sin confirmar", "La respuesta alternativa quedó sin confirmar"):
+    for texto in ("No sabemos si el mensaje privado llegó", "La respuesta pública no salió",
+                  "La respuesta pública quedó sin confirmar", "El comentario ya no existe"):
         assert texto in html, texto
     assert ">dm_incierto<" not in html
 

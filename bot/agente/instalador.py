@@ -1128,7 +1128,7 @@ def instalar_chrome(app: Path = APP, sistema: str | None = None) -> None:
     if _sistema(sistema) == "darwin":
         instalar_chrome_mac()
         return
-    subprocess.run([str(python_venv(app, sistema=sistema)), "-m", "playwright", "install", "chrome"], check=True)
+    subprocess.run([str(python_venv(app, sistema=sistema)), "-m", "patchright", "install", "chrome"], check=True)
 
 
 def cerrar_chrome_del_bot(perfil: Path, sistema: str | None = None) -> None:

@@ -112,7 +112,7 @@ class NavFalso:
 
 
 def test_alias_propio_se_guarda_en_la_carpeta_del_agente(tmp_path, monkeypatch):
-    pytest.importorskip("playwright.sync_api")
+    pytest.importorskip("patchright.sync_api")
     from bot.agente.pantallas import facebook, perfil
 
     resoluciones = []
@@ -140,7 +140,7 @@ def test_alias_propio_se_guarda_en_la_carpeta_del_agente(tmp_path, monkeypatch):
 
 
 def test_alias_propio_que_no_se_pudo_averiguar_no_se_guarda(tmp_path, monkeypatch):
-    pytest.importorskip("playwright.sync_api")
+    pytest.importorskip("patchright.sync_api")
     from bot.agente.pantallas import facebook, perfil
 
     monkeypatch.setattr(perfil, "alias_de_cuenta", lambda ctx, numero: None)

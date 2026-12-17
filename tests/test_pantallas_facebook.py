@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("playwright.sync_api", reason="Playwright no está instalado (uv sync --group perfil)")
+pytest.importorskip("patchright.sync_api", reason="Patchright no está instalado (uv sync --group perfil)")
 
 from falso_facebook import Comentario, FalsoFacebook, Msg, Persona, Publicacion
 from vps_falso import VpsFalso
@@ -507,7 +507,7 @@ def test_agente_de_punta_a_punta(fb, falso, tmp_path):
 
 def test_nada_sale_a_internet(nav, falso):
     """Red de seguridad: sin la ruta del falso, ningún nombre se resuelve (ni siquiera www.facebook.com)."""
-    from playwright.sync_api import Error as ErrorPlaywright
+    from patchright.sync_api import Error as ErrorPlaywright
 
     nav.contexto.unroute("**/*")
     with pytest.raises(ErrorPlaywright):

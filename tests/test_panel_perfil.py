@@ -324,7 +324,7 @@ def test_reanudar_la_pagina_no_toca_el_perfil(dueno, conn):
 
 
 @pytest.mark.parametrize("valor, texto", [
-    ("activo", "Le falta algo para trabajar"), ("descansando", "Descansando"), ("pausado", "Reanudando"),
+    ("activo", "Le falta algo para trabajar"), ("pausado", "Reanudando"),
     ("frenado", "Facebook frenó al perfil"), ("parado_revision", "Necesita a una persona"),
     ("sesion_cerrada", "Hay que volver a entrar en Facebook"), ("sin_computadora", "Falta vincular la computadora"),
     ("computadora_desconectada", "La computadora no da señales"),
@@ -459,18 +459,18 @@ def test_ajustes_del_perfil_tres_botones_y_sin_lo_fijado(dueno):
     for valor in ("100", "200", "300", "500", "750", "1000"):  # CONTRATOS §14
         assert f'name="perfil_tope_diario_dm" value="{valor}"' in html
     assert 'name="perfil_tope_diario_dm" value="1000" checked' in html and "Recomendado" in html  # Plan 2.0 (P2): tope de fábrica 1000
-    assert html.count("opcion-riesgo") == 2 and 'name="entiendo_riesgo"' in html
+    assert html.count("opcion-riesgo") == 0  # Plan 2.0 (P2): con 1000 recomendado ningún tope va en rojo
     assert "100 al día la primera semana y 250 la segunda" not in html  # §37: sin calentamiento
     assert "perfil_publicaciones" not in html and "perfil_bandeja" not in html
     assert 'name="tope_diario_dm"' not in html  # los de la Página, en la vista de la Página
 
 
 @pytest.mark.parametrize("valor", [750, 1000])
-def test_750_y_1000_sin_entiendo_el_riesgo_no_se_guardan(dueno, conn, valor):
+def test_750_y_1000_se_guardan_sin_entiendo_el_riesgo(dueno, conn, valor):
+    """Plan 2.0 (P2): 1000 es el tope del plan; ya no va en rojo."""
     config.guardar(conn, "perfil_tope_diario_dm", 500)
     r = perfil(dueno).post("/ajustes/perfil", data={"perfil_tope_diario_dm": str(valor)})
-    assert r.status_code == 400 and "Entiendo el riesgo" in r.text and "No se ha guardado" in r.text
-    assert config.leer(conn, "perfil_tope_diario_dm") == 500
+    assert r.status_code == 200 and config.leer(conn, "perfil_tope_diario_dm") == valor
 
 
 @pytest.mark.parametrize("valor", [750, 1000])

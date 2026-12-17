@@ -151,7 +151,7 @@ def guardar_pantalla(pagina, carpeta: Path, nombre: str) -> None:
 
 def probar_de_verdad(selectores: list, urls: dict) -> list[Fila]:  # pragma: no cover — Facebook real (fase 0)
     """Abre el Chrome del bot (con su sesión), entra en cada pantalla y cuenta los elementos. No actúa."""
-    from playwright.sync_api import sync_playwright
+    from patchright.sync_api import sync_playwright
 
     inst = _cargar_instalador()
     datos = inst.carpeta_datos(crear=True)

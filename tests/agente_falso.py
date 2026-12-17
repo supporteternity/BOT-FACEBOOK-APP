@@ -15,6 +15,8 @@ resultado no llega) o devolver una parada sin hacer nada. A propósito, el agent
 
 from __future__ import annotations
 
+from bot import __version__  # Plan 2.0: el agente falso es de la misma versión que el código
+
 from datetime import UTC, datetime, timedelta
 
 CUENTA = "100200300"
@@ -33,7 +35,7 @@ class Reloj:
 
 
 class AgenteFalso:
-    def __init__(self, cliente, reloj: Reloj, token: str | None = None, version: str = "0.1.0"):
+    def __init__(self, cliente, reloj: Reloj, token: str | None = None, version: str = __version__):
         self.cliente = cliente
         self.reloj = reloj
         self.token = token

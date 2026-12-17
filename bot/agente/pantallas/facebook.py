@@ -15,7 +15,7 @@ import random
 import time
 from pathlib import Path
 
-from playwright.sync_api import Error as ErrorPlaywright
+from patchright.sync_api import Error as ErrorPlaywright
 
 from bot.agente import vigilante
 from bot.agente.pantallas import (

@@ -28,7 +28,7 @@ class Canal:
     ev_limite: str  # evento de «la plataforma pidió esperar»
     reintento_dm_seguro: bool  # True: Meta rechaza un 2.º DM al mismo comentario. False: reenviar = DM doble
     modo_freno: str  # modo de `estado_bot` de «la plataforma pidió esperar»
-    # «Que el bot no se frene» (CONTRATOS §12): sin pausa de 30 min por caída, DM con 3 intentos al minuto y
+    # «Que el bot no se frene» (CONTRATOS §12): sin pausa de 30 min por caída, DM con 1 reintento a los 5 min (Plan 2.0, P5) y
     # reintento solo cada 15 min tras una parada. La Página y, desde el 1 dic, el perfil (§12.5).
     sigue_solo: bool = False
 

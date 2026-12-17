@@ -221,6 +221,10 @@ def interpretar(tipo: str, resultado) -> dict:
         e = ErrorRed(f"{tipo}: sin_caja {detalle}".strip(), quiza_enviado=False)
         e.sin_caja = True
         raise e
+    if error == "otra_publicacion":  # §45: la página no era la publicación pedida; nada escrito y sin DM
+        e = ErrorRed(f"{tipo}: otra_publicacion {detalle}".strip(), quiza_enviado=False)
+        e.otra_publicacion = True
+        raise e
     if error == "no_disponible":
         raise ErrorPerfil("no_respondible", "perfil/no_disponible", detalle)
     raise ParadaCanal(r["clase"], r["sin_enviar"], detalle)

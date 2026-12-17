@@ -124,6 +124,49 @@ def test_sin_caja_del_perfil_no_se_repite_y_dm_sale_igual(base, falso, canal):
     assert fila(base, cid)["motivo"] == "publica_fallida"
 
 
+def _otra_publicacion() -> ErrorRed:
+    e = ErrorRed("responder: otra_publicacion la página abierta no es la publicación pedida", quiza_enviado=False)
+    e.otra_publicacion = True
+    return e
+
+
+def test_otra_publicacion_no_manda_dm_y_vuelve_a_la_cola(base, falso, canal):
+    """CONTRATOS §45: la página abierta no era la publicación pedida → nada escrito, sin DM; se reintenta a los 5 min."""
+    falso.poner("responder_comentario", _otra_publicacion(), {"respuesta_id": "r1", "via": "mencion", "existe": True})
+    cid = meter(base, canal, 1)
+    assert uno(base, falso, cid, canal) == "pendiente" and falso.pasos == ["responder"]
+    c = fila(base, cid)
+    assert c["motivo"] is None and c["intentos"] == 1 and c["publica_en"] is None and c["dm_en"] is None
+    assert uno(base, falso, cid, canal, AHORA + timedelta(minutes=1)) == "pendiente"  # aún no le toca
+    assert falso.pasos == ["responder"]
+    assert uno(base, falso, cid, canal, AHORA + timedelta(minutes=5)) == "publica_enviada"  # 2.º intento: bien
+    assert uno(base, falso, cid, canal, AHORA + timedelta(minutes=5, seconds=5)) == "completado"
+    assert falso.pasos == ["responder", "responder", "dm"]
+
+
+def test_otra_publicacion_agotados_los_intentos_queda_fallido_sin_dm(base, falso, canal):
+    falso.poner("responder_comentario", _otra_publicacion())
+    cid = meter(base, canal, 1)
+    assert uno(base, falso, cid, canal) == "pendiente"
+    assert uno(base, falso, cid, canal, AHORA + timedelta(minutes=5)) == "fallido"
+    for minutos in (6, 30, 60 * 24):
+        assert uno(base, falso, cid, canal, AHORA + timedelta(minutes=minutos)) == "fallido"
+    assert falso.pasos == ["responder", "responder"]  # nunca el DM
+    c = fila(base, cid)
+    assert c["motivo"] is None and c["dm_en"] is None and c["publica_en"] is None
+    assert "otra_publicacion" in c["ultimo_error"]
+
+
+def test_otra_publicacion_reintentar_del_registro_vuelve_a_pendiente(base, falso, canal):
+    """Nada se publicó: «Reintentar» lo devuelve a `pendiente` (pública y después DM), nunca directo al DM."""
+    falso.poner("responder_comentario", _otra_publicacion())
+    cid = meter(base, canal, 1)
+    uno(base, falso, cid, canal)
+    uno(base, falso, cid, canal, AHORA + timedelta(minutes=5))
+    assert procesar.reintentar(base, cid, AHORA + timedelta(minutes=10))
+    assert fila(base, cid)["estado"] == "pendiente"
+
+
 def test_publica_en_el_aire_no_se_repite_y_pasa_al_dm(base, falso, canal):
     falso.poner("responder_comentario", ErrorRed("tiempo agotado", quiza_enviado=True))
     cid = meter(base, canal, 1)

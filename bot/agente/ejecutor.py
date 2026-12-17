@@ -250,7 +250,7 @@ class Ejecutor:
         return ok(publicaciones=self._p().leer_publicaciones(cuenta, t.datos.get("reels", True) is not False))
 
     def _leer_notificaciones(self, t: Trabajo, _antes) -> dict:
-        return ok(publicaciones=self._p().leer_notificaciones())
+        return ok(avisos=self._p().leer_notificaciones())  # Plan 2.0: antes «publicaciones»
 
     def _leer_bandeja(self, t: Trabajo, _antes) -> dict:
         crudas = t.datos.get("firmas") or {}

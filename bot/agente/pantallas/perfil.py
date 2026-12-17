@@ -20,6 +20,7 @@ from bot.agente.pantallas import NoDisponible
 from bot.agente.pantallas.comun import Contexto, normalizar
 from bot.agente.selectores import (
     NO_DISPONIBLE,
+    RE_COMMENT_ID,
     RE_ENLACE_POST,
     RE_USER_ID_PERFIL,
     URL_NOTIFICACIONES,
@@ -36,6 +37,8 @@ MAXIMO_PUBLICACIONES = 100  # CONTRATOS §40: tope de `maximo` por página
 RE_COMENTO = re.compile(r"coment|comment", re.IGNORECASE)
 RE_NOTIF_ID = re.compile(r"[?&]notif_id=(\d{1,30})")
 RE_TUYA = re.compile(r"\b(?:your|tu|tus)\b", re.IGNORECASE)
+# «Ana y 20 personas más comentaron», «Ana and 3 others commented», «Ana y Juan comentaron» (sin comprobar con el real).
+RE_AGRUPADO = re.compile(r"\b(?:y|and)\b", re.IGNORECASE)
 
 _ENLACES = """(s) => Array.from(document.querySelectorAll(s)).map(a => ({href: a.href, texto: a.innerText || ''}))"""
 # Solo los de la propia página: fuera los de paneles (Notificaciones, Messenger), cabecera y menús, y los que llevan
@@ -184,9 +187,23 @@ def _antes_de_la_cita(texto: str) -> str:
     return re.split(r'[:"“«]', texto or "", maxsplit=1)[0]
 
 
+def aviso_de_enlace(href: str) -> dict | None:
+    """Plan 2.0 (contracts/agente-vps.md): `{post_id, url, comentario_id | None, agrupado}` del enlace de un aviso, o
+    None si no lleva a una publicación. El `comment_id` ya no se tira: es el comentario nuevo. `agrupado` lo pone
+    `notificaciones` por el texto del aviso (el enlace no lo dice)."""
+    ids = _ids([{"href": href}])
+    if not ids:
+        return None
+    cid = RE_COMMENT_ID.search(href or "")
+    return {"post_id": ids[0]["id"], "url": ids[0]["url"], "comentario_id": cid.group(1) if cid else None,
+            "agrupado": False}
+
+
 def notificaciones(ctx: Contexto, maximo: int = 50) -> list[dict]:
     """Avisos «X comentó tu publicación», en el orden de la página. `firma` = su `notif_id` (Facebook lo cambia cuando
-    llega algo nuevo al aviso agrupado; calibración 11 dic); `tuya` = el aviso habla de una publicación propia."""
+    llega algo nuevo al aviso agrupado; calibración 11 dic); `tuya` = el aviso habla de una publicación propia.
+    Plan 2.0: además `post_id`, `comentario_id` (del enlace) y `agrupado` («X y 20 más comentaron»). `id` = `post_id`
+    (lo de siempre). Uno por comentario; los que no traen comentario, uno por publicación."""
     ctx.ir(URL_NOTIFICACIONES)
     ctx.aparece(ctx.loc(sel("notificacion")), ctx.elemento_ms)
     ctx.revisar()
@@ -195,11 +212,12 @@ def notificaciones(ctx: Contexto, maximo: int = 50) -> list[dict]:
         aviso = _antes_de_la_cita(e.get("texto") or "")
         if not RE_COMENTO.search(aviso):
             continue
-        ids = _ids([e])
-        if not ids or ids[0]["id"] in vistos:
+        a = aviso_de_enlace(e.get("href") or "")
+        if a is None or (a["post_id"], a["comentario_id"]) in vistos:
             continue
-        vistos.add(ids[0]["id"])
+        vistos.add((a["post_id"], a["comentario_id"]))
         firma = RE_NOTIF_ID.search(e.get("href") or "")
-        salida.append({"id": ids[0]["id"], "url": ids[0]["url"], "firma": firma.group(1) if firma else "",
+        a["agrupado"] = bool(RE_AGRUPADO.search(aviso))
+        salida.append({"id": a["post_id"], **a, "firma": firma.group(1) if firma else "",
                        "tuya": bool(RE_TUYA.search(aviso))})
     return salida[:maximo]

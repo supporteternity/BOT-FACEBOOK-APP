@@ -203,7 +203,7 @@ class AgenteFalso:
         return {"ok": True, "publicaciones": list(self.publicaciones)}
 
     def _leer_notificaciones(self, d: dict) -> dict:
-        return {"ok": True, "publicaciones": [dict(n) for n in self.notificaciones]}
+        return {"ok": True, "avisos": [dict(n) for n in self.notificaciones]}
 
     def _leer_comentarios(self, d: dict) -> dict:
         if d["post_id"] in self.no_disponibles:  # borrada / «Este contenido no está disponible»

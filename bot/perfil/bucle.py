@@ -305,7 +305,7 @@ class Cerebro:
             log.warning("No se pudieron leer las notificaciones del perfil: %s", e)
             self.proximas_notificaciones = ahora + TRAS_FALLO_NOTIFICACIONES
             return True
-        self._avisos(leido.get("publicaciones"), ahora)
+        self._avisos(leido.get("avisos"), ahora)  # Plan 2.0: antes «publicaciones»
         self.proximas_notificaciones = ahora + ritmo_perfil.cada_notificaciones(self.rng)
         return True
 
@@ -321,8 +321,13 @@ class Cerebro:
         vistas = self.firmas or {}
         activas = {p["id"] for p in self._posts(ahora)}
         desconocida = False
+        leidas: set[str] = set()
         for a in lista[:MAX_AVISOS]:
+            if isinstance(a, dict) and "id" not in a:
+                a = {**a, "id": a.get("post_id")}
             if not isinstance(a, dict) or not detector.RE_ID.fullmatch(str(a.get("id") or "")):
+                continue
+            if self._aviso_de_comentario(a, activas, leidas, ahora):
                 continue
             firma = str(a.get("firma") or "")[:40]
             if not firma:
@@ -355,6 +360,26 @@ class Cerebro:
             self.publicaciones_por_aviso = ahora
             self.proximas_publicaciones = ahora
             self.biografia_urgente = True
+
+    def _aviso_de_comentario(self, a: dict, activas: set[str], leidas: set[str], ahora: datetime) -> bool:
+        """Plan 2.0 (tarea 2): un aviso que trae su `comentario_id` (y no es agrupado) lleva el comentario directo a la
+        cola: se lee ya esa publicación (con sus `conocidos`), una vez por publicación. Si el comentario ya está
+        guardado, nada. True si el aviso queda atendido; False → sigue por la firma, como antes (agrupados y
+        publicaciones que aún no son activas)."""
+        cid = str(a.get("comentario_id") or "")
+        if a.get("agrupado") or not detector.RE_ID.fullmatch(cid):
+            return False
+        pid = f"perfil:{a['id']}"
+        if pid not in activas:
+            return False
+        if pid in leidas or self.conn.execute("SELECT 1 FROM comentarios WHERE id = ?",
+                                              (f"{pid}_{cid}",)).fetchone():
+            return True
+        leidas.add(pid)
+        post = next(p for p in self._posts(ahora) if p["id"] == pid)
+        log.info("Aviso del comentario %s en %s: se lee ya", cid, pid)
+        self._leer_post(post, ahora)
+        return True
 
     def _urgente(self, pid: str) -> None:
         if pid not in self.urgentes:

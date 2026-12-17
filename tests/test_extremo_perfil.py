@@ -82,11 +82,11 @@ class FacebookEnMemoria:
     def dm_ya_enviado(self, numero, marca_, alias=""):
         return self.mensajes_con(numero, marca_) > 0
 
-    def responder(self, url, cid, texto, antes, alias=""):
+    def responder(self, url, cid, texto, antes, alias="", nombre=""):
         antes()
         self.pulsados += 1
         self.respuestas.setdefault(cid, []).append(texto)
-        return "ok", f"r{cid}"
+        return {"respuesta_id": f"r{cid}", "via": "respuesta", "existe": True}
 
     def ya_respondido(self, url, cid, alias=""):
         return bool(self.respuestas.get(cid))

@@ -263,20 +263,21 @@ def test_dm_ya_enviado(fb):
 
 def test_responde_borrando_la_mencion(fb, falso):
     pulsar = Pulsar()
-    estado, nuevo = fb.responder(f"{B}/5", "9008", "Ya te lo mandé, revisa tus mensajes", pulsar)
-    assert estado == "ok" and nuevo
+    r = fb.responder(f"{B}/5", "9008", "Ya te lo mandé, revisa tus mensajes", pulsar)
+    assert r["via"] == "respuesta" and r["respuesta_id"]
     assert [p["texto"] for p in falso.publicados] == ["Ya te lo mandé, revisa tus mensajes"]
     assert pulsar.veces == 1
 
 
-def test_respuesta_cortada_se_confirma_recargando(fb, falso):
-    estado, _ = fb.responder(f"{B}/6", "9300", "Ya te lo mandé", Pulsar())
-    assert estado == "ok" and len(falso.publicados) == 1
+def test_respuesta_cortada_no_se_repite(fb, falso):
+    """Plan 2.0 (C5): sin respuesta del servidor ya no se recarga la página: queda publicada, sin id, una vez."""
+    r = fb.responder(f"{B}/6", "9300", "Ya te lo mandé", Pulsar())
+    assert r == {"respuesta_id": None, "via": "respuesta", "existe": True} and len(falso.publicados) == 1
 
 
-def test_respuesta_que_no_se_ve_es_incierta(fb, falso):
-    estado, _ = fb.responder(f"{B}/7", "9400", "Ya te lo mandé", Pulsar())
-    assert estado == "no_confirmado" and len(falso.publicados) == 1
+def test_respuesta_que_no_se_ve_queda_sin_id(fb, falso):
+    r = fb.responder(f"{B}/7", "9400", "Ya te lo mandé", Pulsar())
+    assert r["respuesta_id"] is None and r["via"] == "respuesta" and len(falso.publicados) == 1
 
 
 def test_respuesta_rechazada_como_spam_para(fb):
@@ -287,10 +288,10 @@ def test_respuesta_rechazada_como_spam_para(fb):
 
 @pytest.mark.parametrize("url, cid", [(f"{B}/10", "1"), (f"{B}/5", "123456"), (f"{B}/9", "9600")])
 def test_comentario_no_disponible(fb, falso, url, cid):
+    """Plan 2.0 (§4.3.0): ya no está → `existe = False` (el VPS no manda el DM) y nada publicado."""
     pulsar = Pulsar()
-    with pytest.raises(NoDisponible):
-        fb.responder(url, cid, "Ya te lo mandé", pulsar)
-    assert falso.publicados == [] and pulsar.veces == 0
+    r = fb.responder(url, cid, "Ya te lo mandé", pulsar)
+    assert r["existe"] is False and falso.publicados == [] and pulsar.veces == 0
 
 
 def test_ya_respondido(fb):
@@ -426,10 +427,10 @@ def test_sin_saber_el_alias_ya_respondido_no_dice_que_no(fb_alias, monkeypatch):
     assert fb_alias.ya_respondido(f"{B}/5", "9007") is False  # sin respuestas: se sabe
 
 
-def test_respuesta_con_alias_se_confirma_recargando(fb_alias, falso):
+def test_respuesta_con_alias_se_publica_una_vez(fb_alias, falso):
     falso.publicaciones["6"].comentarios[0].respuestas = []
-    estado, _ = fb_alias.responder(f"{B}/6", "9300", "Ya te lo mandé", Pulsar())
-    assert estado == "ok"
+    r = fb_alias.responder(f"{B}/6", "9300", "Ya te lo mandé", Pulsar())
+    assert r["via"] == "respuesta" and len(falso.publicados) == 1
     assert falso.publicaciones["6"].comentarios[0].respuestas[0].alias == "salvaje.oficial"
 
 
@@ -744,23 +745,23 @@ def test_lee_los_comentarios_de_un_reel_abriendo_su_panel(fb, falso):
 
 
 def test_responde_en_un_reel_abriendo_su_panel(fb, falso):
-    estado, nuevo = fb.responder(f"{B}/reel/12", "9700", "Ya te lo mandé, revisa tus mensajes", Pulsar())
-    assert estado == "ok" and nuevo
+    r = fb.responder(f"{B}/reel/12", "9700", "Ya te lo mandé, revisa tus mensajes", Pulsar())
+    assert r["via"] == "respuesta" and r["respuesta_id"]
     assert [p["padre"] for p in falso.publicados] == ["9700"]
 
 
 def test_responde_en_un_reel_cuyo_panel_se_abre_solo(fb, falso):
     """Capturas del cliente, 13 dic: con ?comment_id= Facebook abre el panel solo y los comentarios tardan en salir.
     El bot pulsaba «Comment» sin esperar y lo CERRABA: «No aparece Responder» / «No se encontró el comentario»."""
-    estado, nuevo = fb.responder(f"{B}/reel/14", "9900", "Ya te lo mandé, revisa tus mensajes", Pulsar())
-    assert estado == "ok" and nuevo
+    r = fb.responder(f"{B}/reel/14", "9900", "Ya te lo mandé, revisa tus mensajes", Pulsar())
+    assert r["via"] == "respuesta" and r["respuesta_id"]
     assert [p["padre"] for p in falso.publicados] == ["9900"]
 
 
 def test_responde_en_un_reel_que_ignora_el_primer_clic(fb, falso):
     """Capturas del cliente, 13 dic: el panel seguía cerrado (aria-expanded="false") tras pulsar «Comment» una vez."""
-    estado, nuevo = fb.responder(f"{B}/reel/15", "9950", "Ya te lo mandé, revisa tus mensajes", Pulsar())
-    assert estado == "ok" and nuevo
+    r = fb.responder(f"{B}/reel/15", "9950", "Ya te lo mandé, revisa tus mensajes", Pulsar())
+    assert r["via"] == "respuesta" and r["respuesta_id"]
     assert [p["padre"] for p in falso.publicados] == ["9950"]
 
 
@@ -773,8 +774,8 @@ def test_responde_a_su_comentario_aunque_llegue_otro_arriba(fb, falso):
     falso.publicaciones["16"] = Publicacion("16", [Comentario("9960", "1960", "Del Enlace", "info"),
                                                    Comentario("9961", "1961", "Llega Despues", "hola")],
                                             nuevo_arriba_ms=400, responder_tarde_ms=1_000)
-    estado, nuevo = fb.responder(f"{B}/16", "9960", "Ya te lo mandé, revisa tus mensajes", Pulsar())
-    assert estado == "ok" and nuevo
+    r = fb.responder(f"{B}/16", "9960", "Ya te lo mandé, revisa tus mensajes", Pulsar())
+    assert r["via"] == "respuesta" and r["respuesta_id"]
     assert [p["padre"] for p in falso.publicados] == ["9960"]
 
 
@@ -801,22 +802,23 @@ def test_respuesta_colgada_de_otro_comentario_se_ve_tambien_en_la_pagina(fb, fal
 def test_respuesta_sin_padre_en_el_servidor_pero_bien_colgada_vale(fb, falso):
     falso.publicaciones["19"] = Publicacion("19", [Comentario("9990", "1990", "Del Enlace", "info")],
                                             sin_padre_en_respuesta=True)
-    estado, nuevo = fb.responder(f"{B}/19", "9990", "Ya te lo mandé, revisa tus mensajes", Pulsar())
-    assert estado == "ok" and nuevo
+    r = fb.responder(f"{B}/19", "9990", "Ya te lo mandé, revisa tus mensajes", Pulsar())
+    assert r["via"] == "respuesta" and r["respuesta_id"]
     assert [p["padre"] for p in falso.publicados] == ["9990"]
 
 
 # ---------------------------------------------------------------- auditoría del 14 dic (CONTRATOS §28 y §29)
 
 
-def test_sin_su_caja_de_respuesta_no_escribe_en_la_de_la_publicacion(fb, falso):
-    """H1: «Responder» no abre su caja y el foco está en «Escribe un comentario…» de la publicación. Antes se escribía
-    ahí y salía un comentario suelto dado por bueno. Ahora no se escribe ni se pulsa Intro."""
+def test_sin_su_caja_de_respuesta_comenta_con_mencion(fb, falso):
+    """H1: «Responder» no abre su caja y el foco está en «Escribe un comentario…» de la publicación. Nunca se escribe
+    ahí como si fuera la respuesta. Plan 2.0 (D7): tras 1 reintento, comentario de primer nivel con @mención."""
     falso.publicaciones["20"] = Publicacion("20", [Comentario("9910", "1910", "Sin Caja", "info")], rara="sin_caja")
     pulsar = Pulsar()
-    with pytest.raises(ErrorPantalla):
-        fb.responder(f"{B}/20", "9910", "Ya te lo mandé, revisa tus mensajes", pulsar)
-    assert pulsar.veces == 0 and falso.publicados == []
+    r = fb.responder(f"{B}/20", "9910", "Ya te lo mandé, revisa tus mensajes", pulsar)
+    assert r["via"] == "mencion" and pulsar.veces == 1 and falso.clics_responder == 2
+    assert [(p["padre"], p["texto"]) for p in falso.publicados] == [
+        (None, "@Sin Caja Ya te lo mandé, revisa tus mensajes")]
 
 
 def test_caja_de_respuesta_fuera_del_articulo_se_usa(fb, falso):
@@ -825,8 +827,8 @@ def test_caja_de_respuesta_fuera_del_articulo_se_usa(fb, falso):
     respuesta pública no salía nunca. Ahora se usa la caja nueva de SU comentario (y nunca la de la publicación)."""
     falso.publicaciones["24"] = Publicacion("24", [Comentario("9950", "1950", "Caja Fuera", "Ventas")],
                                             rara="caja_fuera")
-    estado, nuevo = fb.responder(f"{B}/24", "9950", "Ya te lo mandé, revisa tus mensajes", Pulsar())
-    assert estado == "ok" and nuevo
+    r = fb.responder(f"{B}/24", "9950", "Ya te lo mandé, revisa tus mensajes", Pulsar())
+    assert r["via"] == "respuesta" and r["respuesta_id"]
     assert [p["padre"] for p in falso.publicados] == ["9950"]
 
 
@@ -834,8 +836,8 @@ def test_caja_fuera_con_varios_comentarios_responde_al_suyo(fb, falso):
     falso.publicaciones["25"] = Publicacion("25", [Comentario("9961", "1961", "Otra Persona", "Ventas"),
                                                    Comentario("9960", "1960", "La Buena", "Ventas")],
                                             rara="caja_fuera")
-    estado, _ = fb.responder(f"{B}/25", "9960", "Ya te lo mandé, revisa tus mensajes", Pulsar())
-    assert estado == "ok"
+    r = fb.responder(f"{B}/25", "9960", "Ya te lo mandé, revisa tus mensajes", Pulsar())
+    assert r["via"] == "respuesta"
     assert [p["padre"] for p in falso.publicados] == ["9960"]
 
 
@@ -857,7 +859,8 @@ def test_sin_saber_de_que_cuelga_no_se_da_por_buena(fb, falso, monkeypatch):
     monkeypatch.setattr(com, "_padre_en_pagina", lambda ctx, nuevo: None)
     falso.publicaciones["22"] = Publicacion("22", [Comentario("9930", "1930", "Sin Padre", "info")],
                                             sin_padre_en_respuesta=True, rara="respuesta_suelta")
-    assert fb.responder(f"{B}/22", "9930", "Ya te lo mandé, revisa tus mensajes", Pulsar()) == ("no_confirmado", None)
+    r = fb.responder(f"{B}/22", "9930", "Ya te lo mandé, revisa tus mensajes", Pulsar())
+    assert r == {"respuesta_id": None, "via": "respuesta", "existe": True}  # publicada, pero sin dar por buena
 
 
 def test_ya_respondido_no_dice_que_no_si_las_respuestas_estan_fuera_del_articulo(fb, falso):

@@ -27,7 +27,7 @@ from bot.agente.pantallas import (
     perfil,
     vigia,
 )
-from bot.agente.pantallas.comun import TECLEO_MS, Contexto
+from bot.agente.pantallas.comun import TECLEO_MS, Contexto, cerrar_ventanas  # noqa: F401 — Plan 2.0 (C2)
 from bot.agente.selectores import (
     COOKIE_CUENTA,
     COOKIE_IDENTIDAD,
@@ -168,9 +168,9 @@ class PantallasFacebook:
     def dm_ya_enviado(self, numero: str, marca: str, alias: str = "") -> bool | None:
         return chat.ya_enviado(self.contexto(), numero, marca, alias)
 
-    def responder(self, url: str, cid: str, texto: str, antes_de_pulsar, cuenta_alias: str = ""):
-        alias = self._alias_para(cuenta_alias)  # antes de escribir: después no se navega a otra página
-        return comentarios.responder(self.contexto(antes_de_pulsar), url, cid, texto, alias)
+    def responder(self, url: str, cid: str, texto: str, antes_de_pulsar, cuenta_alias: str = "", nombre: str = ""):
+        """Plan 2.0: `{"respuesta_id", "via", "existe"}` (comentarios.responder)."""
+        return comentarios.responder(self.contexto(antes_de_pulsar), url, cid, texto, nombre, cuenta_alias)
 
     def ya_respondido(self, url: str, cid: str, cuenta_alias: str = "") -> bool | None:
         return comentarios.ya_respondido(self.contexto(), url, cid, self._alias_para(cuenta_alias))

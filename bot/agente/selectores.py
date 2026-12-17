@@ -276,6 +276,17 @@ DIALOGOS_CONOCIDOS_FIN = ("'s post", "’s post")
 # persona al pasar el ratón por su nombre en los comentarios (cliente, 12 dic; «Vista previa…» en español sin ver).
 # Otro nombre que empiece igual sigue siendo desconocido.
 DIALOGOS_CONOCIDOS_EXACTOS = ("messenger", "link preview")
+# Plan 2.0 (C2): ventanas que se CIERRAN antes de mirar la página (nunca se escribe nada en ellas, tampoco un PIN):
+# (aria-label de la ventana, texto exacto o aria-label del botón que la cierra sin aceptar nada). Cookies: solo las
+# esenciales. Textos sin comprobar con el Facebook real salvo «Ahora no» / «Not now».
+VENTANAS_A_CERRAR: tuple[tuple[str, str], ...] = (
+    (r"\bpin\b|restaurar tus chats|restore your chats|chats? cifrad|end-to-end encrypted",
+     r"^(ahora no|not now|cerrar|close|omitir|skip)$"),
+    (r"cookies", r"^(rechazar cookies opcionales|decline optional cookies|permitir solo las cookies esenciales|"
+                 r"only allow essential cookies)$"),
+    (r"privacidad|privacy", r"^(ahora no|not now|cerrar|close)$"),
+    (r"^(activar notificaciones|turn on notifications)", r"^(ahora no|not now)$"),
+)
 CERRABLES: dict[str, str] = {
     # aria-label del diálogo (minúsculas, principio) → texto exacto del botón que lo cierra sin aceptar nada.
     "activar notificaciones": "Ahora no",

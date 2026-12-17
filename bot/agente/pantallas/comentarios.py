@@ -21,11 +21,12 @@ import time
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from bot.agente.pantallas import AvisoFacebook, ErrorPantalla, NoDisponible
+from bot.agente.pantallas import AvisoFacebook, ErrorPantalla, NoDisponible, SinCaja
 from bot.agente.pantallas.comun import (
     Contexto,
     Escucha,
     escrito_bien,
+    ir_y_cerrar,
     normalizar,
     pulsar_intro,
     teclear,
@@ -598,7 +599,7 @@ def _publicacion_con_otros(ctx: Contexto, url: str) -> bool:
 def _abrir_comentario(ctx: Contexto, url: str, cid: str):
     """Abre el enlace del comentario y devuelve su artículo. NoDisponible si ya no está; ComentarioNoEncontrado si la
     publicación cargó con otros comentarios y ese no aparece."""
-    ctx.ir(url_comentario(url, cid))
+    ir_y_cerrar(ctx, url_comentario(url, cid))  # Plan 2.0 (C2): primero se cierran las ventanas, después el vigía
     articulo = _articulo_por_id(ctx, cid)
     if not articulo.count() and not _no_disponible(ctx):
         _abrir_panel_reel(ctx, url)
@@ -804,52 +805,114 @@ def _escribir(ctx: Contexto, editor, texto: str) -> None:
     raise ctx.error("El texto de la respuesta no coincide con el que había que escribir")
 
 
-def responder(ctx: Contexto, url: str, cid: str, texto: str, cuenta_alias: str | None = "") -> tuple[str, str | None]:
-    """(«ok», id nuevo o None) | («no_confirmado», None). NoDisponible / ErrorPantalla / AvisoFacebook si falla."""
-    if not normalizar(texto):
-        raise ErrorPantalla("Texto vacío: no se publica nada")
-    articulo = _abrir_comentario(ctx, url, cid)
+# Caja «Escribe un comentario…» de la publicación (para la @mención, D7). Sin comprobar con el real salvo la 1.ª.
+RE_CAJA_PUBLICACION = (r"escribe un comentario|write a comment|comenta como|comment as|añade un comentario|"
+                       r"add a comment")
+INTENTOS_CAJA = 2  # la caja del comentario: 1 intento + 1 reintento
+CONFIRMAR_MS = 3_000  # C5: ~3 s esperando la respuesta del servidor; sin volver a abrir la página
+_CAJA_PUBLICACION = """([s, patron, marca]) => { %s
+  const re = new RegExp(patron, 'i');
+  const e = Array.from(document.querySelectorAll(s)).find(x => { const r = x.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && etiqueta(x).split(' | ').some(t => re.test(t)); });
+  if (e) e.setAttribute('data-bot-publicacion', marca); return !!e; }""" % _ETIQUETA_JS
+
+
+def _caja_del_comentario(ctx: Contexto, articulo, cid: str, nombre: str):
+    """«Responder» dentro del comentario y su caja. (caja, fuera). ErrorPantalla si no aparece."""
     boton = _boton(ctx, articulo, RE_RESPONDER)
     if not ctx.aparece(boton):
         if _no_disponible(ctx):
             raise NoDisponible(f"No se puede responder al comentario {cid}")
         raise ctx.error(f"No aparece «Responder» en el comentario {cid}")
     _solo_suyo(ctx, articulo, cid)
-    nombre = nombre_autor(articulo)
     _marcar_cajas(ctx)
     boton.first.click()
     ctx.revisar()
-    editor, fuera = _editor(ctx, articulo, cid, nombre)
-    if fuera:
-        escrito = _escribir_tras_mencion(ctx, editor, texto, nombre)
-    else:
-        _escribir(ctx, editor, texto)
-        escrito = texto
+    return _editor(ctx, articulo, cid, nombre)
+
+
+def _publicar(ctx: Contexto) -> tuple[str | None, str | None]:
+    """Intro y ~3 s escuchando «crear comentario» (C5). (id nuevo, id del padre) o (None, None) si no llegó: se da
+    por publicado igual (nunca se repite). Spam / bloqueo → el vigía lanza AvisoFacebook."""
     with Escucha(ctx.pagina, RUTA_GRAPHQL) as escucha:
-        pulsar_intro(ctx)  # ← desde aquí, la respuesta pudo publicarse
-        fin = time.monotonic() + ctx.verificar_ms / 1000
-        sin_padre = False
-        while time.monotonic() < fin and not sin_padre:
+        pulsar_intro(ctx)  # ← desde aquí, el comentario pudo publicarse
+        fin = time.monotonic() + min(CONFIRMAR_MS, ctx.verificar_ms) / 1000
+        while time.monotonic() < fin:
             for op, datos in escucha.nuevos():
                 if op and op not in OPERACIONES_CREAR_COMENTARIO and "comment_create" not in str(datos)[:5000]:
                     continue
                 nuevo, padre = _creado(datos)
                 if nuevo:
-                    if _comprobar_padre(ctx, cid, nuevo, padre):
-                        ctx.revisar()
-                        return "ok", nuevo
-                    sin_padre = True  # §28: no se sabe de qué comentario cuelga → solo vale si sale bajo el suyo
-                    break
-            ctx.revisar()  # «Estás comentando demasiado rápido», spam… → AvisoFacebook (parada)
-            if not sin_padre:
-                ctx.pagina.wait_for_timeout(PASO_MS)
-    # Plan B: recargar y buscar nuestra respuesta bajo el comentario. Si no se sabe el alias de la cuenta y la
-    # respuesta sale con un alias, no se puede confirmar: queda incierta (nunca se da por buena a ciegas).
-    ctx.pagina.wait_for_timeout(ctx.asentar_ms)
-    hecho, _dudoso = _buscar_propia(ctx, url, cid, cuenta_alias, normalizar(escrito)[:PREFIJO_VERIFICAR])
-    if hecho:
-        return "ok", hecho if hecho != "?" else None
-    return "no_confirmado", None
+                    ctx.revisar()
+                    return nuevo, padre
+            ctx.revisar()
+            ctx.pagina.wait_for_timeout(PASO_MS)
+    ctx.revisar()
+    return None, None
+
+
+def _mencion(ctx: Contexto, texto: str, nombre: str, antes: str = "") -> dict:
+    """D7: comentario de primer nivel en la publicación con «@nombre» delante, eligiendo a la persona en el
+    desplegable de mención si sale (si no, queda «@nombre» escrito). SinCaja si no está la caja de la publicación."""
+    nombre = normalizar(nombre).lstrip("@")
+    marca = f"p{time.monotonic_ns()}"
+    try:
+        hay = ctx.pagina.evaluate(_CAJA_PUBLICACION, [sel("comentario_editor").css, RE_CAJA_PUBLICACION, marca])
+    except Exception:  # noqa: BLE001
+        hay = False
+    if not hay or not nombre:
+        raise ctx.error("No apareció la caja del comentario ni la de la publicación: no se publica nada"
+                        + (f" (último intento: {antes})" if antes else ""), SinCaja)
+    editor = ctx.pagina.locator(f'[data-bot-publicacion="{marca}"]').first
+    vaciar(ctx, editor)
+    teclear(ctx, editor, "@" + nombre, clic=False)
+    opcion = ctx.pagina.locator('[role="listbox"] [role="option"]').filter(has_text=nombre)
+    if ctx.aparece(opcion, ctx.elemento_ms):
+        opcion.first.click()
+    else:
+        log.info("No salió el desplegable de mención para «%s»: queda escrito «@%s»", nombre, nombre)
+    editor.evaluate(_AL_FINAL)
+    teclear(ctx, editor, ("" if editor.inner_text()[-1:].isspace() else " ") + texto, clic=False)
+    ctx.revisar()
+    if normalizar(editor.inner_text()).lstrip("@") != normalizar(f"{nombre} {texto}"):
+        raise ctx.error("El texto de la @mención no coincide con el que había que escribir")
+    nuevo, _padre = _publicar(ctx)
+    return {"respuesta_id": nuevo, "via": "mencion", "existe": True}
+
+
+def responder(ctx: Contexto, url: str, cid: str, texto: str, nombre: str = "", cuenta_alias: str | None = "") -> dict:
+    """Plan 2.0 (§4.2, D7): `{"respuesta_id", "via": "respuesta" | "mencion", "existe"}`.
+    En la caja de ESE comentario; si no aparece, 1 reintento; si tampoco, comentario en la publicación con @mención.
+    Comentario borrado (o la publicación) → `existe = False` y nada publicado (el VPS no manda el DM). Tras Intro
+    nunca se repite. `cuenta_alias` se queda para el trabajo `ya_respondido` (se quita en la tarea 9)."""
+    if not normalizar(texto):
+        raise ErrorPantalla("Texto vacío: no se publica nada")
+    ultimo = ""
+    for intento in range(INTENTOS_CAJA):
+        try:
+            articulo = _abrir_comentario(ctx, url, cid)
+            nombre = nombre or nombre_autor(articulo)
+            editor, fuera = _caja_del_comentario(ctx, articulo, cid, nombre)
+        except (NoDisponible, ComentarioNoEncontrado) as e:
+            log.info("El comentario %s ya no está (%s): no se responde", cid, e)
+            return {"respuesta_id": None, "via": None, "existe": False}
+        except AvisoFacebook:
+            raise
+        except ErrorPantalla as e:
+            log.warning("Intento %s: sin caja para responder al comentario %s (%s)", intento + 1, cid, e)
+            ultimo = e.detalle
+            continue
+        if fuera:
+            _escribir_tras_mencion(ctx, editor, texto, nombre)
+        else:
+            _escribir(ctx, editor, texto)
+        nuevo, padre = _publicar(ctx)
+        # §27/§28: tiene que colgar de SU comentario (por la respuesta del servidor o su enlace en la página, sin
+        # recargar). Colgada de otro o suelta → AvisoFacebook (se para). No se sabe → sin id, pero publicada.
+        bien = bool(nuevo) and _comprobar_padre(ctx, cid, nuevo, padre)
+        return {"respuesta_id": nuevo if bien else None, "via": "respuesta", "existe": True}
+    log.info("Sin caja en el comentario %s tras %s intentos: comentario con @mención (D7)", cid, INTENTOS_CAJA)
+    return _mencion(ctx, texto, nombre, ultimo)
 
 
 def _padre_en_pagina(ctx: Contexto, nuevo: str) -> str | None:

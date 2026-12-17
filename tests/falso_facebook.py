@@ -176,6 +176,7 @@ class FalsoFacebook:
     pulsados_mal: list[str] = field(default_factory=list)
     visitas: list[str] = field(default_factory=list)
     bloqueados: list[str] = field(default_factory=list)
+    clics_responder: int = 0  # Plan 2.0 (tarea 3): veces que se pulsó «Responder» en un comentario
     _nuevo: int = 7000
 
     # ------------------------------------------------------------ instalación
@@ -301,6 +302,9 @@ class FalsoFacebook:
         elif op == "AceptarSolicitud":
             self.aceptadas.append(v["numero"])
             self.personas[v["numero"]].solicitud = False
+            ruta.fulfill(json={"data": {}})
+        elif op == "ClicResponder":
+            self.clics_responder += 1
             ruta.fulfill(json={"data": {}})
         elif op == "MalSolicitud":
             self.pulsados_mal.append(v.get("que", ""))
@@ -471,7 +475,10 @@ async function gql(op, vars) {
             abajo = (f'<div role="region" aria-label="Thread composer"><div role="textbox" contenteditable="true" style="min-height:20px" '
                      f'aria-label="Write to {escape(p.nombre)}"></div></div>')
         pin = ('<div role="dialog" aria-modal="true" aria-label="Introduce tu PIN para restaurar tus chats">'
-               '<input type="password"></div>' if p.modo == "pin" else "")
+               '<input type="password"><div role="button" tabindex="0" '
+               'onclick="this.closest(\'[role=dialog]\').remove()">Ahora no</div></div>'
+               '<script>window.__teclas = []; document.addEventListener("keydown", e => __teclas.push(e.key), true);'
+               '</script>' if p.modo == "pin" else "")
         lento = ""
         if p.lento_ms and filas:
             lento = (f"setTimeout(() => {{ document.querySelector('[role=main] [role=log]').innerHTML = "
@@ -633,7 +640,8 @@ function articulo(n, padre) {
   if (!padre) {
     if (!CERRADA) {
       const r = document.createElement('div'); r.setAttribute('role', 'button'); r.textContent = 'Responder';
-      r.onclick = () => { if (RARA !== 'sin_caja') responder(a, n, nombre); }; a.appendChild(r);
+      r.onclick = () => { gql('ClicResponder', {}); if (RARA !== 'sin_caja') responder(a, n, nombre); };
+      a.appendChild(r);
       if (RARA === 'sin_caja') r.onmousedown = e => e.preventDefault();  // el foco se queda donde estaba
       if (RESPONDER_TARDE_MS) { r.style.display = 'none'; setTimeout(() => { r.style.display = ''; }, RESPONDER_TARDE_MS); }
     }
@@ -759,9 +767,25 @@ if (['caja_fija', 'caja_fija_mencion', 'caja_fija_foco', 'caja_doble', 'caja_fij
 if (RARA === 'sin_caja' || RARA === 'caja_fuera') {  // «Escribe un comentario…» de la publicación: primer nivel
   const ed = document.createElement('div'); ed.setAttribute('role', 'textbox'); ed.setAttribute('contenteditable', 'true');
   ed.setAttribute('aria-label', 'Escribe un comentario…'); lista.after(ed); ed.focus();
+  // Plan 2.0 (D7): «@Nom» abre el desplegable de mención con quien comentó; al elegirla queda «@Nombre» marcado.
+  ed.addEventListener('input', () => {
+    const m = /@([^@\s][^@]*)$/.exec(ed.innerText.replace(/\u00a0/g, ' ')); const viejo = document.getElementById('menciones');
+    if (viejo) viejo.remove();
+    if (!m || ed.querySelector('[data-mencion]')) return;
+    const nombres = Array.from(lista.querySelectorAll('.autor')).map(x => x.textContent)
+      .filter(t => t.toLowerCase().startsWith(m[1].trim().toLowerCase()));
+    if (!nombres.length) return;
+    const lb = document.createElement('ul'); lb.id = 'menciones'; lb.setAttribute('role', 'listbox');
+    nombres.slice(0, 5).forEach(t => { const o = document.createElement('li'); o.setAttribute('role', 'option');
+      o.textContent = t; o.onmousedown = ev => ev.preventDefault();
+      o.onclick = () => { ed.innerHTML = '<span data-mencion="1">@' + t + '</span>&nbsp;'; lb.remove(); ed.focus();
+        const r = document.createRange(); r.selectNodeContents(ed); r.collapse(false);
+        const sl = window.getSelection(); sl.removeAllRanges(); sl.addRange(r); };
+      lb.appendChild(o); });
+    ed.after(lb); });
   ed.addEventListener('keydown', async (e) => {
     if (e.key !== 'Enter' || e.shiftKey) return;
-    e.preventDefault(); const texto = ed.innerText; ed.innerHTML = '';
+    e.preventDefault(); const texto = ed.innerText.replace(/\u00a0/g, ' '); ed.innerHTML = '';
     const d = await gql('CrearComentario', {post: POST, padre: null, texto});
     lista.appendChild(articulo(d.data.comment_create.comment, null)); });
 }

@@ -9,6 +9,7 @@ import pytest
 
 from bot.agente import red, sesion, trabajos, vigilante
 from bot.agente.ejecutor import DatosNoValidos, Ejecutor, NoEmpezado, SesionAbierta
+from bot.agente.pantallas import SinCaja
 from bot.agente.pantallas.chat import Envio
 
 
@@ -37,9 +38,11 @@ class PantallasFalsas:
         self.llamadas.append(("dm_ya_enviado", numero, marca))
         return True
 
-    def responder(self, url, cid, texto, antes, alias=""):
+    def responder(self, url, cid, texto, antes, alias="", nombre=""):
         self.llamadas.append(("responder", url, cid))
-        return "ok", "77"
+        if nombre == "sin caja":
+            raise SinCaja("No apareció la caja del comentario ni la de la publicación")
+        return {"respuesta_id": "77", "via": "respuesta", "existe": True}
 
     def estado_comentario(self, url, cid, alias=""):
         self.llamadas.append(("estado_comentario", url, cid))
@@ -132,9 +135,15 @@ def test_resultados_del_envio(ej, pf, estado, esperado):
 
 def test_responder_y_cuenta_del_vps(ej, pf):
     r = ej.hacer(T("responder", post_id="5", comentario_id="9", texto="Ya te lo mandé", cuenta_id="100"), nada)
-    assert r == {"ok": True, "respuesta_id": "77"}
+    assert r == {"ok": True, "respuesta_id": "77", "via": "respuesta", "existe": True}
     assert pf.llamadas[-1] == ("responder", "https://www.facebook.com/5", "9")
     assert ej.cuenta_id == "100" and pf.cuenta_id == "100"
+
+
+def test_responder_sin_caja_devuelve_el_error_sin_caja(ej, pf):
+    """Plan 2.0 (contracts/agente-vps.md): sin caja tras el reintento ni @mención posible → `sin_caja`."""
+    r = ej.hacer(T("responder", post_id="5", comentario_id="9", texto="x", nombre="sin caja"), nada)
+    assert r["error"] == "sin_caja"
 
 
 def test_ya_respondido_devuelve_tambien_si_el_comentario_esta(ej, pf):

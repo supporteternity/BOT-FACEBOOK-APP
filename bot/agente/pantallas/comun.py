@@ -73,6 +73,48 @@ class Contexto:
             return False
 
 
+_VENTANAS = """(reglas) => { const marcadas = [];
+  document.querySelectorAll('[role="dialog"], [role="alertdialog"]').forEach((d, i) => {
+    const r = d.getBoundingClientRect(); if (!r.width || !r.height) return;
+    const et = (d.getAttribute('aria-label') || '').trim().toLowerCase();
+    const regla = reglas.find(([v]) => new RegExp(v, 'i').test(et)); if (!regla) return;
+    const b = Array.from(d.querySelectorAll('[role="button"], button')).find(x => {
+      const t = ((x.innerText || '').trim() || (x.getAttribute('aria-label') || '').trim()).toLowerCase();
+      return new RegExp(regla[1], 'i').test(t); });
+    if (b) { b.setAttribute('data-bot-cerrar', String(i)); marcadas.push(String(i)); } });
+  return marcadas; }"""
+
+
+def cerrar_ventanas(ctx: Contexto) -> int:
+    """Plan 2.0 (C2): cierra las ventanas que tapan la página sin bloquear (PIN de Messenger, cookies, privacidad,
+    notificaciones) pulsando «Ahora no» / «Cerrar» / solo las cookies esenciales. Nunca escribe nada. Devuelve
+    cuántas cerró. Se llama ANTES del vigía: una ventana conocida ya no para al bot."""
+    from bot.agente.selectores import VENTANAS_A_CERRAR
+
+    try:
+        marcadas = ctx.pagina.evaluate(_VENTANAS, [list(v) for v in VENTANAS_A_CERRAR]) or []
+    except Exception as e:  # noqa: BLE001 — la página navega: no se cierra nada y el vigía decide
+        log.debug("No se pudieron mirar las ventanas: %s", e)
+        return 0
+    cerradas = 0
+    for m in marcadas:
+        try:
+            ctx.pagina.locator(f'[data-bot-cerrar="{m}"]').first.click(timeout=ctx.elemento_ms)
+            cerradas += 1
+        except Exception as e:  # noqa: BLE001
+            log.info("No se pudo cerrar una ventana: %s", e)
+    if cerradas:
+        log.info("Ventanas cerradas antes de mirar la página: %s", cerradas)
+    return cerradas
+
+
+def ir_y_cerrar(ctx: Contexto, url: str) -> None:
+    """Como `ctx.ir`, pero cierra las ventanas conocidas (C2) ANTES del vigía."""
+    ctx.pagina.goto(url, wait_until="domcontentloaded", timeout=ctx.carga_ms)
+    cerrar_ventanas(ctx)
+    ctx.revisar()
+
+
 def normalizar(texto: str) -> str:
     return re.sub(r"\s+", " ", texto or "").strip()
 

@@ -35,6 +35,11 @@ class NoDisponible(ErrorPantalla):
     """El comentario o la persona ya no están («Este contenido no está disponible», comentario borrado…)."""
 
 
+class SinCaja(ErrorPantalla):
+    """Plan 2.0 (D7): tras 1 reintento no apareció la caja del comentario y tampoco la de la publicación para la
+    @mención. No se publicó nada."""
+
+
 class AntesDeEnviar(ErrorPantalla):
     """Se dejó de hacer antes de pulsar Intro a propósito (plazo casi vencido, diario sin escribir)."""
 

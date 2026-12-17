@@ -11,7 +11,7 @@ pytest.importorskip("playwright.sync_api", reason="Playwright no está instalado
 from falso_facebook import Comentario, Publicacion
 from test_pantallas_facebook import B, Pulsar, falso, fb, nav  # noqa: F401 — fixtures del Facebook falso
 
-from bot.agente.pantallas import AvisoFacebook, ErrorPantalla
+from bot.agente.pantallas import AvisoFacebook, ErrorPantalla, SinCaja, comentarios
 from bot.agente.pantallas import perfil as pantalla_perfil
 
 TEXTO = "Ya te lo mandé, revisa tus mensajes"
@@ -34,18 +34,19 @@ def test_reel_responde_en_la_caja_de_fuera_del_comentario(fb, falso, rara):
     Antes: «No apareció el cuadro para responder…» siempre. Ahora se escribe en ella y cuelga de SU comentario."""
     falso.publicaciones["40"] = reel("40", rara)
     pulsar = Pulsar()
-    estado, nuevo = fb.responder(f"{B}/reel/40", "8802", TEXTO, pulsar)
-    assert estado == "ok" and nuevo
+    r = fb.responder(f"{B}/reel/40", "8802", TEXTO, pulsar)
+    assert r["via"] == "respuesta" and r["respuesta_id"]
     assert [p["padre"] for p in falso.publicados] == ["8802"]
     assert pulsar.veces == 1
 
 
 def test_reel_con_dos_cajas_posibles_no_escribe_en_ninguna(fb, falso):
     """Si la caja fija dice «Replying to La Buena» y además sale otra nueva «Reply to La Buena», hay dos candidatas:
-    no se escribe (nunca a ciegas) y el error dice cuántas había."""
+    no se escribe (nunca a ciegas) y el error dice cuántas había. Plan 2.0: tras el reintento, tampoco hay caja de la
+    publicación para la @mención (la fija ya no dice «Write a comment…») → `sin_caja`."""
     falso.publicaciones["41"] = reel("41", "caja_doble")
     pulsar = Pulsar()
-    with pytest.raises(ErrorPantalla) as e:
+    with pytest.raises(SinCaja) as e:
         fb.responder(f"{B}/reel/41", "8802", TEXTO, pulsar)
     assert pulsar.veces == 0 and falso.publicados == []
     assert "candidatas=2" in e.value.detalle
@@ -62,17 +63,18 @@ def test_reel_caja_fija_colgada_de_otro_comentario_sigue_parando(fb, falso):
 # ---------------------------------------------------------------- 2. diagnóstico de la caja
 
 
-def test_sin_caja_el_error_lleva_un_resumen_de_las_cajas(fb, falso):
+def test_sin_caja_el_error_lleva_un_resumen_de_las_cajas(fb, falso, monkeypatch):
     """Para calibrar con el Facebook real: cuántas cajas había, sus aria-label y si la previa cambió."""
     falso.publicaciones["43"] = Publicacion("43", [Comentario("8830", "1830", "Sin Caja", "info")], rara="sin_caja")
+    monkeypatch.setattr(comentarios, "RE_CAJA_PUBLICACION", r"^nunca$")  # Plan 2.0: sin @mención posible
     pulsar = Pulsar()
-    with pytest.raises(ErrorPantalla) as e:
+    with pytest.raises(SinCaja) as e:
         fb.responder(f"{B}/43", "8830", TEXTO, pulsar)
     assert pulsar.veces == 0 and falso.publicados == []
     detalle = e.value.detalle
     assert "cajas=1" in detalle and "candidatas=0" in detalle and "Escribe un comentario" in detalle
     assert "cambió=no" in detalle
-    resumen = detalle.split("[", 1)[1]
+    resumen = detalle.split("[", 1)[1].split("]", 1)[0]
     assert len(resumen) <= 300
 
 
@@ -107,8 +109,8 @@ def test_leer_y_responder_un_reel_por_su_url_watch(fb, falso):
     for url in (f"{B}/watch/?v=12", f"{B}/reel/12/?s=notification&notif_id=3"):
         r = fb.leer_comentarios(url, set(), completo=False)
         assert "9700" in {c["id"] for c in r["comentarios"]}, url
-    estado, _ = fb.responder(f"{B}/watch/?v=12", "9700", TEXTO, Pulsar())
-    assert estado == "ok" and [p["padre"] for p in falso.publicados] == ["9700"]
+    r = fb.responder(f"{B}/watch/?v=12", "9700", TEXTO, Pulsar())
+    assert r["via"] == "respuesta" and [p["padre"] for p in falso.publicados] == ["9700"]
 
 
 def test_biografia_baja_mas_cuando_se_piden_mas_publicaciones(fb, falso):
@@ -127,8 +129,8 @@ def test_reel_caja_fija_no_borra_la_mencion(fb, falso):
     """§40.7: en la caja de fuera del comentario no se borra la mención «Nombre» que pone Facebook (borrarla puede
     quitar el modo respuesta y la respuesta saldría suelta → parada). Se escribe detrás de ella y cuelga del suyo."""
     falso.publicaciones["43"] = reel("43", "caja_fija_estricta")
-    estado, nuevo = fb.responder(f"{B}/reel/43", "8802", TEXTO, Pulsar())
-    assert estado == "ok" and nuevo
+    r = fb.responder(f"{B}/reel/43", "8802", TEXTO, Pulsar())
+    assert r["via"] == "respuesta" and r["respuesta_id"]
     assert [p["padre"] for p in falso.publicados] == ["8802"]
     assert falso.publicados[0]["texto"].replace("\xa0", " ").split() == ["La", "Buena", *TEXTO.split()]
 

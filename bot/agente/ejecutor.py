@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from bot.agente import carpeta_datos, sesion
-from bot.agente.pantallas import AntesDeEnviar, NavegadorCerrado, NoDisponible
+from bot.agente.pantallas import AntesDeEnviar, NavegadorCerrado, NoDisponible, SinCaja
 from bot.agente.selectores import es_de_facebook, url_publicacion
 from bot.agente.trabajos import MAX_TEXTO, Trabajo, ok
 
@@ -223,10 +223,12 @@ class Ejecutor:
     def _responder(self, t: Trabajo, antes_de_pulsar) -> dict:
         cid = _numero(t.datos, "comentario_id")
         url = _url_post(t.datos)
-        estado, nuevo = self._p().responder(url, cid, _texto(t.datos), antes_de_pulsar, _alias(t.datos))
-        if estado == "ok":
-            return ok(respuesta_id=nuevo)
-        return {"error": "tras_enviar", "detalle": "no se pudo confirmar la respuesta"}
+        nombre = str(t.datos.get("nombre") or "")[:200]  # Plan 2.0 (D7): para la @mención
+        try:
+            r = self._p().responder(url, cid, _texto(t.datos), antes_de_pulsar, _alias(t.datos), nombre)
+        except SinCaja as e:
+            return {"error": "sin_caja", "detalle": str(e)}
+        return ok(**r)
 
     def _ya_respondido(self, t: Trabajo, _antes) -> dict:
         """`respondido` y, desde CONTRATOS §44.5 b, `existe` (¿el comentario está en su publicación?)."""

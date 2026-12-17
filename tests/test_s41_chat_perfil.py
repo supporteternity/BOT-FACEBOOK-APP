@@ -167,8 +167,8 @@ def test_chat_cifrado_cuya_cabecera_deja_de_enlazar_se_confirma_y_se_comprueba(f
 
 
 def test_chats_cifrados_sobreviven_a_un_reinicio(fb, falso, monkeypatch):
-    """Tras «New message», /messages/t/<n> abre el chat viejo con «Continue» muerto. Tras reiniciar el agente, el
-    chat cifrado se sigue sabiendo (archivo en la carpeta de datos): se abre directamente."""
+    """Plan 2.0 (C1): tras reiniciar el agente, el chat conocido se sigue sabiendo (archivo en la carpeta de datos):
+    el siguiente DM a esa persona lo abre directamente, sin pasar por su perfil."""
     assert fb.enviar("4107", TEXTO, MARCA, pulsar).estado == "enviado"
     archivo = carpeta_datos() / "chats_cifrados.json"
     assert "4107" in json.loads(archivo.read_text(encoding="utf-8"))["cifrados"]
@@ -176,7 +176,7 @@ def test_chats_cifrados_sobreviven_a_un_reinicio(fb, falso, monkeypatch):
     chat._CIFRADOS.clear()
     monkeypatch.setattr(chat, "_LEIDO", False, raising=False)
     desde = len(falso.visitas)
-    assert fb.dm_ya_enviado("4107", MARCA) is True
+    assert fb.enviar("4107", TEXTO, MARCA, pulsar).estado == "enviado"
     visitas = falso.visitas[desde:]
     assert visitas[0].startswith(f"{B}/messages/e2ee/t/5554107")
     assert not any("profile.php" in v or "/messages/t/4107" in v for v in visitas)
@@ -200,8 +200,6 @@ class RemotoDirecto(PerfilRemoto):
         if tipo == "responder":
             self.publicadas.append(datos["texto"])
             return {"respuesta_id": str(len(self.publicadas))}
-        if tipo == "ya_respondido":  # §44.5 b, antes del DM: aquí se prueba el chat; el comentario está
-            return {"respondido": False, "existe": True}
         pulsado = []
         try:
             resultado = self.ejecutor.hacer(Trabajo(len(self.tipos), tipo, {**datos, "cuenta_id": "100"}),

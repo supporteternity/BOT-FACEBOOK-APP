@@ -34,10 +34,6 @@ class PantallasFalsas:
         self.llamadas.append(("enviar", numero, marca, alias))
         return self.envio
 
-    def dm_ya_enviado(self, numero, marca, alias=""):
-        self.llamadas.append(("dm_ya_enviado", numero, marca))
-        return True
-
     def responder(self, url, cid, texto, antes, alias="", nombre=""):
         self.llamadas.append(("responder", url, cid))
         if nombre == "sin caja":

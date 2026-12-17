@@ -177,11 +177,6 @@ class AgenteFalso:
             return {"error": "cerrado"}
         return {"ok": True, "recipient_id": f"perfil:{numero}", "message_id": self._escribir(numero, d["texto"])}
 
-    def _dm_ya_enviado(self, d: dict) -> dict:
-        if not d.get("marca"):
-            return {"ok": True, "enviado": None}
-        return {"ok": True, "enviado": self.mensajes_con(d["numero"], d["marca"]) > 0}
-
     def _esta(self, d: dict) -> bool:
         cid = d["comentario_id"]
         return cid not in self.ajenos and any(c["id"] == cid for c in self.posts.get(d["post_id"], []))

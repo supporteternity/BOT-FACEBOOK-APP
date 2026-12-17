@@ -56,7 +56,6 @@ Códigos:
 |---|---|---|
 | `enviar_dm` | `numero` (o `alias`), `texto`, **`marca`** (obligatoria), `alias` opcional | `recipient_id: "perfil:<n>"`, `message_id: <firma>`, `ya_estaba: bool` |
 | `enviar_mensaje` | `numero`, `texto`, `marca` opcional | igual que `enviar_dm` |
-| `dm_ya_enviado` | `numero`, `marca`, `alias` opcional | `enviado: true \| false \| null` |
 | `responder` | `post_id`, `comentario_id`, `texto`, `url` opcional, `cuenta_alias` opcional | `respuesta_id: str \| null` |
 | `leer_comentarios` | `post_id`, `url` opcional, `conocidos: [ids]`, `completo: bool` | `post_id`, `comentarios: [...]`, `filtro`, `fin`, `conocido`, `origen` |
 | `leer_publicaciones` | `cuenta_id` opcional, `reels: bool` | `publicaciones: [{id, url, tipo}]` |
@@ -68,7 +67,7 @@ Códigos:
 | `cerrar_sesion` | — | `cerrada: bool` |
 | `actualizar` | lo que defina la fase P4 | lo que devuelva `bot.agente.actualizar.desde_trabajo(datos)`; sin esa función → `no_empezado` |
 
-- **`marca`** (decisión): el trozo de texto que identifica el DM de **esa** publicación, p. ej. `utm_content=perfil-<post>`. Lo manda el VPS. El agente no lo inventa. Sirve para el paso 4 de §3.3 (`ya_estaba`) y para `dm_ya_enviado`. Sin marca, `enviar_dm` no se hace y `dm_ya_enviado` devuelve `null`.
+- **`marca`** (decisión): el trozo de texto que identifica el DM de **esa** publicación, p. ej. `utm_content=perfil-<post>`. Lo manda el VPS. El agente no lo inventa. Plan 2.0 (C1): el agente ya no la busca en el chat; el VPS la sigue mandando.
 - `url` de la publicación: si no viene, `https://www.facebook.com/<post_id>`. El enlace al comentario es esa URL con `comment_id=<id>`.
 - Comentario devuelto: `{"id", "autor_id", "autor_nombre", "autor_alias", "texto", "fecha", "respuesta_a"}`. Ids sin prefijo: el VPS pone `perfil:<post>_<id>`. Sin `legacy_fbid` no se devuelve. `autor_id` null = solo alias o «Usuario de Facebook». `respuesta_a` = id del comentario padre (o `"desconocido"`).
 - `conocidos` puede llevar `perfil:<post>_<id>` o solo `<id>`.
@@ -135,15 +134,17 @@ Decisiones:
 5. Un trabajo de lectura no puede pulsar Intro (se corta antes).
 6. **Corte del agente a mitad**: al volver, el trabajo sin resultado se devuelve como `tras_enviar` si consta `pulsado`, o `antes_de_enviar` si no. Nunca se repite.
 7. Resultados sin entregar se mandan antes de pedir otro trabajo. Repetirlos no hace nada en el VPS.
-8. **DM confirmado (I2)**: el mensaje está en el chat **después de recargarlo**, es nuestro, empieza por los 30 primeros caracteres, hay uno más que antes de enviar y no tiene aviso. Si no → `tras_enviar`.
-9. **Chat de otra persona**: la dirección tiene que ser `/messages/(e2ee/)t/<número>` y la cabecera tiene que enlazar a su perfil (número, o el `alias` que mande el VPS). Si no → `chat_sin_confirmar`, sin escribir.
+8. **DM enviado (Plan 2.0, C1)**: Intro pulsado, ~2,5 s y vigía. Sin recargar el chat. Un aviso de Facebook debajo de
+   nuestro mensaje se respeta («no se entregó» → `cerrado`; «vas demasiado rápido» y otros → parar).
+9. **Chat de la persona (Plan 2.0)**: el chat conocido (el que manda el VPS o uno donde ya se le escribió) o el que
+   abre «Message» desde su perfil. La bandeja sigue confirmando la cabecera (`abrir_hilo`).
 10. Paradas: la página se deja tal cual con verificación, captcha o sesión. Con `demasiado_rapido` / `restringido`, a una pestaña en blanco.
 11. Capturas: solo sube la copia **borrosa** (`-correo.png`). La nítida y el HTML se quedan en la computadora 30 días.
 
 ## 8. Dudas abiertas (para P2 o para el dueño)
 
 - Grupos: el dueño dijo «todos los chats». El agente **no** lee grupos (no son de una persona y `confirmar_numero` en un grupo sería raro). ¿Se confirma?
-- Cabeceras con alias: si Facebook enlaza la cabecera del chat al alias y no al número, hace falta que el VPS mande `alias` en `enviar_dm` / `dm_ya_enviado`. Sin él → `chat_sin_confirmar` → `respuesta_alt`. Se verá en la fase 0.
+- Plan 2.0 (tarea 10, C1): el DM va por un solo camino (chat conocido o su perfil → «Message») y no confirma la cabecera del chat ni recarga después; no hay `dm_ya_enviado`.
 - Plan 2.0 (tareas 8 y 9): ya no hay trabajo `ya_respondido` ni se busca la respuesta recargando la página. La
   respuesta se confirma por la respuesta del servidor; si no llega, se da por publicada sin id y nunca se repite.
 - Lectura de comentarios (Plan 2.0, C9): primero la lectura directa sin abrir la página; si falla, Chrome lee la

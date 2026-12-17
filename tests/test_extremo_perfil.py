@@ -79,9 +79,6 @@ class FacebookEnMemoria:
         self.pulsados += 1
         return Envio("enviado", self._escribir(numero, texto))
 
-    def dm_ya_enviado(self, numero, marca_, alias=""):
-        return self.mensajes_con(numero, marca_) > 0
-
     def responder(self, url, cid, texto, antes, alias="", nombre=""):
         antes()
         self.pulsados += 1

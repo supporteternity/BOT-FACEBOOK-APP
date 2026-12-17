@@ -2,7 +2,8 @@
 (DISENO-PERFIL.md §2.2). No abre navegador ni sale a internet.
 
 `poner(metodo, r1, r2, …)`: resultados en orden (el último se repite). Un resultado es un valor o una excepción
-(instancia), que se lanza. Por defecto todo sale bien y `dm_ya_enviado` / `pagina_ya_respondio` dicen False.
+(instancia), que se lanza. Por defecto todo sale bien
+y `pagina_ya_respondio` dice False.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ PAGE_ID = f"perfil:{CUENTA}"
 
 class CanalFalso:
     METODOS = ("enviar_dm_comentario", "enviar_mensaje", "responder_comentario", "me_gusta", "pagina_ya_respondio",
-               "nombre_de", "comentario_existe", "comprobar_token", "dm_ya_enviado", "comentario_en_publicacion")
+               "nombre_de", "comentario_existe", "comprobar_token", "comentario_en_publicacion")
 
     def __init__(self, page_id: str = PAGE_ID):
         self.page_id = page_id
@@ -76,9 +77,6 @@ class CanalFalso:
 
     def comprobar_token(self) -> dict:
         return self._resultado("comprobar_token", (), {"id": CUENTA})
-
-    def dm_ya_enviado(self, comment_id: str) -> bool | None:
-        return self._resultado("dm_ya_enviado", (comment_id,), False)
 
 
 # ---------------------------------------------------------------- datos del perfil para los tests

@@ -165,9 +165,6 @@ class PantallasFacebook:
     def enviar(self, numero: str, texto: str, marca: str, antes_de_pulsar, alias: str = "") -> chat.Envio:
         return chat.enviar(self.contexto(antes_de_pulsar), numero, texto, marca, alias)
 
-    def dm_ya_enviado(self, numero: str, marca: str, alias: str = "") -> bool | None:
-        return chat.ya_enviado(self.contexto(), numero, marca, alias)
-
     def responder(self, url: str, cid: str, texto: str, antes_de_pulsar, cuenta_alias: str = "", nombre: str = ""):
         """Plan 2.0: `{"respuesta_id", "via", "existe"}` (comentarios.responder)."""
         return comentarios.responder(self.contexto(antes_de_pulsar), url, cid, texto, nombre, cuenta_alias)

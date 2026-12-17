@@ -204,22 +204,6 @@ def test_datos_del_dm_llevan_numero_marca_y_cuenta(conn, vps):
     assert salida["recipient_id"] == "perfil:777"
 
 
-def test_persona_solo_con_alias_manda_alias(conn, vps):
-    _, _, reloj = vps
-    cid = comentario_perfil(conn, persona="u:ana.lopez")
-    r = remoto(conn, reloj)
-    with pytest.raises(ErrorRed):
-        r.dm_ya_enviado(cid)
-    assert json.loads(trabajos.leer(conn, r.ultimo[0])["datos"])["alias"] == "ana.lopez"
-
-
-def test_dm_ya_enviado_sin_respuesta_clara_es_none(conn, vps, monkeypatch):
-    _, agente, reloj = vps
-    cid = comentario_perfil(conn)
-    monkeypatch.setattr(agente, "_dm_ya_enviado", lambda d: {"ok": True, "enviado": "quizá"})
-    assert remoto(conn, reloj, agente).dm_ya_enviado(cid) is None
-
-
 def test_id_de_comentario_raro_no_crea_trabajo(conn, vps):
     _, _, reloj = vps
     with pytest.raises(ErrorRed):

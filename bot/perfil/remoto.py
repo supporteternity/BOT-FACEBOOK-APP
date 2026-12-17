@@ -1,13 +1,13 @@
 """`PerfilRemoto`: el adaptador que `procesar.py` usa con el canal perfil (DISENO-PERFIL.md §2.2 y §2.7; CONTRATOS.md
-§9.3). Tiene los métodos de `Graph` y `dm_ya_enviado`.
+§9.3). Tiene los métodos de `Graph`.
 
 Cada método encarga un trabajo en `trabajos_perfil` y espera su resultado (lo trae el agente por la API). Para
 `procesar` es una llamada normal que tarda un poco. No abre Chrome ni sale a internet: solo lee y escribe la base.
 
 Al vencer el plazo sin resultado:
 - el trabajo seguía `pendiente` → `cancelado` → `ErrorRed(quiza_enviado=False)`: el agente nunca lo tuvo;
-- ya estaba `entregado` → `caducado` → `ErrorRed(quiza_enviado=True)`: incierto. La marca de la fila se queda y la
-  próxima vez se mira en Facebook (`dm_ya_enviado`). Nunca se repite a ciegas.
+- ya estaba `entregado` → `caducado` → `ErrorRed(quiza_enviado=True)`: incierto. Plan 2.0 (C1): nunca
+  se repite; el DM cuenta como enviado (`dm_incierto`) y la pública como publicada (`publica_incierta`).
 """
 
 from __future__ import annotations
@@ -140,13 +140,6 @@ class PerfilRemoto:
         if isinstance(quien, str) and RE_PERSONA.fullmatch(quien):
             salida["recipient_id"] = quien
         return salida
-
-    def dm_ya_enviado(self, comment_id: str) -> bool | None:
-        post, _numero_c, c = self._comentario(comment_id)
-        r = self.encargar("dm_ya_enviado", {**self._destino(c["user_id"]), "marca": marca(post)},
-                          trabajos.PLAZO_DM, comment_id)
-        enviado = r.get("enviado")
-        return enviado if isinstance(enviado, bool) else None  # sin saberlo: None (nada público)
 
     def responder_comentario(self, comment_id: str, texto: str, nombre: str = "") -> dict:
         """Plan 2.0 (contracts/agente-vps.md): manda `nombre` (para la @mención, D7) y devuelve `via` y `existe`

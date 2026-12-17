@@ -216,10 +216,6 @@ class Ejecutor:
     def _enviar_mensaje(self, t: Trabajo, antes_de_pulsar) -> dict:
         return self._enviar(t, antes_de_pulsar, _marca(t.datos))
 
-    def _dm_ya_enviado(self, t: Trabajo, _antes) -> dict:
-        numero = self._destinatario(t.datos)
-        return ok(enviado=self._p().dm_ya_enviado(numero, _marca(t.datos), _alias(t.datos, "alias")))
-
     def _responder(self, t: Trabajo, antes_de_pulsar) -> dict:
         cid = _numero(t.datos, "comentario_id")
         url = _url_post(t.datos)

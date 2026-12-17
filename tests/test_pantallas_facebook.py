@@ -250,14 +250,6 @@ def test_cabecera_con_alias(fb, falso):
     assert len(falso.enviados) == 1
 
 
-def test_dm_ya_enviado(fb):
-    assert fb.dm_ya_enviado("901", MARCA) is True
-    assert fb.dm_ya_enviado("902", MARCA) is False  # el nuestro tiene aviso: no llegó
-    assert fb.dm_ya_enviado("111", MARCA) is False
-    assert fb.dm_ya_enviado("666", MARCA) is None  # no se puede confirmar el chat
-    assert fb.dm_ya_enviado("111", "") is None  # sin marca no se puede saber
-
-
 # ---------------------------------------------------------------- respuesta pública (§3.4)
 
 
@@ -456,7 +448,7 @@ def test_sin_sesion_y_otra_cuenta(fb, falso, nav):
     falso.sesion = "555"
     falso.poner_sesion(nav.contexto)
     with pytest.raises(AvisoFacebook) as e:
-        fb.dm_ya_enviado("111", MARCA)
+        fb.leer_notificaciones()
     assert e.value.clase == "sesion_cerrada"
     falso.sesion = None
     falso.poner_sesion(nav.contexto)
@@ -493,7 +485,6 @@ def test_agente_de_punta_a_punta(fb, falso, tmp_path):
     ejecutor = Ejecutor(abrir_pantallas=lambda: fb, carpeta=tmp_path)
     agente = Agente(vps.cliente(), ejecutor, Diario(tmp_path), hay_internet=lambda: True)
     vps.encargar(1, "enviar_dm", {"numero": "perfil:111", "texto": TEXTO, "marca": MARCA, "cuenta_id": "100"})
-    vps.encargar(2, "dm_ya_enviado", {"numero": "111", "marca": MARCA})
     vps.encargar(3, "responder", {"post_id": "5", "comentario_id": "9006", "texto": "Ya te lo mandé"})
     vps.encargar(4, "enviar_dm", {"numero": "222", "texto": TEXTO, "marca": MARCA})
     vps.encargar(5, "enviar_dm", {"numero": "444", "texto": TEXTO, "marca": MARCA})
@@ -504,7 +495,6 @@ def test_agente_de_punta_a_punta(fb, falso, tmp_path):
         agente.vuelta()
     r = vps.resultados
     assert r[1] == {"ok": True, "recipient_id": "perfil:111", "message_id": r[1]["message_id"], "ya_estaba": False}
-    assert r[2] == {"ok": True, "enviado": True}
     assert r[3]["ok"] is True and r[3]["respuesta_id"]
     assert r[4] == {"error": "cerrado"}
     assert r[5]["error"] == "tras_enviar"
@@ -861,7 +851,6 @@ def test_dm_a_un_chat_cifrado_se_envia_y_confirma(fb, falso):
     envio = fb.enviar("972", TEXTO, MARCA, Pulsar())
     assert envio.estado == "enviado"
     assert [e["numero"] for e in falso.enviados] == ["972"]
-    assert fb.dm_ya_enviado("972", MARCA) is True
 
 
 def test_dm_a_un_chat_de_antes_del_cifrado_pulsa_continue_y_se_envia(fb, falso):
@@ -905,7 +894,6 @@ def test_tras_new_message_se_confirma_y_se_comprueba_en_el_chat_cifrado(fb, fals
     aire» aunque había llegado. Ahora se espera al chat cifrado y se recuerda para comprobar y escribir después."""
     envio = fb.enviar("975", TEXTO, MARCA, Pulsar())
     assert envio.estado == "enviado"
-    assert fb.dm_ya_enviado("975", MARCA) is True
     # Un segundo DM a la misma persona (otra publicación) también sale, sin pasar por el chat viejo.
     otro = fb.enviar("975", "Otro texto: https://salvaje.test/taller?utm_content=perfil-9", "utm_content=perfil-9", Pulsar())
     assert otro.estado == "enviado"
@@ -956,12 +944,6 @@ def test_dm_a_un_chat_que_tarda_en_cargar_se_envia_y_se_confirma(fb, falso):
     envio = fb.enviar("980", TEXTO, MARCA, Pulsar())
     assert envio.estado == "enviado"
     assert [e["numero"] for e in falso.enviados] == ["980"]
-
-
-def test_dm_ya_enviado_espera_a_que_cargue_el_chat(fb, falso):
-    falso.personas["981"] = Persona("981", "Carga Lenta Tres", cargando_ms=2_500,
-                                    historial=[Msg(True, "Hola de antes " + MARCA)])
-    assert fb.dm_ya_enviado("981", MARCA) is True
 
 
 def test_mensajes_propios_por_la_etiqueta_real():

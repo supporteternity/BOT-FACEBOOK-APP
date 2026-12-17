@@ -380,9 +380,9 @@ class Cerebro:
             self.urgentes.append(pid)
             log.info("Aviso nuevo en %s: se lee ya", pid)
 
-    def _lectura(self, ahora: datetime) -> bool:
-        """Como mucho una lectura de contenido por vuelta, primero la que pidió un aviso nuevo (§30). True si leyó
-        algo. Plan 2.0 (C9): sin tope de lecturas por hora ni lectura lenta; cada publicación tiene su turno."""
+    def _lectura_urgente(self, ahora: datetime) -> bool:
+        """Como mucho una lectura que pidió un aviso nuevo (§30, §33): su publicación o la biografía. True si leyó
+        algo. Plan 2.0 (tarea 14): va antes que la cola."""
         while self.urgentes:
             pid = self.urgentes.pop(0)
             post = next((p for p in self._posts(ahora) if p["id"] == pid), None)
@@ -390,6 +390,12 @@ class Cerebro:
                 return self._leer_post(post, ahora)
         if self.biografia_urgente:
             return self._leer_biografia(ahora)
+        return False
+
+    def _repaso(self, ahora: datetime) -> bool:
+        """Como mucho una lectura de repaso: la biografía cada 5 min o la publicación a la que le toca. True si leyó
+        algo. Plan 2.0 (C9): sin tope de lecturas por hora ni lectura lenta; cada publicación tiene su turno. Plan 2.0
+        (tarea 14): va después de la cola (la biografía periódica no la pide ningún aviso: también es repaso)."""
         if self.proximas_publicaciones is None or ahora >= self.proximas_publicaciones:
             return self._leer_biografia(ahora)
         posts = [p for p in self._posts(ahora) if self.proxima_lectura.get(p["id"], ahora) <= ahora]
@@ -605,8 +611,10 @@ class Cerebro:
             # §30: si la computadora deja de dar señales a mitad de vuelta, no se encarga nada más (cada trabajo sin
             # entregar hacía esperar su plazo entero: con las notificaciones, hasta 13 min sin ver que se apagó).
             # §31: el paso de la cola (el DM) va justo después de leer los comentarios, antes que la bandeja.
+            # Plan 2.0 (tarea 14, §8.2): notificaciones > lo que pidió un aviso > cola > repaso > bandeja. Un comentario
+            # recién avisado ya no espera detrás de la lectura de repaso.
             cola = lambda t: self._paso(t, freno_perfil.revisar(self.conn, t))  # noqa: E731
-            pasos = (self._notificaciones, self._lectura, cola, self._bandeja,
+            pasos = (self._notificaciones, self._lectura_urgente, cola, self._repaso, self._bandeja,
                      lambda t: bool(self._mensajes(t, puede=True)))
             if self._dm_pendiente():
                 # Plan 2.0 (D2): entre la respuesta pública y su DM, solo los 5 s; nada de lecturas en medio.
@@ -618,6 +626,8 @@ class Cerebro:
                 if computadora.estado(self.conn, self.reloj()) != "conectada":
                     return ESPERA_CORTA
                 hizo |= paso(self.reloj())
+                if paso is cola and pasos[0] is not cola and self._dm_pendiente():
+                    break  # Plan 2.0 (D2, tarea 14): acaba de salir la pública; su DM a los 5 s, sin repaso en medio
         except ParadaCanal as p:
             if self.conn.in_transaction:
                 self.conn.rollback()

@@ -48,6 +48,7 @@ class AgenteFalso:
         self.no_disponibles: set[str] = set()  # publicaciones que el agente ya no puede abrir
         self.errores: dict[str, dict] = {}  # tipo → resultado de error que devuelve siempre (sin hacer nada)
         self.chats: dict[str, list[dict]] = {}
+        self.chats_pedidos: list[str | None] = []  # `chat` de cada `enviar_dm` (None: no lo mandó)
         self.respuestas: dict[str, list[str]] = {}
         self.posts: dict[str, list[dict]] = {}
         self.publicaciones: list[dict] = []
@@ -171,7 +172,9 @@ class AgenteFalso:
         if numero in self.cerrados:
             return {"error": "cerrado"}
         firma = self._escribir(numero, d["texto"])
-        return {"ok": True, "recipient_id": f"perfil:{numero}", "message_id": firma, "ya_estaba": False}
+        self.chats_pedidos.append(d.get("chat"))  # contracts/agente-vps.md: el `chat` que mandó el VPS
+        return {"ok": True, "recipient_id": f"perfil:{numero}", "message_id": firma, "ya_estaba": False,
+                "chat": d.get("chat") or f"/messages/t/{numero}/"}
 
     def _enviar_mensaje(self, d: dict) -> dict:
         numero = d["numero"]

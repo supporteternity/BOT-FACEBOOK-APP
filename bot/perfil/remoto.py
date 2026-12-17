@@ -30,7 +30,7 @@ log = logging.getLogger("bot.perfil.remoto")
 RE_COMENTARIO = re.compile(r"perfil:(\d{1,30})_(\d{1,30})")
 RE_PERSONA = re.compile(r"perfil:(\d{1,30})")
 RE_ALIAS = re.compile(r"perfil:u:([A-Za-z0-9.\-_]{1,100})")
-ESPERA_TRAS_DM = (5.0, 20.0)  # segundos entre el DM y la respuesta pública del mismo comentario (§3.4)
+RE_CHAT = re.compile(r"/messages/(?:e2ee/)?t/\d{1,30}/?")
 SONDEO_S = 0.5
 
 
@@ -51,7 +51,8 @@ class PerfilRemoto:
         self.dormir = dormir
         self.rng = rng or random.Random()
         self.sondeo_s = sondeo_s
-        self._dm_en: dict[str, datetime] = {}
+        # contracts/agente-vps.md: el chat de cada persona (`chat` que devolvió el agente), solo en memoria
+        self._chats: dict[str, str] = {}
         self.ultimo: tuple[int, str, str | None] | None = None  # (id, tipo, comentario) del último trabajo
         self.salidas = 0  # escrituras que pudieron sacar algo en Facebook (CONTRATOS §22)
 
@@ -132,9 +133,10 @@ class PerfilRemoto:
 
     def enviar_dm_comentario(self, comment_id: str, texto: str) -> dict:
         post, numero_c, c = self._comentario(comment_id)
-        datos = {**self._destino(c["user_id"]), "texto": texto, "marca": marca(post), "comentario_id": numero_c}
+        datos = {**self._destino(c["user_id"]), "texto": texto, "marca": marca(post), "comentario_id": numero_c,
+                 **self._chat_de(c["user_id"])}
         r = self.encargar("enviar_dm", datos, trabajos.PLAZO_DM, comment_id)
-        self._dm_en[comment_id] = self.reloj()
+        self._recordar_chat(c["user_id"], r)
         quien = r.get("recipient_id")
         salida = {"message_id": str(r.get("message_id") or "")[:200]}
         if isinstance(quien, str) and RE_PERSONA.fullmatch(quien):
@@ -145,7 +147,6 @@ class PerfilRemoto:
         """Plan 2.0 (contracts/agente-vps.md): manda `nombre` (para la @mención, D7) y devuelve `via` y `existe`
         (`existe = False`: el comentario ya no está y el VPS no manda el DM). Sin `existe` (agente anterior): True."""
         post, numero_c, c = self._comentario(comment_id)
-        self._esperar_tras_dm(comment_id)
         datos = {"comentario_id": numero_c, "post_id": post, "texto": texto, **self._url(c["enlace"])}
         if nombre := (nombre or c["nombre"] or "").strip()[:200]:
             datos["nombre"] = nombre
@@ -154,8 +155,9 @@ class PerfilRemoto:
         return {"id": str(r.get("respuesta_id") or "")[:200], "via": via, "existe": r.get("existe") is not False}
 
     def enviar_mensaje(self, persona: str, texto: str) -> dict:
-        r = self.encargar("enviar_mensaje", {**self._destino(persona), "texto": texto, "marca": ""},
-                          trabajos.PLAZO_DM)
+        r = self.encargar("enviar_mensaje", {**self._destino(persona), "texto": texto, "marca": "",
+                                             **self._chat_de(persona)}, trabajos.PLAZO_DM)
+        self._recordar_chat(persona, r)
         return {"recipient_id": persona, "message_id": str(r.get("message_id") or "")[:200]}
 
     def me_gusta(self, comment_id: str) -> None:  # el perfil no da «me gusta» (canal.FIJOS)
@@ -171,16 +173,17 @@ class PerfilRemoto:
         r = self.encargar("comprobar_sesion", {}, trabajos.PLAZO_LECTURA)
         return {"id": r.get("cuenta_id"), "sesion": r.get("sesion")}
 
-    # ------------------------------------------------------------ ritmo
+    # ------------------------------------------------------------ chat conocido
 
-    def _esperar_tras_dm(self, comment_id: str) -> None:
-        """Entre el DM y la respuesta pública del mismo comentario, 5–20 s al azar (§3.4)."""
-        inicio = self._dm_en.pop(comment_id, None)
-        if inicio is None:
-            return
-        falta = self.rng.uniform(*ESPERA_TRAS_DM) - (self.reloj() - inicio).total_seconds()
-        if falta > 0:
-            self.dormir(falta)
+    def _chat_de(self, persona: str | None) -> dict:
+        """`{"chat": …}` si se conoce el chat de esa persona (contracts/agente-vps.md, `enviar_dm`); si no, nada."""
+        chat = self._chats.get(persona or "")
+        return {"chat": chat} if chat else {}
+
+    def _recordar_chat(self, persona: str | None, r: dict) -> None:
+        chat = r.get("chat")
+        if persona and isinstance(chat, str) and len(chat) <= 300 and RE_CHAT.fullmatch(chat):
+            self._chats[persona] = chat
 
 
 NO_SALIO = ("antes_de_enviar", "no_empezado", "cerrado", "no_disponible")

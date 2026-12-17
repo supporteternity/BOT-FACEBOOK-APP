@@ -54,8 +54,8 @@ Códigos:
 
 | Tipo | `datos` | `ok` devuelve |
 |---|---|---|
-| `enviar_dm` | `numero` (o `alias`), `texto`, **`marca`** (obligatoria), `alias` opcional | `recipient_id: "perfil:<n>"`, `message_id: <firma>`, `ya_estaba: bool` |
-| `enviar_mensaje` | `numero`, `texto`, `marca` opcional | igual que `enviar_dm` |
+| `enviar_dm` | `numero` (o `alias`), `texto`, **`marca`** (obligatoria), `alias` opcional, `chat` opcional (`/messages/t/<id>` o `/messages/e2ee/t/<id>`, si el VPS lo conoce: se va directo a ese chat; otra forma se ignora) | `recipient_id: "perfil:<n>"`, `message_id: <firma>`, `ya_estaba: bool`, `chat` (el chat donde se escribió, si se sabe: el VPS lo recuerda y lo manda la vez siguiente) |
+| `enviar_mensaje` | `numero`, `texto`, `marca` opcional, `chat` opcional | igual que `enviar_dm` |
 | `responder` | `post_id`, `comentario_id`, `texto`, `url` opcional, `cuenta_alias` opcional, `nombre` opcional (Plan 2.0, para la @mención) | `respuesta_id: str \| null`, `via: "respuesta" \| "mencion" \| null`, `existe: bool` (`false`: el comentario ya no está y el VPS no manda el DM) |
 | `leer_comentarios` | `post_id`, `url` opcional, `conocidos: [ids]`, `completo: bool` | `post_id`, `comentarios: [...]`, `filtro`, `fin`, `conocido`, `origen: "directo" \| "chrome"` (Plan 2.0, C9: primero sin abrir la página) |
 | `leer_publicaciones` | `cuenta_id` opcional, `reels: bool` | `publicaciones: [{id, url, tipo}]` |

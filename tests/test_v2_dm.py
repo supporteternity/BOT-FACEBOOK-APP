@@ -83,6 +83,7 @@ def hacer(nav, monkeypatch):
         falso.visitas.clear()
         ctx = CtxFalso(**{f.name: getattr(base, f.name) for f in fields(Contexto)})
         ctx.falso = falso
+        ctx.pantallas = p
         return ctx
 
     yield _hacer
@@ -217,3 +218,33 @@ def test_con_la_ventanita_nunca_escribe_en_la_caja_de_un_comentario(hacer):
     assert r.estado == "enviado" and [e["texto"] for e in ctx.enviados] == ["hola desde la ventanita"]
     caja = ctx.pagina.locator('[role="main"] [role="textbox"][aria-label="Escribe un comentario"]')
     assert caja.inner_text() == ""
+
+
+# ---------------------------------------------------------------- contracts/agente-vps.md: `chat` en `enviar_dm`
+
+
+def _ejecutor(ctx, tmp_path):
+    from bot.agente.ejecutor import Ejecutor
+
+    ej = Ejecutor(abrir_pantallas=lambda: ctx.pantallas, carpeta=tmp_path)
+    ej.cuenta_id = "100"
+    return ej
+
+
+def _dm(**datos):
+    from bot.agente.trabajos import Trabajo
+
+    return Trabajo(1, "enviar_dm", {"numero": "123", "texto": "hola", "marca": "m", **datos}, 175)
+
+
+def test_enviar_dm_con_chat_va_directo_y_lo_devuelve(fb_falso, tmp_path):
+    r = _ejecutor(fb_falso, tmp_path).hacer(_dm(chat="/messages/t/999"), lambda: None)
+    assert fb_falso.visitadas == ["https://www.facebook.com/messages/t/999"]
+    assert r["ok"] is True and r["chat"] == "/messages/t/999"
+    assert [e["texto"] for e in fb_falso.enviados] == ["hola"]
+
+
+def test_enviar_dm_sin_chat_va_por_el_perfil_y_devuelve_el_chat(fb_falso, tmp_path):
+    r = _ejecutor(fb_falso, tmp_path).hacer(_dm(), lambda: None)
+    assert fb_falso.pulsados[-2:] == ["Message", "Enter"]
+    assert r["ok"] is True and r["chat"] == "/messages/t/123/"

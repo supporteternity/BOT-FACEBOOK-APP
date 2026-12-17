@@ -115,38 +115,19 @@ def test_descanso_largo_cada_12_a_20_acciones():
     assert all(timedelta(minutes=5) <= d <= timedelta(minutes=15) for d in duraciones)
 
 
-def test_como_mucho_120_lecturas_por_hora(conn):
-    """§36: 120 por hora (antes 20)."""
-    for i in range(ritmo.LECTURAS_HORA):
-        trabajos.crear(conn, "leer_comentarios", {}, AHORA - timedelta(minutes=50, seconds=-i),
-                       trabajos.PLAZO_LECTURA)
-    assert not ritmo.cupo_lecturas(conn, AHORA)
-    assert ritmo.cupo_bandeja(conn, AHORA)  # la bandeja va aparte
-    assert ritmo.cupo_lecturas(conn, AHORA + timedelta(minutes=11))
-
-
 def test_cada_publicacion_cada_60_s():
     """§36 (decisión del usuario, 15 dic): cada publicación ~cada 60 s, con o sin movimiento."""
     rng = random.Random(1)
     assert all(50 <= ritmo.cada_comentarios(m, rng).total_seconds() <= 70 for m in (True, False) for _ in range(50))
 
 
-def test_notificaciones_aparte_y_lecturas_por_aviso_aparte(conn):
-    """CONTRATOS §30 y §31: las notificaciones (cada 30–60 s, 90 por hora) no gastan las 20 lecturas de la vuelta
-    lenta, y una lectura que pide un aviso nuevo puede llegar a 40."""
-    for i in range(89):
-        trabajos.crear(conn, "leer_notificaciones", {}, AHORA - timedelta(minutes=50, seconds=-i),
+def test_notificaciones_cada_20_a_30_s(conn):
+    """Plan 2.0 (C9, §4.1): notificaciones cada 20-30 s; la lectura de comentarios ya no tiene tope por hora."""
+    rng = random.Random(3)
+    assert all(20 <= ritmo.cada_notificaciones(rng).total_seconds() <= 30 for _ in range(200))
+    for i in range(3600 // 20 - 1):  # una cada 20 s durante una hora: cabe
+        trabajos.crear(conn, "leer_notificaciones", {}, AHORA - timedelta(minutes=59, seconds=-i),
                        trabajos.PLAZO_LECTURA)
     assert ritmo.cupo_notificaciones(conn, AHORA)
-    assert ritmo.cupo_lecturas(conn, AHORA)
-    trabajos.crear(conn, "leer_notificaciones", {}, AHORA - timedelta(minutes=1), trabajos.PLAZO_LECTURA)
-    assert not ritmo.cupo_notificaciones(conn, AHORA)
-    for i in range(ritmo.LECTURAS_HORA):
-        trabajos.crear(conn, "leer_comentarios", {}, AHORA - timedelta(minutes=40, seconds=-i), trabajos.PLAZO_LECTURA)
-    assert not ritmo.cupo_lecturas(conn, AHORA)
-    assert ritmo.cupo_lecturas(conn, AHORA, por_aviso=True)
-    for i in range(ritmo.LECTURAS_HORA_AVISO - ritmo.LECTURAS_HORA):
-        trabajos.crear(conn, "leer_comentarios", {}, AHORA - timedelta(minutes=20, seconds=-i), trabajos.PLAZO_LECTURA)
-    assert not ritmo.cupo_lecturas(conn, AHORA, por_aviso=True)
-    rng = random.Random(3)
-    assert all(30 <= ritmo.cada_notificaciones(rng).total_seconds() <= 60 for _ in range(50))  # §31
+    assert not hasattr(ritmo, "cupo_lecturas") and not hasattr(ritmo, "separacion_lectura")
+

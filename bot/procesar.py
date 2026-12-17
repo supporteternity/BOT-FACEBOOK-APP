@@ -1104,13 +1104,10 @@ def _fallo_inesperado(conn: sqlite3.Connection, cid: str, e: Exception, ahora: d
 
 
 def reintentar(conn: sqlite3.Connection, comment_id: str, ahora: datetime) -> bool:
-    """«Reintentar» del Registro (panel). Para `fallido` y, en el perfil, `saltado/lote_sospechoso` (§44.5 a,
-    `_soltar_lote`). Plan 2.0: si ya tenía su respuesta pública (`publica_en` o `publica_fallida`) →
+    """«Reintentar» del Registro (panel), solo para `fallido`. Plan 2.0: si ya tenía su respuesta pública (`publica_en` o `publica_fallida`) →
     `publica_enviada` (solo se rehace el DM; la pública nunca se repite); si no → `pendiente`. Con el DM ya dado
     (`dm_en`) o «en el aire» (`dm_incierto`) no se reintenta: podría ser un DM doble. Devuelve False si no se puede."""
     c = _fila(conn, comment_id)
-    if c is not None and c["estado"] == "saltado" and c["motivo"] == LOTE_SOSPECHOSO:
-        return _soltar_lote(conn, c, ahora)
     if c is None or c["estado"] != "fallido" or c["dm_en"] or c["motivo"] == DM_INCIERTO:
         return False
     canal = de_plataforma(c["plataforma"])
@@ -1125,26 +1122,6 @@ def reintentar(conn: sqlite3.Connection, comment_id: str, ahora: datetime) -> bo
                 _evento(conn, "reintentar", f"{comment_id}: reintento pedido desde el panel", ahora, canal)
     except sqlite3.IntegrityError:
         return False  # la persona ya tiene otro DM entregado en esa publicación
-    return bool(hecho)
-
-
-LOTE_SOSPECHOSO = "lote_sospechoso"  # lo pone el detector del perfil (§44.5 a)
-
-
-def _soltar_lote(conn: sqlite3.Connection, c: sqlite3.Row, ahora: datetime) -> bool:
-    """§44.5 a: el dueño suelta un comentario en cuarentena (`saltado/lote_sospechoso`): vuelve a `pendiente` y el
-    bucle lo trata como cualquier otro (las reglas de siempre: ya atendido, propio, caducado…)."""
-    try:
-        with db.junto(conn, inmediata=True):
-            hecho = conn.execute(
-                "UPDATE comentarios SET estado = 'pendiente', motivo = NULL, intentos = 0, listo_desde = NULL, "
-                "actualizado_en = ? WHERE id = ? AND estado = 'saltado' AND motivo = ?",
-                (iso(ahora), c["id"], LOTE_SOSPECHOSO)).rowcount
-            if hecho:
-                _evento(conn, "reintentar", f"{c['id']}: soltado del lote sospechoso desde el panel", ahora,
-                        de_plataforma(c["plataforma"]))
-    except sqlite3.IntegrityError:
-        return False
     return bool(hecho)
 
 

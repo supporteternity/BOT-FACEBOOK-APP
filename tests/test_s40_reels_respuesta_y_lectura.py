@@ -78,34 +78,13 @@ def test_sin_caja_el_error_lleva_un_resumen_de_las_cajas(fb, falso, monkeypatch)
     assert len(resumen) <= 300
 
 
-# ---------------------------------------------------------------- 3. lectura sin «Más recientes»
-
-
-def test_sin_mas_recientes_se_pide_todos_los_comentarios(fb, falso):
-    falso.sin_recientes = True
-    r = fb.leer_comentarios(f"{B}/5", {"9008"}, completo=False)
-    assert r["orden"] == "todos" and r["filtro"] is False
-    assert "todos" in falso.ordenes
-    assert {f"{9000 + i}" for i in range(1, 9)} <= {c["id"] for c in r["comentarios"]}
-
-
-def test_sin_mas_recientes_ni_todos_avisa_de_que_va_por_relevantes(fb, falso):
-    falso.sin_recientes = falso.sin_todos = True
-    r = fb.leer_comentarios(f"{B}/5", {"9008"}, completo=False)
-    assert r["orden"] == "relevantes" and r["filtro"] is False
-    assert set(r) >= {"comentarios", "filtro", "fin", "conocido", "origen"}  # el formato de siempre sigue
-
-
-def test_con_mas_recientes_el_orden_es_recientes(fb, falso):
-    r = fb.leer_comentarios(f"{B}/5", set(), completo=False)
-    assert r["orden"] == "recientes" and r["filtro"] is True
-
-
 # ---------------------------------------------------------------- 4. URLs de reel y biografía larga
 
 
 def test_leer_y_responder_un_reel_por_su_url_watch(fb, falso):
-    """El servidor da de alta reels desde la URL de un aviso: /reel/<id>/?… o /watch/?v=<id>."""
+    """El servidor da de alta reels desde la URL de un aviso: /reel/<id>/?… o /watch/?v=<id>. Plan 2.0: el plan B por
+    Chrome lee el orden que traiga la página («Más relevantes»), así que el comentario tiene que salir en él."""
+    falso.publicaciones["12"].comentarios[0].relevante = True
     for url in (f"{B}/watch/?v=12", f"{B}/reel/12/?s=notification&notif_id=3"):
         r = fb.leer_comentarios(url, set(), completo=False)
         assert "9700" in {c["id"] for c in r["comentarios"]}, url
@@ -149,26 +128,6 @@ def _reel_que_pasa(falso, video_ignora_pausa: bool = False) -> None:
     falso.publicaciones["60"] = Publicacion("60", propios, reel=True, panel_cerrado=True, pasa_a="61",
                                             video_ignora_pausa=video_ignora_pausa)
     falso.publicaciones["61"] = Publicacion("61", ajenos, reel=True, dueno="61500000000000")
-
-
-def test_si_el_visor_pasa_a_otro_reel_la_lectura_se_descarta(fb, falso):
-    """CONTRATOS §44: si la dirección deja de ser la del reel pedido, no se devuelve NINGÚN comentario (ni los de
-    antes de pasar: la lectura entera queda en duda) y el error lo dice. Aquí el vídeo sigue aunque se pause (la
-    pausa de §44.5 c falla): `_sigue_en` es la red de seguridad."""
-    _reel_que_pasa(falso, video_ignora_pausa=True)
-    with pytest.raises(ErrorPantalla) as e:
-        fb.leer_comentarios(f"{B}/reel/60", set(), completo=True)
-    assert "otra publicación" in e.value.detalle and "61" in e.value.detalle
-
-
-def test_con_el_video_pausado_el_reel_no_pasa_y_se_lee_entero(fb, falso):
-    """CONTRATOS §44.5 c: mientras se leen los comentarios, el vídeo del reel queda en pausa (y sin terminar), así
-    que el visor no pasa solo al reel siguiente: la lectura del 60 termina y trae solo SUS comentarios."""
-    _reel_que_pasa(falso)
-    r = fb.leer_comentarios(f"{B}/reel/60", set(), completo=True)
-    ids = {c["id"] for c in r["comentarios"]}
-    assert ids == {"6000", "6001"}  # sin «Más recientes» ni «Todos» solo salen los «más relevantes» del 60
-    assert not any(i.startswith("61") for i in ids)
 
 
 def test_id_de_publicacion_de_la_url():

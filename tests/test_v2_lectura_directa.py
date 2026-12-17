@@ -218,7 +218,8 @@ def ctx_falso_con_respuesta_404(nav, http):
     from bot.agente.pantallas.facebook import PantallasFacebook
 
     falso = FalsoFacebook(publicaciones={"5": Publicacion("5", [
-        Comentario("9002", "1002", "Persona Dos", "info"), Comentario("9001", "1001", "Persona Uno", "info")])})
+        Comentario("9002", "1002", "Persona Dos", "info"), Comentario("9001", "1001", "Persona Uno", "info")])},
+        inicial_en_html=True)  # tarea 8: el plan B lee la primera página que trae la propia página
     http(HttpFalso(status_get=404))
     nav.contexto.unroute("**/*")
     falso.instalar(nav.contexto)

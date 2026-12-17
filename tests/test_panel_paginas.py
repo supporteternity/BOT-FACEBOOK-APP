@@ -403,24 +403,6 @@ def test_reintentar_llama_a_procesar_reintentar_solo_en_fallido(clientes, conn, 
     assert fila["objeto"] == "f1" and fila["usuario"] == "Carla"
 
 
-
-def test_reintentar_suelta_un_lote_sospechoso_desde_el_registro(clientes, conn):
-    """§44.5 a: un comentario en cuarentena (`saltado/lote_sospechoso`) tiene «Reintentar» y vuelve a la cola."""
-    meter_comentario(conn, "s1", "luis", estado="saltado")
-    meter_comentario(conn, "s2", "ana", estado="saltado")
-    with conn:
-        conn.execute("UPDATE comentarios SET motivo = 'lote_sospechoso' WHERE id = 's1'")
-        conn.execute("UPDATE comentarios SET motivo = 'anterior' WHERE id = 's2'")
-    html = clientes["dueno"].get("/registro").text
-    assert 'action="/registro/s1/reintentar"' in html and 'action="/registro/s2/reintentar"' not in html
-    assert "otra publicación" in html  # el motivo, legible
-    r = clientes["dueno"].post("/registro/s1/reintentar", follow_redirects=False)
-    assert r.status_code == 303 and "hecho=reintentar" in r.headers["location"]
-    assert conn.execute("SELECT estado FROM comentarios WHERE id = 's1'").fetchone()[0] == "pendiente"
-    r = clientes["dueno"].post("/registro/s2/reintentar", follow_redirects=False)
-    assert "fallo=no-fallido" in r.headers["location"]
-    assert conn.execute("SELECT estado FROM comentarios WHERE id = 's2'").fetchone()[0] == "saltado"
-
 def test_reintentar_que_no_se_puede(clientes, conn, monkeypatch):
     monkeypatch.setattr(procesar, "reintentar", lambda c, i, a: False, raising=False)
     meter_comentario(conn, "f1", "luis", estado="fallido")

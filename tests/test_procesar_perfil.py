@@ -332,19 +332,6 @@ def test_reintentar_en_el_perfil_si_acepta_lo_demas(base, canal):
     assert fila(base, otro)["estado"] == "fallido"
 
 
-def test_reintentar_suelta_un_lote_sospechoso_y_nada_mas_saltado(base, canal):
-    """§44.5 a: «Reintentar» devuelve a la cola un `saltado/lote_sospechoso`; otros saltados, no."""
-    cid = meter_perfil(base, 1, estado="saltado", motivo="lote_sospechoso")
-    with base:
-        base.execute("UPDATE comentarios SET intentos = 2 WHERE id = ?", (cid,))
-    assert procesar.reintentar(base, cid, AHORA) is True
-    c = fila(base, cid)
-    assert c["estado"] == "pendiente" and c["motivo"] is None and c["intentos"] == 0
-    assert procesar.reintentar(base, cid, AHORA) is False  # ya está en la cola
-    anterior = meter_perfil(base, 2, persona="888", estado="saltado", motivo="anterior")
-    assert procesar.reintentar(base, anterior, AHORA) is False
-    assert fila(base, anterior)["estado"] == "saltado"
-
 # ---------------------------------------------------------------- topes y desborde (§5)
 
 

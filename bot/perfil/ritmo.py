@@ -11,10 +11,10 @@ solo añade el tecleo humano.
 - Lo antiguo (CONTRATOS §38 y §42): la misma pausa entre antiguos, pero no cuenta para el descanso largo; si entra un
   comentario nuevo durante esa pausa, el siguiente paso va a los 30 s (`PAUSA_MINIMA`).
 - Desborde con el perfil frenado: 20–40 s entre respuestas (el mínimo de 20 s lo pone también `procesar`).
-- Lecturas de publicaciones y comentarios en la vuelta lenta: 20 por hora como mucho. Las que pide un aviso nuevo
-  (CONTRATOS §30) pueden llegar a 40 por hora entre todas. Bandeja: cada 3–6 min, 20 por hora como mucho.
-- Notificaciones (CONTRATOS §30, decisión del usuario del 14 dic): cada 1–2 min, 45 por hora como mucho. Dicen qué
-  publicación tiene un comentario nuevo, para escribirle en pocos minutos y no en la siguiente vuelta lenta.
+- Lecturas de comentarios: sin tope por hora (Plan 2.0, C9: leer sin abrir la página es rápido). Bandeja: cada
+  3–6 min, 20 por hora como mucho.
+- Notificaciones (Plan 2.0, §4.1): cada 20–30 s, 180 por hora como mucho. Traen el `comment_id`: el comentario entra
+  en la cola sin esperar a la vuelta de lectura.
 """
 
 from __future__ import annotations
@@ -32,10 +32,8 @@ AZAR_PAUSA = 15.0  # Plan 2.0 (D2): ±15 s alrededor de «Cada cuánto escribe»
 LARGO_CADA = (12, 20)
 LARGO_DURA = (5 * 60, 15 * 60)
 PAUSA_SIN_SALIDA = (30.0, 60.0)  # tras un intento que no sacó nada (CONTRATOS §22)
-LECTURAS_HORA = 120  # §36 (decisión del usuario, 15 dic): cada publicación ~cada 60 s; antes 20
-LECTURAS_HORA_AVISO = 150  # §30 y §36: con las que pide un aviso nuevo
-NOTIFICACIONES_HORA = 90  # §31 (decisión del usuario, 14 dic): el DM en ~1,5 min; antes 45
-NOTIFICACIONES_CADA = (30, 60)  # antes (60, 120)
+NOTIFICACIONES_CADA = (20, 30)  # Plan 2.0 (§4.1); antes (30, 60)
+NOTIFICACIONES_HORA = 3600 // NOTIFICACIONES_CADA[0]  # 180: una cada 20 s cabe entera
 BANDEJA_HORA = 20
 BANDEJA_CADA = (3 * 60, 6 * 60)
 
@@ -102,24 +100,12 @@ class Contador:
         return timedelta(seconds=self.rng.uniform(*LARGO_DURA))
 
 
-def cupo_lecturas(conn: sqlite3.Connection, ahora: datetime, por_aviso: bool = False) -> bool:
-    """¿Quedan lecturas de publicaciones y comentarios esta hora? 20 como mucho; 40 si la pide un aviso nuevo (§30)."""
-    tope = LECTURAS_HORA_AVISO if por_aviso else LECTURAS_HORA
-    return trabajos.contar_desde(conn, trabajos.LECTURAS_CONTENIDO, ahora - timedelta(hours=1)) < tope
-
-
-def separacion_lectura(rng: random.Random) -> timedelta:
-    """§35: entre dos lecturas de la vuelta lenta, la hora repartida entre las 20 (unos 3 min, ±25 %). Antes se
-    gastaban las 20 en ~10 min y luego pasaban ~45 min sin leer nada (log del cliente, 14 dic)."""
-    return timedelta(seconds=rng.uniform(0.75, 1.25) * 3600 / LECTURAS_HORA)
-
-
 def cupo_notificaciones(conn: sqlite3.Connection, ahora: datetime) -> bool:
     return trabajos.contar_desde(conn, ("leer_notificaciones",), ahora - timedelta(hours=1)) < NOTIFICACIONES_HORA
 
 
 def cada_notificaciones(rng: random.Random) -> timedelta:
-    """Cada 30–60 s, al azar (§30 y §31)."""
+    """Cada 20–30 s, al azar (Plan 2.0, §4.1)."""
     return timedelta(seconds=rng.uniform(*NOTIFICACIONES_CADA))
 
 

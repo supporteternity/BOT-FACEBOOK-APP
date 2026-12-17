@@ -315,19 +315,12 @@ def test_estado_comentario_dice_si_el_comentario_esta_en_su_publicacion(fb):
 # ---------------------------------------------------------------- leer comentarios (§3.1)
 
 
-def test_lee_todos_los_comentarios_hasta_uno_conocido(fb):
-    r = fb.leer_comentarios(f"{B}/5", {"9005"}, completo=False)
-    ids = [c["id"] for c in r["comentarios"]]
-    assert r["filtro"] is True and r["conocido"] is True and r["origen"] == "chrome"
-    assert {"9008", "9007", "9006", "9005"} <= set(ids)  # con «Más relevantes» solo saldrían 9008 y 9002
-    assert "9001" not in ids  # paró al llegar a uno conocido
-
-
 def test_lee_aunque_facebook_cambie_el_nombre_de_la_consulta(fb, falso):
     # Auditoría 2 dic: con un nombre interno que no está en la lista, antes no leía nada por JSON.
     falso.op_lista = "CometUFICommentsProviderPaginationQuery"
     r = fb.leer_comentarios(f"{B}/5", {"9005"}, completo=False)
-    assert r["origen"] == "chrome" and {"9008", "9007", "9006", "9005"} <= {c["id"] for c in r["comentarios"]}
+    # Plan 2.0: el plan B por Chrome lee la lista que pide la página, en su orden («Más relevantes»).
+    assert r["origen"] == "chrome" and {"9008", "9002"} <= {c["id"] for c in r["comentarios"]}
     assert all(c["fecha"] for c in r["comentarios"])  # con fecha: no se saltan como «anteriores»
 
 
@@ -340,50 +333,18 @@ def test_lee_los_comentarios_que_ya_vienen_en_la_pagina(fb, falso):
     assert len(primeros) >= 3 and all(c["fecha"] for c in r["comentarios"])
 
 
-def test_repaso_completo_y_formato(fb):
+def test_primera_pagina_entera_y_formato(fb, falso):
+    """Plan 2.0 (§4.1): el plan B lee la primera página entera, sin «Más recientes» ni «Ver más»."""
+    falso.inicial_en_html = True
+    falso.pagina_comentarios = 100
     r = fb.leer_comentarios(f"{B}/5", {"9005"}, completo=True)
     por_id = {c["id"]: c for c in r["comentarios"]}
     assert set(por_id) >= {f"{9000 + i}" for i in range(1, 9)} | {"9100", "9200"}
-    assert r["fin"] is True
+    assert "recientes" not in falso.ordenes  # nunca se cambia el orden
     assert None not in por_id  # el comentario sin id no se devuelve (nunca se inventa uno)
     assert por_id["9003"] == {"id": "9003", "autor_id": "1003", "autor_nombre": "Persona 3", "autor_alias": None,
                               "texto": "info 3", "fecha": 1_764_000_000, "respuesta_a": None}
     assert por_id["9100"]["autor_id"] is None and por_id["9100"]["autor_alias"] == "solo.alias"
-
-
-def test_pide_mas_recientes_y_no_todos_los_comentarios(fb, falso):
-    # CONTRATOS §15.6: «Todos los comentarios» pone primero los relevantes; solo «Más recientes» va por fecha.
-    r = fb.leer_comentarios(f"{B}/5", {"9005"}, completo=False)
-    assert r["filtro"] is True
-    assert fb.nav.pagina.locator("#filtro").inner_text() == "Más recientes"
-    assert "recientes" in falso.ordenes and "todos" not in falso.ordenes
-
-
-def test_los_relevantes_del_html_no_sirven_para_dejar_de_leer(fb, falso):
-    # Auditoría 7 dic: el HTML trae los «más relevantes» (9008 y 9002). Antes, con 9002 conocido, se paraba ahí
-    # mismo y se perdían 9007…9003. Ahora se espera a la lista de «Más recientes».
-    falso.inicial_en_html = falso.inicial_relevantes = True
-    r = fb.leer_comentarios(f"{B}/5", {"9002"}, completo=False)
-    ids = {c["id"] for c in r["comentarios"]}
-    assert r["filtro"] is True and r["conocido"] is True
-    assert {"9007", "9006", "9005", "9004", "9003"} <= ids
-
-
-def test_sin_filtro_puesto_se_lee_todo(fb, falso):
-    # Si «Más recientes» no queda puesto, parar en uno conocido podría dejar fuera comentarios: se lee como completo.
-    falso.inicial_en_html = True  # sin botón de filtro, y el HTML ya trae la primera página
-    r = fb.leer_comentarios(f"{B}/5", {"9008"}, completo=False)
-    ids = {c["id"] for c in r["comentarios"]}
-    assert r["filtro"] is False and r["fin"] is True
-    assert {f"{9000 + i}" for i in range(1, 9)} <= ids
-
-
-def test_sin_mas_recientes_en_el_menu_se_lee_todo(fb, falso):
-    falso.sin_recientes = True
-    r = fb.leer_comentarios(f"{B}/5", {"9008"}, completo=False)
-    assert r["filtro"] is False
-    # CONTRATOS §40 (cambia la regla de antes): «Todos los comentarios» es el plan B; no va por fecha: se lee todo.
-    assert r["orden"] == "todos" and r["fin"] is True
 
 
 # ---------------------------------------------------------------- respuestas propias con alias (§15.1)
@@ -621,8 +582,8 @@ def test_chrome_del_bot_no_se_anuncia_como_automatizado(nav):
 def test_simulacion_completa_cerebro_api_agente_y_chrome(nav, tmp_path, monkeypatch):
     """La simulación más completa posible sin cuenta de Facebook (11 dic): el cerebro y la API de verdad encargan; el
     agente de verdad (bucle, cliente HTTP, diario, latido, ejecutor) los hace con las pantallas de verdad, en un Chrome
-    real, contra el Facebook falso (sin internet). Comentarios → DM → «revisa tus mensajes»; quien no acepta
-    mensajes → solo `respuesta_alt`; la persona contesta con su teléfono → lead, correo y `confirmar_numero`."""
+    real, contra el Facebook falso (sin internet). Plan 2.0: respuesta pública → 5 s → DM; quien no acepta mensajes
+    se queda con la pública (sin DM); la persona contesta con su teléfono → lead, correo y `confirmar_numero`."""
     from datetime import UTC, datetime, timedelta
 
     from agente_falso import Reloj, app_api
@@ -654,7 +615,8 @@ def test_simulacion_completa_cerebro_api_agente_y_chrome(nav, tmp_path, monkeypa
                   "333": Persona("333", "Eva Ruiz")},
         publicaciones={"5": Publicacion("5", [Comentario("9003", "333", "Eva Ruiz", "info", creado=hace(3)),
                                               Comentario("9002", "222", "Luis Cerrado", "info", creado=hace(2)),
-                                              Comentario("9001", "111", "Ana López", "info", creado=hace(1))])})
+                                              Comentario("9001", "111", "Ana López", "info", creado=hace(1))])},
+        inicial_en_html=True)  # Plan 2.0: el plan B por Chrome lee la primera página que trae la propia página
     nav.contexto.unroute("**/*")
     falso.instalar(nav.contexto)
     fb = PantallasFacebook(nav, random.Random(1), tecleo_ms=(1, 3), carga_ms=5_000, elemento_ms=2_000,
@@ -702,7 +664,7 @@ def test_simulacion_completa_cerebro_api_agente_y_chrome(nav, tmp_path, monkeypa
                 escrito = True
             estados = dict(conn.execute("SELECT user_id, estado FROM comentarios").fetchall())
             lead = conn.execute("SELECT confirmacion FROM leads").fetchone()
-            if len(estados) == 3 and all(e in ("completado", "completado_alt") for e in estados.values()) \
+            if len(estados) == 3 and all(e == "completado" for e in estados.values()) \
                     and lead and lead[0] == "enviada":
                 break
         else:
@@ -710,18 +672,17 @@ def test_simulacion_completa_cerebro_api_agente_y_chrome(nav, tmp_path, monkeypa
                         f"{dict(conn.execute('SELECT id, estado FROM comentarios').fetchall())}, "
                         f"eventos {[tuple(e) for e in conn.execute('SELECT tipo, detalle FROM eventos')]}")
 
-        assert estados == {"perfil:111": "completado", "perfil:222": "completado_alt", "perfil:333": "completado"}
+        assert estados == {"perfil:111": "completado", "perfil:222": "completado", "perfil:333": "completado"}
         # Un DM por persona (Luis no acepta mensajes), con el enlace y la marca de la publicación.
         dms = [e for e in falso.enviados if marca("5") in e["texto"]]
         assert sorted(e["numero"] for e in dms) == ["111", "333"]
         assert all("salvaje.test/info" in e["texto"] for e in dms)
-        # Una respuesta pública por comentario; la de Luis es la alternativa (nunca «revisa tus mensajes»).
+        # Una respuesta pública por comentario (Plan 2.0: el mismo texto para todos, va antes del DM).
         assert sorted(str(p["padre"]) for p in falso.publicados) == ["9001", "9002", "9003"]
         hechas = {(f[0].rsplit("_", 1)[-1], f[1]) for f in conn.execute(
-            "SELECT comentario_id, tipo FROM acciones WHERE resultado = 'ok' AND tipo IN ('dm', 'respuesta', "
-            "'respuesta_alt')")}
+            "SELECT comentario_id, tipo FROM acciones WHERE resultado = 'ok' AND tipo IN ('dm', 'respuesta')")}
         assert hechas == {("9001", "dm"), ("9001", "respuesta"), ("9003", "dm"), ("9003", "respuesta"),
-                          ("9002", "respuesta_alt")}
+                          ("9002", "respuesta")}
         # El teléfono de Ana: lead, correo y confirmación por el chat.
         [lead] = conn.execute("SELECT * FROM leads").fetchall()
         assert lead["user_id"] == "perfil:111" and lead["telefono"] and lead["correo_en"]
@@ -740,6 +701,7 @@ def test_simulacion_completa_cerebro_api_agente_y_chrome(nav, tmp_path, monkeypa
 
 
 def test_lee_los_comentarios_de_un_reel_abriendo_su_panel(fb, falso):
+    falso.publicaciones["12"].comentarios[0].relevante = True  # Plan 2.0: sale en el orden que trae la página
     r = fb.leer_comentarios(f"{B}/reel/12", set(), completo=True)
     assert [c["id"] for c in r["comentarios"]] == ["9700"]
 

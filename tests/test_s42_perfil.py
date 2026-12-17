@@ -155,23 +155,6 @@ def test_el_comentario_del_aviso_sin_fecha_recibe_su_dm_solo_con_mas_recientes(c
     assert estado(conn, "perfil:777_4") == ("saltado", "anterior")  # lo de antes de vincular: nunca
 
 
-def test_con_mas_relevantes_nada_sin_fecha_y_queda_en_el_registro(conn, vps):
-    _, agente, reloj = vps
-    _leer_sin_fecha(agente, filtro=False, orden="relevantes")
-    agente.notificaciones = [_aviso_reel("777", "1")]
-    c = cerebro(conn, agente, reloj)
-    correr(c, agente, reloj, 2 * 60)
-    agente.posts["777"] = [comentario("5", "555", reloj())]
-    agente.notificaciones = [_aviso_reel("777", "2")]
-    correr(c, agente, reloj, 4 * 60)
-    assert estado(conn, "perfil:777_5") == ("saltado", "anterior")  # sin el orden por fecha, no se arriesga
-    eventos = conn.execute("SELECT detalle FROM eventos WHERE tipo = 'perfil_orden_relevantes' "
-                           "AND detalle LIKE 'perfil:777:%'").fetchall()
-    assert len(eventos) == 1  # como mucho uno por publicación y hora
-    assert conn.execute("SELECT COUNT(*) FROM trabajos_perfil WHERE tipo = 'leer_comentarios' AND datos LIKE "
-                        "'%\"777\"%'").fetchone()[0] >= 2
-
-
 def test_sin_el_campo_orden_no_hay_evento(conn, vps):
     _, agente, reloj = vps
     publicacion(conn, POST, INICIO)

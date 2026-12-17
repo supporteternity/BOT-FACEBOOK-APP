@@ -63,7 +63,6 @@ PLAZO_NOTIFICACIONES = timedelta(seconds=90)
 NO_DISPONIBLE_PAUSA = timedelta(hours=12)  # §33: una publicación que el agente ya no puede abrir
 PUBLICACIONES_POR_AVISO = timedelta(minutes=5)  # §30: una publicación propia que aún no conocemos, como mucho así
 MAX_AVISOS = 50
-CADA_EVENTO_ORDEN = timedelta(hours=1)  # §42: «Más recientes» falló en una publicación, como mucho un evento por hora
 # §42: el último momento de actividad de una publicación (ISO UTC, se comparan como texto).
 ACTIVIDAD = ("MAX(p.primera_vez, COALESCE(p.vista_en, ''), COALESCE((SELECT MAX(c.recibido_en) FROM comentarios c "
              "WHERE c.post_id = p.id), ''))")
@@ -118,11 +117,9 @@ class Cerebro:
         self.por_dar_de_alta: set[str] = set()
         # §42: publicaciones dadas de alta por un aviso de comentario nuevo, hasta su primera lectura buena.
         self.por_aviso: set[str] = set()
-        self.orden_avisado: dict[str, datetime] = {}  # §42: último evento «se leyó con Más relevantes» por publicación
         # §42: hora del último mensaje antiguo que salió; con un comentario nuevo en la cola, el paso siguiente puede
         # ir a los 30 s (pausa mínima) aunque la pausa de «Cada cuánto escribe» no haya acabado.
         self.antiguo_en: datetime | None = None
-        self.proxima_lenta: datetime | None = None  # §35: la vuelta lenta, repartida en la hora
         self.sesion_en: datetime | None = None
         self.sesion_falla_desde: datetime | None = None  # primera comprobación de sesión fallida seguida (§15.3)
         self.proxima_sesion: datetime | None = None  # mientras falla, no antes de esto
@@ -388,26 +385,20 @@ class Cerebro:
 
     def _lectura(self, ahora: datetime) -> bool:
         """Como mucho una lectura de contenido por vuelta, primero la que pidió un aviso nuevo (§30). True si leyó
-        algo."""
-        while self.urgentes and ritmo_perfil.cupo_lecturas(self.conn, ahora, por_aviso=True):
+        algo. Plan 2.0 (C9): sin tope de lecturas por hora ni lectura lenta; cada publicación tiene su turno."""
+        while self.urgentes:
             pid = self.urgentes.pop(0)
             post = next((p for p in self._posts(ahora) if p["id"] == pid), None)
             if post is not None:
                 return self._leer_post(post, ahora)
-        if self.biografia_urgente and ritmo_perfil.cupo_lecturas(self.conn, ahora, por_aviso=True):
+        if self.biografia_urgente:
             return self._leer_biografia(ahora)
-        if not ritmo_perfil.cupo_lecturas(self.conn, ahora):
-            return False
-        if self.proxima_lenta is not None and ahora < self.proxima_lenta:
-            return False  # §35: una lectura lenta cada ~3 min, no 20 seguidas
         if self.proximas_publicaciones is None or ahora >= self.proximas_publicaciones:
-            self.proxima_lenta = ahora + ritmo_perfil.separacion_lectura(self.rng)
             return self._leer_biografia(ahora)
         posts = [p for p in self._posts(ahora) if self.proxima_lectura.get(p["id"], ahora) <= ahora]
         if not posts:
             return False
         post = min(posts, key=lambda p: self.proxima_lectura.get(p["id"], datetime.min.replace(tzinfo=ahora.tzinfo)))
-        self.proxima_lenta = ahora + ritmo_perfil.separacion_lectura(self.rng)
         return self._leer_post(post, ahora)
 
     def _leer_biografia(self, ahora: datetime) -> bool:
@@ -450,32 +441,15 @@ class Cerebro:
             log.warning("La publicación %s no se puede abrir (%s): no se vuelve a leer en 12 h", pid, e)
             self.proxima_lectura[pid] = ahora + NO_DISPONIBLE_PAUSA
             return True
-        relevantes = leido.get("orden") == "relevantes"
         # §42: la primera lectura de una publicación dada de alta por un aviso: el comentario del aviso (el primero
-        # sin fecha, con «Más recientes» puesto) no es `anterior`.
-        aviso_nuevo = pid in self.por_aviso and leido.get("filtro") in (True, "recientes") and not relevantes
+        # sin fecha de una lista del más nuevo al más viejo) no es `anterior`.
+        aviso_nuevo = pid in self.por_aviso and leido.get("filtro") in (True, "recientes")
         detector.guardar_comentarios(self.conn, pid, leido.get("comentarios"), self.reloj(), aviso_nuevo=aviso_nuevo)
         self.por_aviso.discard(pid)
-        if relevantes:
-            self._orden_relevantes(pid, ahora)
         if completo:
             self.completo_en[pid] = ahora
         self.proxima_lectura[pid] = ahora + ritmo_perfil.cada_comentarios(self._con_movimiento(post, ahora), self.rng)
         return True
-
-    def _orden_relevantes(self, pid: str, ahora: datetime) -> None:
-        """§42: el agente no pudo poner «Más recientes» y leyó con «Más relevantes» (puede esconder comentarios). Un
-        evento en el Registro, como mucho uno por publicación y hora."""
-        antes = self.orden_avisado.get(pid)
-        if antes is not None and ahora - antes < CADA_EVENTO_ORDEN:
-            return
-        self.orden_avisado[pid] = ahora
-        log.warning("Publicación %s leída con «Más relevantes» (no se pudo poner «Más recientes»)", pid)
-        with db.junto(self.conn):
-            self.conn.execute("INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES "
-                              "('perfil_orden_relevantes', ?, ?, ?)",
-                              (f"{pid}: no se pudo poner «Más recientes»; se leyó con «Más relevantes», que puede "
-                               "esconder comentarios", iso(ahora), PERFIL.plataforma))
 
     def _bandeja(self, ahora: datetime) -> bool:
         if self.proxima_bandeja is not None and ahora < self.proxima_bandeja:

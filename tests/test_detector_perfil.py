@@ -129,7 +129,7 @@ def test_datos_raros_del_agente_no_rompen_nada(vinculado):
     assert detector.guardar_publicaciones(vinculado, {"id": 1}, AHORA) == 0
 
 
-# ---------------------------------------------------------------- lote sospechoso (§44.5 a)
+# ---------------------------------------------------------------- lotes grandes (Plan 2.0: sin cuarentena)
 
 
 def _lote(desde: int, n: int, momento: datetime) -> list[dict]:
@@ -147,39 +147,26 @@ def _por_estado(conn):
                              "GROUP BY 1", (POST,)).fetchall())
 
 
-def test_mas_de_30_nuevos_en_una_publicacion_conocida_quedan_en_cuarentena(vinculado):
+def test_lote_de_40_nuevos_entra_entero_en_la_cola(vinculado):
+    """Plan 2.0 (C9, §5): sin cuarentena. 40 comentarios nuevos en una publicación ya leída entran todos en la cola."""
     conn = vinculado
     _conocida(conn)
-    assert detector.LOTE_SOSPECHOSO == 30
-    lista = _lote(1, 3, AHORA - timedelta(minutes=30)) + _lote(100, 31, AHORA - timedelta(minutes=5))
-    assert detector.guardar_comentarios(conn, POST, lista, AHORA) == 0
-    assert _por_estado(conn) == {"saltado/lote_sospechoso": 31}
-    eventos = conn.execute("SELECT * FROM eventos WHERE tipo = 'lote_sospechoso'").fetchall()
-    assert len(eventos) == 1 and POST in eventos[0]["detalle"] and "31" in eventos[0]["detalle"]
-    assert eventos[0]["plataforma"] == PERFIL.plataforma
-    # Los de antes siguen como estaban.
-    assert fila(conn, "perfil:500_1")["estado"] == "pendiente"
+    assert not hasattr(detector, "LOTE_SOSPECHOSO")
+    lista = _lote(1, 3, AHORA - timedelta(minutes=30)) + _lote(100, 40, AHORA - timedelta(minutes=5))
+    assert detector.guardar_comentarios(conn, POST, lista, AHORA) == 40
+    assert _por_estado(conn) == {"pendiente/": 40}
+    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'lote_sospechoso'").fetchone()[0] == 0
 
 
-def test_los_que_ya_salen_saltados_no_cuentan_para_el_lote(vinculado):
+def test_los_anteriores_a_vincular_siguen_saltados_en_un_lote_grande(vinculado):
     conn = vinculado
     _conocida(conn)
-    # 30 que entrarían + 5 anteriores a vincular (ya `anterior`): no es sospechoso.
     lista = _lote(100, 30, AHORA - timedelta(minutes=5)) + _lote(200, 5, VINCULADO - timedelta(days=1))
     assert detector.guardar_comentarios(conn, POST, lista, AHORA) == 30
     assert _por_estado(conn) == {"pendiente/": 30, "saltado/anterior": 5}
-    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'lote_sospechoso'").fetchone()[0] == 0
 
 
-def test_30_nuevos_en_una_publicacion_conocida_entran_como_siempre(vinculado):
-    conn = vinculado
-    _conocida(conn)
-    assert detector.guardar_comentarios(conn, POST, _lote(100, 30, AHORA - timedelta(minutes=5)), AHORA) == 30
-    assert _por_estado(conn) == {"pendiente/": 30}
-    assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'lote_sospechoso'").fetchone()[0] == 0
-
-
-def test_la_primera_lectura_no_cuenta_como_lote_sospechoso(vinculado):
+def test_la_primera_lectura_de_50_entra_entera(vinculado):
     conn = vinculado
     lista = _lote(100, 50, AHORA - timedelta(minutes=5))
     assert detector.guardar_comentarios(conn, POST, lista, AHORA) == 50
@@ -187,12 +174,3 @@ def test_la_primera_lectura_no_cuenta_como_lote_sospechoso(vinculado):
     assert conn.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'lote_sospechoso'").fetchone()[0] == 0
 
 
-def test_lo_antiguo_no_toma_un_lote_sospechoso(vinculado):
-    from bot.perfil import antiguos
-
-    conn = vinculado
-    config.guardar(conn, "perfil_palabras_antiguos", ["info"])
-    _conocida(conn)
-    detector.guardar_comentarios(conn, POST, _lote(100, 31, AHORA - timedelta(minutes=5)), AHORA)
-    cfg = {"modo_prueba": False, "cuentas_equipo": "", "palabras_ofensivas": ""}
-    assert antiguos.siguiente_comentario(conn, cfg, "1") is None

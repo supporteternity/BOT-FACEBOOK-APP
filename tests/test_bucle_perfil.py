@@ -352,7 +352,7 @@ def test_un_aviso_nuevo_lleva_al_dm_en_pocos_minutos(conn, vps):
     _muchas_publicaciones(conn, agente, 35)
     agente.notificaciones = [_aviso("620", "1000"), _aviso("610", "900")]
     c = cerebro(conn, agente, reloj)
-    correr(c, agente, reloj, 61 * 60)  # la vuelta lenta (repartida, §35) gasta sus 20 lecturas de la hora
+    correr(c, agente, reloj, 61 * 60)
     comentado = reloj()
     agente.posts["620"] = [comentario("1", "777", comentado)]
     agente.notificaciones = [_aviso("620", "1001"), _aviso("610", "900")]
@@ -360,10 +360,6 @@ def test_un_aviso_nuevo_lleva_al_dm_en_pocos_minutos(conn, vps):
     dm = conn.execute("SELECT creado_en FROM trabajos_perfil WHERE tipo = 'enviar_dm'").fetchone()
     assert dm is not None and datetime.fromisoformat(dm[0]) - comentado <= timedelta(minutes=4)
     assert conn.execute("SELECT estado FROM comentarios WHERE id = 'perfil:620_1'").fetchone()[0] == "completado"
-    # Solo se leyó la publicación del aviso que cambió.
-    leidas = [f[0] for f in conn.execute("SELECT datos FROM trabajos_perfil WHERE tipo = 'leer_comentarios' "
-                                         "AND creado_en >= ?", (iso(comentado),))]
-    assert leidas and all('"610"' not in d for d in leidas)
 
 
 def test_un_aviso_nuevo_lleva_al_dm_en_minuto_y_medio_antes_que_la_bandeja(conn, vps, monkeypatch):
@@ -389,15 +385,15 @@ def test_un_aviso_nuevo_lleva_al_dm_en_minuto_y_medio_antes_que_la_bandeja(conn,
     assert entre == 0  # ninguna lectura de la bandeja entre leer el comentario y su DM
 
 
-def test_notificaciones_cada_30_a_60_s(conn, vps):
-    """§31 (decisión del usuario, 14 dic): cada 30–60 s (§30: antes, cada 1–2 min)."""
+def test_notificaciones_cada_20_a_30_s_en_el_bucle(conn, vps):
+    """Plan 2.0 (§4.1): cada 20–30 s (antes 30–60 s)."""
     _, agente, reloj = vps
     c = cerebro(conn, agente, reloj)
     correr(c, agente, reloj, 30 * 60)
     horas = [datetime.fromisoformat(f[0]) for f in conn.execute(
         "SELECT creado_en FROM trabajos_perfil WHERE tipo = 'leer_notificaciones' ORDER BY id")]
-    assert 29 <= len(horas) <= 61
-    assert all(30 <= (b - a).total_seconds() <= 90 for a, b in itertools.pairwise(horas))
+    assert 59 <= len(horas) <= 91
+    assert all(20 <= (b - a).total_seconds() <= 60 for a, b in itertools.pairwise(horas))
 
 
 def test_avisos_solo_dicen_que_leer(conn, vps):
@@ -483,17 +479,3 @@ def test_un_reel_nuevo_avisado_entra_y_se_lee_aunque_la_vuelta_lenta_gastara_su_
     assert datetime.fromisoformat(dm[0]) - comentado <= timedelta(minutes=4)
 
 
-def test_la_vuelta_lenta_reparte_sus_lecturas_en_la_hora(conn, vps):
-    """§35 (log del cliente, 14 dic): las lecturas de la hora se gastaban en ráfaga y luego ~45 min sin leer: un
-    comentario esperaba a la siguiente ráfaga. Ahora, repartidas (§36: 120 por hora, ~cada 30 s), sin pasar del tope."""
-    _, agente, reloj = vps
-    _muchas_publicaciones(conn, agente, 35)
-    c = cerebro(conn, agente, reloj)
-    correr(c, agente, reloj, 2 * 3600)
-    horas = [datetime.fromisoformat(f[0]) for f in conn.execute(
-        "SELECT creado_en FROM trabajos_perfil WHERE tipo IN ('leer_publicaciones', 'leer_comentarios') ORDER BY id")]
-    assert len(horas) >= 30
-    huecos = [(b - a).total_seconds() for a, b in itertools.pairwise(horas)]
-    assert max(huecos) <= 5 * 60 and min(huecos) >= 20  # §36: separación de 3600/120 s ±25 %
-    for i, h in enumerate(horas):
-        assert sum(1 for x in horas[i:] if x - h < timedelta(hours=1)) <= ritmo_perfil.LECTURAS_HORA

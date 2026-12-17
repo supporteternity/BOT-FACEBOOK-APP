@@ -4,10 +4,8 @@ Patrón de `studio_comentarios.py` / `reel.py` de TikTok: se escucha el JSON que
 (`/api/graphql/`, con `Escucha`) y se confirma una respuesta por la respuesta del servidor. El DOM es el plan B.
 
 - Sin id estable del comentario → no se devuelve. Nunca se inventa un id.
-- Leer: se cambia el filtro a «Más recientes» (el de por defecto esconde comentarios y no va por fecha), se espera a
-  la lista nueva y se carga más hasta llegar a un comentario ya conocido (o hasta el final, en un repaso). Para parar
-  solo cuentan los comentarios de las listas que llegan DESPUÉS de poner el filtro: los del HTML inicial y los de
-  antes son los «más relevantes» (CONTRATOS §15.6). Si el filtro no quedó puesto, se lee todo (`completo`).
+- Leer (Plan 2.0, C9): primero sin abrir la página (`lectura_directa`); si no sale, se abre y se lee la primera
+  página entera, sin «Más recientes» ni «Ver más comentarios».
 - Responder: se localiza el comentario por su id, «Responder», se BORRA la mención automática, se teclea, se
   comprueba el texto y `pulsar_intro`. Confirmación: el id nuevo en la respuesta del servidor; si no llega, se recarga
   y se busca nuestra respuesta bajo el comentario.
@@ -37,13 +35,9 @@ from bot.agente.selectores import (
     OPERACIONES_COMENTARIOS,
     OPERACIONES_CREAR_COMENTARIO,
     RE_CAJA_RESPUESTA,
-    RE_DUENO_REEL,
-    RE_ENLACE_NUMERO,
     RE_FILTRO_RECIENTES,
     RE_FILTRO_RELEVANTES,
-    RE_FILTRO_TODOS_COMENTARIOS,
     RE_RESPONDER,
-    RE_VER_MAS,
     RE_VER_RESPUESTAS,
     RUTA_GRAPHQL,
     sel,
@@ -52,7 +46,6 @@ from bot.agente.selectores import (
 
 log = logging.getLogger("bot.agente.pantallas.comentarios")
 
-MAX_PAGINAS = 30  # «Ver más comentarios» como mucho por lectura
 PREFIJO_VERIFICAR = 30
 PASO_MS = 250
 ESPERA_CARGA_MS = 4_000
@@ -303,47 +296,6 @@ def id_reel(url: str) -> str | None:
     return m.group(1) if m else _digitos((parse_qs(u.query).get("v") or [None])[0])
 
 
-def _sigue_en(ctx: Contexto, url: str) -> None:
-    """CONTRATOS §44: el visor de reels pasa solo al reel siguiente (otra cuenta) y lo que llega después son SUS
-    comentarios (16 dic: 236 de otro reel guardados como del cliente y un DM a un desconocido). Si la dirección ya es
-    la de otro reel, la lectura entera se descarta: error con captura, sin devolver nada."""
-    pedido = id_reel(url)
-    if pedido is None:
-        return
-    actual = ctx.pagina.url
-    if es_reel(actual) and id_reel(actual) != pedido:
-        raise ctx.error(f"La página pasó sola a otra publicación ({actual}) mientras se leía el reel {pedido}: "
-                        "lectura descartada")
-
-
-# CONTRATOS §44.5 c: el vídeo del reel, en pausa y en bucle (un vídeo en bucle nunca dispara «ended», que es lo que
-# hace pasar al visor al reel siguiente). Sin autoplay, y si Facebook lo reanuda se vuelve a pausar.
-_PAUSAR_VIDEOS = """() => {
-  let n = 0;
-  for (const v of document.querySelectorAll('video')) {
-    try {
-      v.loop = true; v.autoplay = false; v.removeAttribute('autoplay'); v.pause(); n++;
-      if (!v.dataset.botPausa) {
-        v.dataset.botPausa = '1';
-        v.addEventListener('play', () => { try { v.loop = true; v.pause(); } catch (e) {} });
-      }
-    } catch (e) {}
-  }
-  return n;
-}"""
-
-
-def _pausar_video(ctx: Contexto, url: str) -> None:
-    """CONTRATOS §44.5 c: que el reel no pase solo al siguiente mientras se leen sus comentarios. Es una ayuda, no un
-    requisito: sin vídeo o si falla, no pasa nada (`_sigue_en` sigue siendo la red de seguridad)."""
-    if not es_reel(url):
-        return
-    try:
-        ctx.pagina.evaluate(_PAUSAR_VIDEOS)
-    except Exception as e:  # noqa: BLE001 — nunca debe romper la lectura
-        log.debug("No se pudo pausar el vídeo del reel %s: %s", url, e)
-
-
 def _abrir_panel_reel(ctx: Contexto, url: str) -> None:
     """En un reel (/reel/<id> o /watch/?v=<id>) los comentarios no salen hasta pulsar «Comentar» (11 dic). Si ya se
     ven comentarios o el filtro, no se pulsa nada. Pulsar «Comentar» solo abre el panel: no publica nada."""
@@ -418,150 +370,44 @@ def _visible(loc) -> bool:
 # ---------------------------------------------------------------- leer
 
 
-def _elegir_orden(ctx: Contexto, opcion, recoger, cuentan: bool) -> bool:
-    """Pulsa la opción del menú del filtro y espera a que llegue la lista nueva. True si llegó."""
-    recoger(False)  # lo que llegó antes de cambiar el filtro: se guarda, pero no sirve para parar
-    opcion.first.click()
-    ctx.revisar()
-    fin = time.monotonic() + ctx.carga_ms / 1000
-    while time.monotonic() < fin:
-        if recoger(cuentan):
-            return True
-        ctx.pagina.wait_for_timeout(PASO_MS)
-    return False
-
-
-def _poner_recientes(ctx: Contexto, recoger) -> str:
-    """Pide «Más recientes» y espera a que llegue la lista nueva. Devuelve el orden en que quedó la lista (CONTRATOS
-    §40): «recientes» (llegó, o el filtro ya estaba puesto), «todos» (el menú no tiene «Más recientes» y se pidió
-    «Todos los comentarios», que no esconde comentarios pero no va por fecha) o «relevantes» (ni lo uno ni lo otro).
-    `recoger(para_parar)` guarda lo que ha llegado; devuelve cuántas listas de comentarios había."""
-    pagina = ctx.pagina
-    botones = pagina.locator(sel("comentario_filtro").css)
-    filtro = botones.filter(has_text=re.compile(RE_FILTRO_RELEVANTES, re.IGNORECASE))
-    if not ctx.aparece(filtro, ESPERA_CARGA_MS):
-        # Ya en «Más recientes»: lo que se cargue al pedir más sí va por fecha (lo de la página no cuenta igual).
-        if botones.filter(has_text=re.compile(RE_FILTRO_RECIENTES, re.IGNORECASE)).count():
-            return "recientes"
-        if botones.filter(has_text=re.compile(RE_FILTRO_TODOS_COMENTARIOS, re.IGNORECASE)).count():
-            return "todos"
-        return "relevantes"
-    filtro.first.click()
-    ctx.revisar()
-    menu = pagina.locator(sel("menu_opcion").css)
-    opcion = menu.filter(has_text=re.compile(RE_FILTRO_RECIENTES, re.IGNORECASE))
-    if ctx.aparece(opcion):
-        if _elegir_orden(ctx, opcion, recoger, True):
-            return "recientes"
-        log.warning("No llegó la lista de «Más recientes»: se lee todo")
-        return "relevantes"
-    todos = menu.filter(has_text=re.compile(RE_FILTRO_TODOS_COMENTARIOS, re.IGNORECASE))
-    if todos.count() and _visible(todos.first):
-        log.warning("No aparece «Más recientes» en el filtro de comentarios: se piden «Todos los comentarios» y se "
-                    "lee todo")
-        if _elegir_orden(ctx, todos, recoger, False):
-            return "todos"
-        log.warning("No llegó la lista de «Todos los comentarios»: se lee todo en «Más relevantes»")
-        return "relevantes"
-    log.warning("No aparecen «Más recientes» ni «Todos los comentarios» en el filtro: se lee todo en «Más relevantes»")
-    return "relevantes"
-
-
-def dueno_reel(html: str) -> str | None:
-    """Número del dueño del reel que se ve (el primer «owner» de los datos de la página). None = no se sabe."""
-    m = RE_DUENO_REEL.search(html or "")
-    return m.group(1) if m else None
-
-
-def _reel_ajeno(ctx: Contexto, url: str) -> bool:
-    """¿Es un reel de OTRA cuenta? Solo cuando se sabe seguro: sin dato del dueño o sin cuenta, no."""
-    if not es_reel(url) or not ctx.cuenta_id:
-        return False
-    try:
-        dueno = dueno_reel(ctx.pagina.content())
-    except Exception:  # noqa: BLE001
-        return False
-    if dueno is None or dueno == ctx.cuenta_id:
-        return False
-    log.warning("El reel %s es de otra cuenta (%s): no se leen sus comentarios", url, dueno)
-    return True
-
-
-def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False,
-         max_paginas: int = MAX_PAGINAS) -> dict:
-    """Comentarios de una publicación. Para al ver uno conocido (salvo `completo`: repaso de toda la publicación).
-    Plan 2.0 (C9): primero la lectura directa, sin abrir el visor; si no sale, con Chrome (`origen = "chrome"`)."""
+def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False) -> dict:
+    """Comentarios de una publicación. Plan 2.0 (C9): primero la lectura directa, sin abrir el visor. Si no sale,
+    plan B con Chrome (`origen = "chrome"`): se abre la publicación y se lee la primera página entera, sin cambiar el
+    orden ni cargar más (§4.1, punto 4). `completo` se acepta por compatibilidad con el encargo."""
     from bot.agente.pantallas.lectura_directa import leer_directo  # aquí: lectura_directa importa este módulo
 
     directo = leer_directo(ctx, url, conocidos)
     if directo is not None:
         return directo
     vistos: dict[str, dict] = {}
-    para_parar: set[str] = set()  # ids que llegaron con «Más recientes» puesto (los únicos que dejan parar)
     with Escucha(ctx.pagina, RUTA_GRAPHQL) as escucha:
         ctx.ir(url)
-        _pausar_video(ctx, url)
         if _no_disponible(ctx):
             raise NoDisponible("La publicación no está disponible")
-        if _reel_ajeno(ctx, url):
-            ctx.revisar()
-            return {"comentarios": [], "filtro": False, "fin": True, "conocido": False, "origen": "ajena"}
         _abrir_panel_reel(ctx, url)
-        _pausar_video(ctx, url)
-        _sigue_en(ctx, url)
-        paginas, fin, conocido = 0, False, False
 
-        def recoger(cuentan: bool = True) -> int:
-            """Guarda los comentarios de las respuestas nuevas. Devuelve cuántas listas de comentarios llegaron."""
-            _sigue_en(ctx, url)  # §44: nada de lo que llegue con la página en otro reel
-            _pausar_video(ctx, url)  # §44.5 c: Facebook puede reanudar el vídeo
-            listas = 0
-            for op, datos in escucha.nuevos():
-                if not _es_lista_comentarios(op, datos):
-                    continue
-                listas += 1
-                for n in nodos_comentario(datos):
-                    c = comentario_de_nodo(n)
-                    if c is None:
-                        continue
-                    vistos.setdefault(c["id"], c)
-                    if cuentan:
-                        para_parar.add(c["id"])
-            return listas
-
-        orden = _poner_recientes(ctx, recoger)
-        filtro = orden == "recientes"
-        if not filtro:
-            completo = True  # sin el orden por fecha, parar en uno conocido podría dejar fuera comentarios nuevos
-        ctx.pagina.wait_for_timeout(500)
-        for datos in json_inicial(ctx):  # los primeros comentarios, ya dentro de la página (no sirven para parar)
+        def guardar(datos) -> None:
             for n in nodos_comentario(datos):
                 c = comentario_de_nodo(n)
                 if c is not None:
                     vistos.setdefault(c["id"], c)
+
+        ctx.pagina.wait_for_timeout(500)
+        for datos in json_inicial(ctx):  # los primeros comentarios, ya dentro de la página
+            guardar(datos)
+        # La primera lista que pide la propia página (en un reel no viene dentro): se espera, sin pedir más.
+        llego = False
+        fin = time.monotonic() + ESPERA_CARGA_MS / 1000
         while True:
-            recoger(filtro)
-            conocido = any(c in conocidos for c in para_parar)
-            if conocido and not completo:
+            for op, datos in escucha.nuevos():
+                if _es_lista_comentarios(op, datos):
+                    llego = True
+                    guardar(datos)
+            if llego or vistos or time.monotonic() >= fin:
                 break
-            mas = ctx.pagina.locator(sel("comentario_ver_mas").css).filter(has_text=re.compile(RE_VER_MAS, re.IGNORECASE))
-            if paginas >= max_paginas or not (mas.count() and mas.first.is_visible()):
-                fin = not (mas.count() and mas.first.is_visible())
-                break
-            antes = len(vistos)
-            mas.first.click()
-            ctx.revisar()
-            paginas += 1
-            fin_espera = time.monotonic() + ESPERA_CARGA_MS / 1000
-            while len(vistos) == antes and time.monotonic() < fin_espera:
-                recoger(filtro)
-                ctx.pagina.wait_for_timeout(PASO_MS)
-        recoger(filtro)
-        conocido = any(c in conocidos for c in para_parar)
-    _sigue_en(ctx, url)
-    origen = "chrome"
+            ctx.pagina.wait_for_timeout(PASO_MS)
     if not vistos:
-        # Plan B: el DOM (artículos con enlace permanente). Sin JSON no hay número de autor fiable: solo el enlace.
+        # Plan B del plan B: el DOM (artículos con enlace permanente). Sin JSON no hay número de autor fiable.
         for art in articulos(ctx):
             cid, rid = _id_de_articulo(art)
             if cid is None or art.get("dentro"):
@@ -572,8 +418,8 @@ def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False,
                            "autor_alias": _alias(autor), "texto": normalizar(art.get("texto") or "")[:5000],
                            "fecha": None, "respuesta_a": rid and cid}
     ctx.revisar()
-    return {"comentarios": list(vistos.values()), "filtro": filtro, "fin": fin, "conocido": conocido,
-            "origen": origen, "orden": orden}
+    return {"comentarios": list(vistos.values()), "filtro": False, "fin": False,
+            "conocido": any(c in conocidos for c in vistos), "origen": "chrome"}
 
 
 # ---------------------------------------------------------------- responder

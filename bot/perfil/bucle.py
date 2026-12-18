@@ -520,9 +520,9 @@ class Cerebro:
         """Si algo pudo salir en Facebook, la pausa de siempre. Si no (p. ej. la pública no encontró el comentario),
         30–60 s: un intento fallido no gasta el turno de los DMs de detrás (CONTRATOS §22). `antiguo` (§42): lo que
         salió es un mensaje antiguo (§38)."""
-        if self.remoto().salidas != salidas_antes and self._dm_pendiente() and self._ultima_fue_publica():
-            # Plan 2.0 (D2): salió la respuesta pública y su DM espera 5 s, no la pausa entera. Solo si lo último fue
-            # una pública: tras un DM siempre va la pausa entera, aunque haya más públicas esperando su DM.
+        if self.remoto().salidas != salidas_antes and self._dm_pendiente():
+            # Plan 2.0 (D2): salió la respuesta pública y su DM espera 5 s, no la pausa entera. Tras un DM siempre va
+            # la pausa entera, aunque haya más públicas esperando su DM (lo último ya no es una pública).
             self.proximo_paso = self.reloj() + procesar.ESPERA_ANTES_DEL_DM
         elif self.remoto().salidas != salidas_antes:
             self._pausar(antiguo)
@@ -530,16 +530,17 @@ class Cerebro:
             self.proximo_paso = self.reloj() + ritmo_perfil.pausa_sin_salida(self.rng)
         self.antiguo_en = self.reloj() if antiguo else None
 
-    def _ultima_fue_publica(self) -> bool:
-        """¿Lo último que intentó el perfil fue una respuesta pública (y no un DM)?"""
-        f = self.conn.execute("SELECT tipo FROM acciones WHERE plataforma = ? ORDER BY id DESC LIMIT 1",
-                              (PERFIL.plataforma,)).fetchone()
-        return f is not None and f["tipo"] == "respuesta"
-
     def _dm_pendiente(self) -> bool:
-        """¿Hay una respuesta pública ya enviada cuyo DM aún no ha salido?"""
-        return self.conn.execute("SELECT 1 FROM comentarios WHERE plataforma = ? AND estado = ? LIMIT 1",
-                                 (PERFIL.plataforma, procesar.PUBLICA_ENVIADA)).fetchone() is not None
+        """¿Lo último que intentó el perfil fue la respuesta pública de un comentario que sigue esperando su DM, y ese
+        DM toca ya (en los 5 s)? Solo ese comentario: otras públicas que esperan su DM (p. ej. «Reintentar» del panel,
+        o un DM que se reintenta más tarde) no adelantan nada ni cortan la vuelta."""
+        f = self.conn.execute(
+            "SELECT c.estado, c.listo_desde FROM acciones a JOIN comentarios c ON c.id = a.comentario_id "
+            "WHERE a.id = (SELECT MAX(id) FROM acciones WHERE plataforma = ?) AND a.tipo = 'respuesta'",
+            (PERFIL.plataforma,)).fetchone()
+        if f is None or f["estado"] != procesar.PUBLICA_ENVIADA:
+            return False
+        return f["listo_desde"] is None or f["listo_desde"] <= iso(self.reloj() + procesar.ESPERA_ANTES_DEL_DM)
 
     def _pausar(self, antiguo: bool = False) -> None:
         """La pausa tras una acción que sale (DM, respuesta o mensaje por Messenger): 45-75 s (Plan 2.0, D2), sin

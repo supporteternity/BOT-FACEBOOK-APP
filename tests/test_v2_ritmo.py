@@ -63,3 +63,60 @@ def test_varias_publicas_esperando_su_dm_salen_espaciados(conn, vps):
     dms = sorted(_fecha(f[0]) for f in conn.execute("SELECT dm_en FROM comentarios WHERE dm_en IS NOT NULL"))
     assert len(dms) == 3
     assert all((b - a).total_seconds() >= 45 for a, b in zip(dms, dms[1:]))
+
+
+def _accion(conn, tipo, cid):
+    with conn:
+        conn.execute("INSERT INTO acciones (tipo, comentario_id, post_id, resultado, hecho_en, plataforma) "
+                     "VALUES (?, ?, ?, 'ok', ?, 'facebook_perfil')", (tipo, cid, f"perfil:{POST}", INICIO))
+
+
+def test_dm_pendiente_mira_solo_el_comentario_de_la_ultima_publica(conn, vps):
+    """Revisión de la tarea 14: `_dm_pendiente` miraba si había ALGUNA fila en `publica_enviada`. Ahora solo cuenta
+    el comentario de la última acción, si fue su respuesta pública y su DM toca ya (en los 5 s)."""
+    from datetime import timedelta
+
+    from canal_falso import meter_perfil
+
+    from bot.ritmo import iso
+    _, agente, reloj = vps
+    c = cerebro(conn, agente, reloj)
+    viejo = meter_perfil(conn, 1, persona="801", post=f"perfil:{POST}", estado="publica_enviada")  # «Reintentar»
+    nuevo = meter_perfil(conn, 2, persona="802", post=f"perfil:{POST}")
+    assert c._dm_pendiente() is False  # sin acciones: aunque haya una pública esperando su DM
+
+    _accion(conn, "dm", viejo)
+    assert c._dm_pendiente() is False  # lo último fue un DM
+
+    _accion(conn, "respuesta", nuevo)  # su pública falló y volvió a `pendiente` (p. ej. otra_publicacion)
+    assert c._dm_pendiente() is False  # antes: True por la fila vieja → la siguiente pública a los 5 s
+
+    with conn:
+        conn.execute("UPDATE comentarios SET estado = 'publica_enviada', listo_desde = ? WHERE id = ?",
+                     (iso(reloj() + timedelta(seconds=5)), nuevo))
+    assert c._dm_pendiente() is True  # salió su pública y su DM va a los 5 s
+
+    with conn:
+        conn.execute("UPDATE comentarios SET listo_desde = ? WHERE id = ?", (iso(reloj() + timedelta(hours=1)), nuevo))
+    assert c._dm_pendiente() is False  # su DM no toca hasta dentro de 1 h: no se esperan 5 s
+
+
+def test_publica_que_no_queda_esperando_dm_no_adelanta_la_siguiente(conn, vps):
+    """Con otra pública vieja esperando su DM más tarde, una pública que sale y no deja su DM a los 5 s lleva la
+    pausa entera (45-75 s), no los 5 s."""
+    from datetime import timedelta
+
+    from canal_falso import meter_perfil
+
+    from bot.ritmo import iso
+    _, agente, reloj = vps
+    c = cerebro(conn, agente, reloj)
+    viejo = meter_perfil(conn, 1, persona="801", post=f"perfil:{POST}", estado="publica_enviada")
+    nuevo = meter_perfil(conn, 2, persona="802", post=f"perfil:{POST}")
+    with conn:
+        conn.execute("UPDATE comentarios SET listo_desde = ? WHERE id = ?", (iso(reloj() + timedelta(hours=1)), viejo))
+    antes = c.remoto().salidas
+    c.remoto().salidas += 1  # algo pudo salir en Facebook
+    _accion(conn, "respuesta", nuevo)  # y el comentario sigue `pendiente`
+    c._tras_acciones(antes)
+    assert (c.proximo_paso - reloj()).total_seconds() >= 45

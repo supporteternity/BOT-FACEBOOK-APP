@@ -72,7 +72,8 @@ def test_leer_y_responder_un_reel_por_su_url_watch(fb, falso):
     falso.publicaciones["12"].comentarios[0].relevante = True
     for url in (f"{B}/watch/?v=12", f"{B}/reel/12/?s=notification&notif_id=3"):
         r = fb.leer_comentarios(url, set(), completo=False)
-        assert "9700" in {c["id"] for c in r["comentarios"]}, url
+        # P11 (18 dic): sin lectura directa, un reel no se abre (las dos URL se reconocen como reel)
+        assert r["origen"] == "reel_saltado" and r["comentarios"] == [], url
     r = fb.responder(f"{B}/watch/?v=12", "9700", TEXTO, Pulsar())
     assert r["via"] == "respuesta" and [p["padre"] for p in falso.publicados] == ["9700"]
 

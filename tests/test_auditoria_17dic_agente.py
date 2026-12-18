@@ -71,6 +71,8 @@ class _Escucha:
 
 
 def test_a2_lectura_con_chrome_descarta_si_el_visor_paso_a_otro_reel(monkeypatch):
+    """La guarda §44.1 sigue en el plan B; desde P11 (18 dic) un reel ni siquiera llega a abrirse (ver el test de abajo).
+    Aquí la URL pedida no parece un reel (`/videos/5`), pero Facebook la abre como reel y luego salta a otro."""
     monkeypatch.setattr(lectura_directa, "leer_directo", lambda *_: None)
     monkeypatch.setattr(comentarios, "Escucha", _Escucha)
     monkeypatch.setattr(comentarios, "_no_disponible", lambda ctx: False)
@@ -82,8 +84,20 @@ def test_a2_lectura_con_chrome_descarta_si_el_visor_paso_a_otro_reel(monkeypatch
     monkeypatch.setattr(comentarios, "ESPERA_CARGA_MS", 0)
     ctx = _ctx()
     ctx.ir = lambda url: setattr(ctx.pagina, "url", url)
+    monkeypatch.setattr(comentarios, "id_reel", lambda url: "5" if url.endswith("/videos/5") else
+                        ("6" if "/reel/6" in url else None))
     with pytest.raises(comentarios.ErrorPantalla, match="otra publicación"):
-        comentarios.leer(ctx, f"{B}/reel/5", set())
+        comentarios.leer(ctx, f"{B}/videos/5", set())
+
+
+def test_p11_reel_sin_lectura_directa_no_abre_el_visor(monkeypatch):
+    """Cristian, 18 dic (P11): si la lectura directa falla en un reel, no se abre el visor: se salta y se avisa."""
+    monkeypatch.setattr(lectura_directa, "leer_directo", lambda *_: None)
+    ctx = _ctx()
+    visitadas = []
+    ctx.ir = visitadas.append
+    r = comentarios.leer(ctx, f"{B}/reel/5", set())
+    assert r["origen"] == "reel_saltado" and r["comentarios"] == [] and visitadas == []
 
 
 # ---------------------------------------------------------------- A3: Chrome muere a mitad de un trabajo

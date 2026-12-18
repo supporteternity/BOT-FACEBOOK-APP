@@ -654,10 +654,11 @@ def test_simulacion_completa_cerebro_api_agente_y_chrome(nav, tmp_path, monkeypa
 # ---------------------------------------------------------------- reels con el panel de comentarios cerrado (11 dic)
 
 
-def test_lee_los_comentarios_de_un_reel_abriendo_su_panel(fb, falso):
-    falso.publicaciones["12"].comentarios[0].relevante = True  # Plan 2.0: sale en el orden que trae la página
+def test_reel_sin_lectura_directa_no_se_abre(fb, falso):
+    """P11 (18 dic): antes se abría el visor del reel (plan B). Ahora, si la lectura directa falla, se salta."""
+    falso.publicaciones["12"].comentarios[0].relevante = True
     r = fb.leer_comentarios(f"{B}/reel/12", set(), completo=True)
-    assert [c["id"] for c in r["comentarios"]] == ["9700"]
+    assert r["comentarios"] == [] and r["origen"] == "reel_saltado"
 
 
 def test_responde_en_un_reel_abriendo_su_panel(fb, falso):

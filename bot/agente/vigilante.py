@@ -2,7 +2,7 @@
 
 - El agente da un «toque» (`latido()`) en cada vuelta del bucle, mientras espera al VPS y en cada paso dentro de
   Facebook (cada vez que el vigía revisa la página).
-- Un hilo aparte mira cada 30 s. Si pasan `LIMITE` (10 min) sin ningún toque, el agente está colgado: apunta dónde
+- Un hilo aparte mira cada 30 s. Si pasan `LIMITE` (3 min, Plan 2.0) sin ningún toque, el agente está colgado: apunta dónde
   estaba (archivo `cuelgues.log` de su carpeta de datos), cierra su Chrome y sale. El arranque automático lo reabre.
 - No duplica nada: un trabajo cortado a medias se queda en el diario y se devuelve como incierto o «antes de enviar»
   según conste (ver bucle.py). El VPS, por su parte, lo da por caducado.

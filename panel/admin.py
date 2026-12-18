@@ -45,6 +45,11 @@ EVENTOS: dict[str, tuple[str, str]] = {
     "alerta_fallida": ("No salió un correo de aviso", "error"),
     "meta_limite": ("Meta: límite de envíos, el bot espera", "aviso"),
     "meta_caida": ("Meta no responde: el bot espera 30 min", "aviso"),
+    # Cristian, 18 dic: freno y parada de los mensajes privados, y reels que no se leen (P11)
+    "dm_frenado": ("Facebook frenó los mensajes privados 24 h", "aviso"),
+    "dm_parado": ("Mensajes privados parados tras 3 fallos", "error"),
+    "dm_reanudado": ("Mensajes privados reanudados", "info"),
+    "reel_sin_leer": ("Reel sin leer: falla la lectura directa", "aviso"),
     "token_error": ("Conexión: el token de la Página no funciona", "aviso"),
     "webhook_error": ("Conexión: no se pudo suscribir la Página", "aviso"),
     "token_ok": ("Conexión: token comprobado, correcto", "info"),

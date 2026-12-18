@@ -357,6 +357,11 @@ def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False) -
     directo = leer_directo(ctx, url, conocidos)
     if directo is not None:
         return directo
+    if es_reel(url):
+        # Cristian, 18 dic (P11): en un reel no se abre el visor, que puede pasar solo al reel siguiente (16 dic:
+        # 236 comentarios de otro reel y un DM a un desconocido). Se salta y el VPS lo apunta como aviso.
+        log.warning("Lectura directa del reel %s falló: no se abre el visor (P11)", url[:200])
+        return {"comentarios": [], "filtro": False, "fin": False, "conocido": False, "origen": "reel_saltado"}
     vistos: dict[str, dict] = {}
     with Escucha(ctx.pagina, RUTA_GRAPHQL) as escucha:
         ctx.ir(url)

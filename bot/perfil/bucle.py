@@ -56,6 +56,7 @@ REPASO_COMPLETO = timedelta(hours=12)
 MOVIMIENTO_POST = timedelta(hours=3)
 MOVIMIENTO_COMENTARIO = timedelta(minutes=30)
 TRAS_FALLO_LECTURA = timedelta(minutes=10)
+AVISO_REEL_SALTADO = timedelta(hours=6)  # P11 (18 dic): un aviso por reel sin leer cada 6 h
 TRAS_FALLO_NOTIFICACIONES = timedelta(minutes=3)
 # §30: leer las notificaciones tarda segundos. Con un plazo corto, una computadora que se apaga se nota igual de rápido
 # que antes (el bucle espera el resultado de cada trabajo).
@@ -449,6 +450,10 @@ class Cerebro:
             log.warning("La publicación %s no se puede abrir (%s): no se vuelve a leer en 12 h", pid, e)
             self.proxima_lectura[pid] = ahora + NO_DISPONIBLE_PAUSA
             return True
+        if leido.get("origen") == "reel_saltado":  # P11 (18 dic): el agente no abrió el visor del reel
+            self._aviso_reel_saltado(pid, ahora)
+            self.proxima_lectura[pid] = ahora + TRAS_FALLO_LECTURA
+            return True
         # §42: la primera lectura de una publicación dada de alta por un aviso: el comentario del aviso (el primero
         # sin fecha de una lista del más nuevo al más viejo) no es `anterior`.
         aviso_nuevo = pid in self.por_aviso and leido.get("filtro") in (True, "recientes")
@@ -458,6 +463,19 @@ class Cerebro:
             self.completo_en[pid] = ahora
         self.proxima_lectura[pid] = ahora + ritmo_perfil.cada_comentarios(self._con_movimiento(post, ahora), self.rng)
         return True
+
+    def _aviso_reel_saltado(self, pid: str, ahora: datetime) -> None:
+        """Evento en el panel: los comentarios de ese reel no se pueden leer hasta que funcione la lectura directa.
+        Como mucho uno por reel cada 6 h, para no llenar el registro."""
+        if self.conn.execute("SELECT 1 FROM eventos WHERE tipo = 'reel_sin_leer' AND detalle LIKE ? AND creado_en > ? "
+                             "LIMIT 1", (f"{pid}:%", iso(ahora - AVISO_REEL_SALTADO))).fetchone():
+            return
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES ('reel_sin_leer', ?, ?, ?)",
+                (f"{pid}: no se pudieron leer sus comentarios sin abrir el visor; el bot no lo abre (evita leer los "
+                 "de otro reel). Hace falta arreglar la lectura directa.", iso(ahora), PERFIL.plataforma))
+        log.warning("Reel %s sin leer: la lectura directa falló y no se abre el visor (P11)", pid)
 
     def _bandeja(self, ahora: datetime) -> bool:
         if self.proxima_bandeja is not None and ahora < self.proxima_bandeja:

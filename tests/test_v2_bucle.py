@@ -88,3 +88,20 @@ def test_lectura_en_la_espera_de_75_s(conn, vps):  # noqa: F811
     # Y al acabar la pausa, el siguiente (no es una prueba vacía).
     assert conn.execute("SELECT 1 FROM trabajos_perfil WHERE id > ? AND tipo = 'responder'",
                         (dm["id"],)).fetchone() is not None
+
+
+def test_p11_reel_saltado_deja_un_aviso_cada_6_h_y_no_guarda_nada(conn, vps, monkeypatch):
+    """Cristian, 18 dic (P11): si el agente salta un reel (lectura directa fallida), el VPS lo apunta como aviso en el
+    panel (`reel_sin_leer`), como mucho uno por reel cada 6 h, y lo vuelve a intentar más tarde."""
+    _, agente, reloj = vps
+    activar_post(conn)
+    agente.posts[POST] = [comentario("1", "701", INICIO)]
+    monkeypatch.setattr(agente, "_leer_comentarios", lambda d: {
+        "ok": True, "post_id": d["post_id"], "comentarios": [], "filtro": False, "fin": False, "conocido": False,
+        "origen": "reel_saltado"})
+    c = cerebro(conn, agente, reloj)
+    correr(c, agente, reloj, 60 * 60)
+    avisos = conn.execute("SELECT detalle FROM eventos WHERE tipo = 'reel_sin_leer'").fetchall()
+    assert len(avisos) == 1 and avisos[0][0].startswith(f"perfil:{POST}:")
+    assert conn.execute("SELECT COUNT(*) FROM comentarios").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM trabajos_perfil WHERE tipo = 'leer_comentarios'").fetchone()[0] >= 2

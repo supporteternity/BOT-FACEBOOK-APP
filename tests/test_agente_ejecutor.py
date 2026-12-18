@@ -210,7 +210,12 @@ def test_con_la_ventana_de_sesion_abierta_no_se_empieza(ej, pf, monkeypatch):
 def test_actualizar_sin_el_modulo_de_p4_no_empieza(ej, monkeypatch):
     import sys
 
+    import bot.agente
+
     monkeypatch.setitem(sys.modules, "bot.agente.actualizar", None)
+    # Si otro test ya lo importó, el paquete lo guarda como atributo y `from bot.agente import actualizar` lo
+    # encuentra sin mirar sys.modules: el resultado dependía del orden de los tests.
+    monkeypatch.delattr(bot.agente, "actualizar", raising=False)
     with pytest.raises(NoEmpezado):
         ej.hacer(T("actualizar"), nada)
 

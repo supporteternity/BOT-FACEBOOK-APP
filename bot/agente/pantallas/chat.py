@@ -483,6 +483,11 @@ def enviar(ctx: Contexto, numero: str, texto: str, marca: str = "", alias: str =
         vaciar(ctx, editor)
         raise ctx.error(f"El texto escrito no coincide con el que había que escribir (quedaron {quedo} caracteres de "
                         f"{len(normalizar(texto))}): no se pulsa Intro")
+    prefijo = normalizar(texto)[:PREFIJO_VERIFICAR]
+    try:  # los nuestros con el mismo texto que ya había (un DM de otra publicación): su aviso no es el de este
+        antes = len(_con_prefijo(leer_mensajes(ctx), prefijo))
+    except Exception:  # noqa: BLE001 — sin la lista, como antes
+        antes = 0
 
     pulsar_intro(ctx)  # ← desde aquí, el mensaje pudo salir
 
@@ -490,7 +495,6 @@ def enviar(ctx: Contexto, numero: str, texto: str, marca: str = "", alias: str =
     ctx.revisar()
     # Vigía ligero (C1, C3): sin recargar, si debajo de nuestro mensaje ya sale un aviso de Facebook se hace caso
     # («no se entregó» → cerrado; «vas demasiado rápido» y los demás → AvisoFacebook, el perfil para).
-    prefijo = normalizar(texto)[:PREFIJO_VERIFICAR]
     try:
         mensajes = leer_mensajes(ctx)
     except AvisoFacebook:
@@ -499,6 +503,7 @@ def enviar(ctx: Contexto, numero: str, texto: str, marca: str = "", alias: str =
         log.warning("No se pudieron leer los mensajes tras enviar a %s: %s", numero, e)
         mensajes = []
     nuestros = _con_prefijo(mensajes, prefijo)
+    nuestros = nuestros if len(nuestros) > antes else []  # el nuevo aún no se ve: no se mira el aviso de uno viejo
     if nuestros and _por_aviso(ctx, numero, mensajes[nuestros[-1]]) == "cerrado":
         return Envio("cerrado")
     actual = urlparse(ctx.pagina.url or "")

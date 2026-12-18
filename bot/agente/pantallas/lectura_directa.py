@@ -22,6 +22,7 @@ import logging
 import re
 from typing import Any
 
+from bot.agente import vigilante
 from bot.agente.pantallas.comentarios import comentario_de_nodo, id_reel, nodos_comentario
 
 log = logging.getLogger("bot.agente.pantallas.lectura_directa")
@@ -95,6 +96,7 @@ def _siguiente(cuerpos: list[Any]) -> str | None:
 
 
 def _consulta(http, ctx, html: str, consulta: str, variables: dict) -> list[Any] | None:
+    vigilante.latido()  # hasta 11 peticiones de `carga_ms` cada una: más que el límite del vigilante (3 min)
     doc = _doc_id(html, consulta)
     dtsg, lsd = _RE_DTSG.search(html), _RE_LSD.search(html)
     if not doc or not dtsg:
@@ -123,6 +125,7 @@ def leer_directo(ctx, url: str, conocidos: set[str]) -> dict | None:
     """Comentarios de la publicación sin abrir el visor, en el formato de `comentarios.leer`; None → plan B."""
     try:
         http = _http(ctx)
+        vigilante.latido()
         r = http.get(url, timeout=ctx.carga_ms)
         if not r.ok:
             log.info("Lectura directa: la página contestó %s", r.status)

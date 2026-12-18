@@ -14,7 +14,8 @@ Cómo se protegen I1 e I2 en este lado:
 - Después de pulsar Intro, cualquier fallo es `tras_enviar` (o `parada` con `sin_enviar: false`). Nunca se reintenta.
 - Un trabajo de lectura nunca puede pulsar Intro (si lo intentara, se corta antes).
 - Si el agente muere a mitad, al volver el diario dice si se pulsó Intro: `tras_enviar` o `antes_de_enviar`.
-- `ok` en un DM solo sale de la pantalla cuando el mensaje se vio tras recargar el chat (chat.py, §3.3).
+- `ok` en un DM sale de la pantalla tras pulsar Intro, esperar ~2,5 s y pasar el vigía, sin recargar el chat (Plan 2.0,
+  C1; chat.py). Lo que impide un DM doble es el diario.
 - Si el VPS no está, el agente espera (5 s → 5 min) y no toca Facebook. Sin internet: mira cada minuto.
 - El panel suele estar en esta misma computadora (127.0.0.1): que conteste no dice nada de internet. Por eso el latido
   mira internet cada vez y, si un trabajo falla al navegar, se mira también: sin internet → `no_empezado` (§15.2).
@@ -42,6 +43,7 @@ from bot.agente.pantallas import (
     ChatSinConfirmar,
     NavegadorCerrado,
     NoDisponible,
+    navegador_caido,
 )
 from bot.agente.trabajos import (
     CERRADO_TRAS_PULSAR,
@@ -195,8 +197,13 @@ class Agente:
             resultado = previo
         else:
             resultado, captura = self._ejecutar(t, plazo)
-        self.diario.resultado(t.id, resultado)
-        self._entregar(t.id, resultado)
+        try:
+            self.diario.resultado(t.id, resultado)
+            en_diario = True
+        except Exception as e:  # noqa: BLE001 — disco lleno o archivo bloqueado: el resultado conocido se entrega igual
+            log.error("No se pudo apuntar el resultado del trabajo %s en el diario (se entrega igual): %s", t.id, e)
+            en_diario = False
+        self._entregar(t.id, resultado, en_diario=en_diario)
         self._subir_captura(t.id, captura)
         nombre = "ok" if resultado.get("ok") else resultado.get("error", "?")
         log.info("Trabajo %s (%s): %s", t.id, t.tipo, nombre)
@@ -262,6 +269,8 @@ class Agente:
             else:
                 captura = getattr(e, "captura", None)
                 log.warning("Trabajo %s: %s", t.id, e)
+                if navegador_caido(e):  # «Target closed», «Page crashed»: el siguiente trabajo abre Chrome de nuevo
+                    self.ejecutor.cerrar()
                 if captura is None and t.tipo in ESCRITURA and not isinstance(e, AntesDeEnviar):
                     # CONTRATOS §26: un fallo de Playwright («Locator.click: Timeout»…) no trae captura.
                     captura = self.ejecutor.capturar(f"fallo-{t.tipo}-{type(e).__name__}")

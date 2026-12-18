@@ -1135,7 +1135,6 @@ def crear_app() -> FastAPI:
         config.guardar(conn, "apagado", False)
         config.guardar(conn, "orden_pausa", False)
         with conn:
-            conn.execute("UPDATE estado_bot SET ultimo_latido = ? WHERE id = 1", (iso(ahora()),))
             conn.execute(f"UPDATE estado_bot SET modo = 'activo', mensaje = 'Encendiendo' WHERE id = 1 "
                          f"AND modo NOT IN {MODOS_PARADO}")
             conn.execute("INSERT INTO eventos (tipo, detalle, creado_en) VALUES ('encendido', 'encendido desde el panel', ?)",
@@ -1592,7 +1591,9 @@ def crear_app() -> FastAPI:
     @app.post("/textos/{texto_id}")
     def editar_texto(texto_id: int, contenido: str = Form(...), activo: str = Form("0"), conn=Depends(conexion)):
         fila = conn.execute("SELECT tipo FROM textos WHERE id = ?", (texto_id,)).fetchone()
-        tipo = fila["tipo"] if fila else ""
+        if not fila:
+            return Response("Ese texto no existe.", status_code=404, media_type="text/plain; charset=utf-8")
+        tipo = fila["tipo"]
         if not contenido.strip():
             return RedirectResponse(f"/textos?error=vacio#grupo-{tipo}" if tipo else "/textos?error=vacio",
                                     status_code=303)
@@ -1651,8 +1652,14 @@ def crear_app() -> FastAPI:
 
     def validar_compartidos(nuevos: dict) -> None:
         """Lanza ValueError con el texto para la persona si un ajuste compartido no vale."""
-        if nuevos["landing"] and not re.match(r"^https?://[^\s/]+\.[^\s]+$", nuevos["landing"]):
-            raise ValueError("el enlace de tu página tiene que ser completo, por ejemplo https://academia.com/clase.")
+        if nuevos["landing"]:
+            try:
+                urlsplit(nuevos["landing"])  # «https://academia.com]/x» pasa la regex, pero urlsplit lanza (500 después)
+                valida = bool(re.match(r"^https?://[^\s/]+\.[^\s]+$", nuevos["landing"]))
+            except ValueError:
+                valida = False
+            if not valida:
+                raise ValueError("el enlace de tu página tiene que ser completo, por ejemplo https://academia.com/clase.")
         for clave in ("utm_source", "utm_campaign"):
             if not RE_UTM.fullmatch(nuevos["utm"][clave]):
                 raise ValueError(f"«{nuevos['utm'][clave]}» no vale para {clave}: solo letras, números, guion, guion "

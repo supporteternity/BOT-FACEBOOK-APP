@@ -19,7 +19,7 @@ import time
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from bot.agente.pantallas import AvisoFacebook, ErrorPantalla, NoDisponible, SinCaja
+from bot.agente.pantallas import AvisoFacebook, ErrorPantalla, NoDisponible, SinCaja, navegador_caido
 from bot.agente.pantallas.comun import (
     Contexto,
     Escucha,
@@ -396,6 +396,9 @@ def leer(ctx: Contexto, url: str, conocidos: set[str], completo: bool = False) -
                            "autor_alias": _alias(autor), "texto": normalizar(art.get("texto") or "")[:5000],
                            "fecha": None, "respuesta_a": rid and cid}
     ctx.revisar()
+    pedido = id_reel(url)  # §44.1: el plan B sí abre el visor, que puede pasar solo al reel siguiente
+    if pedido is not None and id_reel(ctx.pagina.url) != pedido:
+        raise ctx.error(f"La página pasó sola a otra publicación ({str(ctx.pagina.url)[:200]}): lectura descartada")
     return {"comentarios": list(vistos.values()), "filtro": False, "fin": False,
             "conocido": any(c in conocidos for c in vistos), "origen": "chrome"}
 
@@ -686,6 +689,8 @@ def _en_la_publicacion(ctx: Contexto, url: str, cid: str) -> bool:
         actual = _id_publicacion(ctx.pagina.url)
         pedido = _id_publicacion(url)
         if "reel" in ((pedido or ("",))[0], (actual or ("",))[0]):
+            if pedido and actual and {pedido[0], actual[0]} == {"reel", "numero"}:
+                return pedido[1] == actual[1]  # /<n> o /videos/<n> que Facebook abre como /reel/<n> o /watch?v=<n>
             return pedido is not None and pedido == actual
         if pedido is not None and actual is not None and pedido[0] == actual[0]:
             return pedido[1] == actual[1]
@@ -752,6 +757,12 @@ def responder(ctx: Contexto, url: str, cid: str, texto: str, nombre: str = "", c
         except ErrorPantalla as e:
             log.warning("Intento %s: sin caja para responder al comentario %s (%s)", intento + 1, cid, e)
             ultimo = e.detalle
+            continue
+        except Exception as e:  # noqa: BLE001 — Playwright (goto lento, clic colgado): intento fallido; §45 decide
+            if navegador_caido(e):
+                raise
+            log.warning("Intento %s: fallo al abrir el comentario %s (%s)", intento + 1, cid, e)
+            ultimo = str(e)[:200]
             continue
         if fuera:
             _escribir_tras_mencion(ctx, editor, texto, nombre)

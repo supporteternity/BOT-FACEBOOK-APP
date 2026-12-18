@@ -723,6 +723,15 @@ def _dm_preparable(conn: sqlite3.Connection, c: sqlite3.Row, ahora: datetime, rn
     return True
 
 
+def _publica_hecha(conn: sqlite3.Connection, cid: str, ahora: datetime, **campos) -> None:
+    """Pasa a `publica_enviada`, salvo que un aviso de «comentario borrado» (`webhook.guardar`) lo saltara mientras la
+    pública estaba en el aire: entonces se queda `saltado` y no sale el DM."""
+    columnas = "".join(f"{k} = ?, " for k in campos)
+    with db.junto(conn):
+        conn.execute(f"UPDATE comentarios SET estado = ?, {columnas}actualizado_en = ? "
+                     "WHERE id = ? AND estado = 'pendiente'", (PUBLICA_ENVIADA, *campos.values(), iso(ahora), cid))
+
+
 def _publica_v2(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: datetime, rng: random.Random,
                 canal: Canal) -> tuple[str, str | None]:
     """Plan 2.0 (§4.2): la respuesta pública, antes del DM. Se reclama con `publica_incierta` (commit) antes de
@@ -750,8 +759,8 @@ def _publica_v2(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: d
                 _cambiar(conn, cid, ahora, motivo=None, intentos=max(c["intentos"], 0),
                          codigo_error=e.codigo, ultimo_error=_detalle(e))
             else:
-                _cambiar(conn, cid, ahora, estado=PUBLICA_ENVIADA, intentos=0, listo_desde=luego,
-                         codigo_error=e.codigo, ultimo_error=_detalle(e))
+                _publica_hecha(conn, cid, ahora, intentos=0, listo_desde=luego,
+                               codigo_error=e.codigo, ultimo_error=_detalle(e))
             raise
         except GraphError as e:
             _accion(conn, "respuesta", c, texto_id, _clase(e), ahora, _ms(inicio))
@@ -770,9 +779,9 @@ def _publica_v2(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: d
                 return _estado(conn, cid), "modo"
             log.warning("Respuesta pública al comentario %s falló: %s", cid, _detalle(e))
             if e.temporal:  # 5xx o error desconocido de Meta: pudo publicarse. Nunca se repite (I2); se pasa al DM
-                _cambiar(conn, cid, ahora, estado=PUBLICA_ENVIADA, intentos=0, listo_desde=luego,
-                         codigo_error=e.codigo, ultimo_error=e.detalle[:500])
-                return PUBLICA_ENVIADA, "ritmo"
+                _publica_hecha(conn, cid, ahora, intentos=0, listo_desde=luego,
+                               codigo_error=e.codigo, ultimo_error=e.detalle[:500])
+                return _estado(conn, cid), "ritmo"
             ultimo = e
             continue
         except ErrorRed as e:
@@ -784,9 +793,9 @@ def _publica_v2(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: d
                          ultimo_error=_detalle(e))
                 return _estado(conn, cid), None
             if e.quiza_enviado:  # pudo publicarse: nunca se repite; se pasa al DM
-                _cambiar(conn, cid, ahora, estado=PUBLICA_ENVIADA, intentos=0, listo_desde=luego,
-                         codigo_error=_codigo(e), ultimo_error=_detalle(e))
-                return PUBLICA_ENVIADA, "ritmo"
+                _publica_hecha(conn, cid, ahora, intentos=0, listo_desde=luego,
+                               codigo_error=_codigo(e), ultimo_error=_detalle(e))
+                return _estado(conn, cid), "ritmo"
             if getattr(e, "otra_publicacion", False):
                 return _otra_publicacion(conn, c, e, ahora), None
             ultimo = e
@@ -796,26 +805,26 @@ def _publica_v2(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: d
         except Exception as e:  # cualquier otra cosa: no se sabe si salió → como en el aire
             _accion(conn, "respuesta", c, texto_id, _clase(e), ahora, _ms(inicio))
             log.exception("Respuesta pública al comentario %s: fallo inesperado", cid)
-            _cambiar(conn, cid, ahora, estado=PUBLICA_ENVIADA, intentos=0, listo_desde=luego,
-                     codigo_error=_codigo(e), ultimo_error=_detalle(e))
-            return PUBLICA_ENVIADA, "ritmo"
+            _publica_hecha(conn, cid, ahora, intentos=0, listo_desde=luego,
+                           codigo_error=_codigo(e), ultimo_error=_detalle(e))
+            return _estado(conn, cid), "ritmo"
         duracion = _ms(inicio)
         if r.get("existe") is False:
             _accion(conn, "respuesta", c, texto_id, NO_EXISTE, ahora, duracion)
             log.info("Comentario %s: ya no existe; sin respuesta pública ni DM", cid)
             return _caducar(conn, c, ahora, NO_EXISTE), None
         with db.junto(conn, inmediata=True):
-            _cambiar(conn, cid, ahora, estado=PUBLICA_ENVIADA, motivo=None, intentos=0, listo_desde=luego,
-                     publica_en=iso(ahora), publica_texto_id=texto_id, codigo_error=None, ultimo_error=None)
+            _publica_hecha(conn, cid, ahora, motivo=None, intentos=0, listo_desde=luego,
+                           publica_en=iso(ahora), publica_texto_id=texto_id, codigo_error=None, ultimo_error=None)
             _accion(conn, "respuesta", c, texto_id, "ok", ahora, duracion)
             _usado(conn, texto_id)
         log.info("Comentario %s: respuesta pública hecha (%s); el DM en 5 s", cid, r.get("via") or "respuesta")
         _me_gusta(conn, graph, cid, ahora, _cfg(conn, canal))  # Página, opcional; nunca tumba nada
-        return PUBLICA_ENVIADA, "ritmo"
-    _cambiar(conn, cid, ahora, estado=PUBLICA_ENVIADA, motivo=PUBLICA_FALLIDA, intentos=0, listo_desde=luego,
-             codigo_error=_codigo(ultimo), ultimo_error=_detalle(ultimo))
+        return _estado(conn, cid), "ritmo"
+    _publica_hecha(conn, cid, ahora, motivo=PUBLICA_FALLIDA, intentos=0, listo_desde=luego,
+                   codigo_error=_codigo(ultimo), ultimo_error=_detalle(ultimo))
     _evento(conn, "error", f"{cid}: la respuesta pública no salió ({_detalle(ultimo)}); el DM sale igual", ahora, canal)
-    return PUBLICA_ENVIADA, "ritmo"
+    return _estado(conn, cid), "ritmo"
 
 
 def _otra_publicacion(conn: sqlite3.Connection, c: sqlite3.Row, e: ErrorRed, ahora: datetime) -> str:
@@ -848,6 +857,8 @@ def _dm_v2(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: dateti
     if reglas.ya_atendido(conn, c["user_id"], c["post_id"], sin=cid):
         _cambiar(conn, cid, ahora, estado="completado", motivo="ya_atendido", listo_desde=None)
         return "completado", None
+    if canal is PAGINA and ahora >= _caduca(c):  # Meta no deja responder en privado pasados 7 días
+        return _caducar(conn, c, ahora), None
     if _antes_de_su_turno(conn, ahora, canal):
         return c["estado"], "ritmo"
     try:
@@ -921,7 +932,8 @@ def _error_dm_v2(conn: sqlite3.Connection, graph: Graph, cid: str, e: Exception,
             _cambiar(conn, cid, ahora, motivo=None, intentos=max(c["intentos"] - 1, 0), dm_texto_id=None, **comun)
             return _estado(conn, cid)
         return _dm_completado(conn, _fila(conn, cid), texto_id, ahora, 0, DM_INCIERTO, canal)
-    if isinstance(e, GraphError) and e.codigo == CODIGO_CERRADO_TRAS_PULSAR:
+    # 10900 = «ya se respondió en privado a este comentario»: la persona ya tiene un DM (cuenta para `ya_atendido`)
+    if isinstance(e, GraphError) and (e.codigo == CODIGO_CERRADO_TRAS_PULSAR or e.code == 10900):
         _accion(conn, "dm", c, texto_id, _clase(e), ahora, duracion)
         return _dm_completado(conn, _fila(conn, cid), texto_id, ahora, 0, NO_ACEPTA_DM, canal)
     if isinstance(e, GraphError) and (e.no_respondible or e.destinatario_restringido) \

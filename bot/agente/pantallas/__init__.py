@@ -6,6 +6,8 @@ Este módulo no importa Playwright: solo las excepciones comunes. Las pantallas 
 
 from __future__ import annotations
 
+import re
+
 
 class AvisoFacebook(Exception):
     """Facebook muestra algo ante lo que hay que PARAR (lo detecta el vigía o el aviso bajo un mensaje).
@@ -47,3 +49,12 @@ class AntesDeEnviar(ErrorPantalla):
 class NavegadorCerrado(BaseException):
     """La ventana de Chrome del agente se cerró o la pestaña cayó. BaseException a propósito: no es un fallo
     técnico más; el agente cierra Playwright y lo vuelve a abrir para el siguiente trabajo."""
+
+
+# Mensajes de Playwright cuando Chrome o la pestaña ya no están («Target page, context or browser has been closed»,
+# «Page crashed»…). Llegan como un Error normal, no como NavegadorCerrado.
+RE_NAVEGADOR_CAIDO = re.compile(r"has been closed|target closed|browser closed|connection closed|crash", re.IGNORECASE)
+
+
+def navegador_caido(e: BaseException) -> bool:
+    return isinstance(e, NavegadorCerrado) or bool(RE_NAVEGADOR_CAIDO.search(str(e)))

@@ -250,6 +250,9 @@ class Puerta:
         if not self._servidor.started:
             raise OSError(f"la puerta pública no arrancó en {publico.HOST}:{self.puerto}")
 
+    def viva(self) -> bool:
+        return self._hilo is not None and self._hilo.is_alive()
+
     def responde(self) -> bool:
         try:
             # Sin el proxy del sistema (trust_env=False): 127.0.0.1 es esta computadora.
@@ -496,14 +499,21 @@ class Tunel:
         self._avisar_meta(ahora)
         return PASO
 
-    def bucle(self, parar: threading.Event) -> None:
+    def bucle(self, parar: threading.Event) -> bool:
+        """False si se murió la puerta pública: sin ella el webhook no llega, así que `tunel` sale con error y su
+        supervisor (tarea de Windows, launchd o systemd) lo vuelve a abrir entero."""
         while not parar.is_set():
+            if not getattr(self.puerta, "viva", lambda: True)():
+                log.error("La puerta pública (%s:%s) se ha parado: se cierra el túnel para volver a empezar",
+                          publico.HOST, self.puerta.puerto)
+                return False
             try:
                 espera = self.paso()
             except Exception:
                 log.exception("Fallo en el bucle del túnel")
                 espera = 30.0
             parar.wait(max(0.1, espera))
+        return True
 
     def cerrar(self) -> None:
         if self.cf is not None:
@@ -540,11 +550,13 @@ def main() -> int:  # pragma: no cover — lo prueban tests/test_tunel.py por pa
     signal.signal(signal.SIGTERM, senal)
     signal.signal(signal.SIGINT, senal)
     tunel = Tunel(puerta)
+    codigo = 0
     try:
-        tunel.bucle(parar)
+        if not tunel.bucle(parar):
+            codigo = 1
     except KeyboardInterrupt:
         log.info("Túnel parado a mano")
     finally:
         tunel.cerrar()
         puerta.cerrar()
-    return 0
+    return codigo

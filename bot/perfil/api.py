@@ -163,6 +163,7 @@ def _con_rechazo(funcion):
 
 
 # ---------------------------------------------------------------- llamadas
+# La base va en otro hilo (asyncio.to_thread): con SQLite ocupado espera hasta 10 s y no debe congelar el panel.
 
 
 @router.post("/alta")
@@ -175,11 +176,14 @@ async def alta(request: Request):
     codigo = datos.get("codigo")
     if not isinstance(codigo, str) or not 4 <= len(codigo) <= 64:
         return _error(400, "codigo")
-    conn = db.conectar(hilos=True)
-    try:
-        token = vinculo.canjear(conn, codigo, trabajos.ahora(), datos)
-    finally:
-        conn.close()
+    def canjear():
+        conn = db.conectar(hilos=True)
+        try:
+            return vinculo.canjear(conn, codigo, trabajos.ahora(), datos)
+        finally:
+            conn.close()
+
+    token = await asyncio.to_thread(canjear)
     if token is None:
         log.warning("Alta de la computadora del perfil rechazada: código no válido, caducado o ya usado")
         return _error(401, "codigo")
@@ -194,15 +198,19 @@ async def latido(request: Request):
     datos = await _json(request)
     if not isinstance(datos.get("version"), str) and request.headers.get("x-perfil-version"):
         datos["version"] = request.headers.get("x-perfil-version")
-    conn = db.conectar(hilos=True)
-    try:
-        ahora = trabajos.ahora()
-        guardado = computadora.guardar_latido(conn, datos, ahora)
-        return JSONResponse({"version_minima": computadora.version_minima(conn),
-                             "actualizar": computadora.es_vieja(conn, guardado["version"]),
-                             "cuenta_id": config.leer(conn, "perfil_cuenta_id"), "hora": iso(ahora)})
-    finally:
-        conn.close()
+
+    def guardar():
+        conn = db.conectar(hilos=True)
+        try:
+            ahora = trabajos.ahora()
+            guardado = computadora.guardar_latido(conn, datos, ahora)
+            return {"version_minima": computadora.version_minima(conn),
+                    "actualizar": computadora.es_vieja(conn, guardado["version"]),
+                    "cuenta_id": config.leer(conn, "perfil_cuenta_id"), "hora": iso(ahora)}
+        finally:
+            conn.close()
+
+    return JSONResponse(await asyncio.to_thread(guardar))
 
 
 def _version_agente(request: Request, conn) -> str | None:
@@ -220,7 +228,8 @@ async def trabajo(request: Request, espera: int = 0):
     _comprobar(request)
     espera = max(0, min(int(espera), MAX_ESPERA_S))
     fin = time.monotonic() + espera
-    while True:
+
+    def siguiente():
         conn = db.conectar(hilos=True)
         try:
             # Agente más viejo que la versión mínima: solo se le da el trabajo de actualizarse (§6.6).
@@ -228,8 +237,12 @@ async def trabajo(request: Request, espera: int = 0):
             t = trabajos.entregar_siguiente(conn, trabajos.ahora(), solo)
             if t is not None:
                 t["base_id"] = base_id(conn)
+            return t
         finally:
             conn.close()
+
+    while True:
+        t = await asyncio.to_thread(siguiente)
         if t is not None:
             log.info("Trabajo %s (%s) entregado a la computadora", t["id"], t["tipo"])
             return JSONResponse(t)
@@ -247,11 +260,14 @@ async def resultado(request: Request, tid: int):
     limpio = trabajos.validar_resultado(datos.get("resultado"))
     if limpio is None:
         return _error(400, "resultado")
-    conn = db.conectar(hilos=True)
-    try:
-        que = trabajos.guardar_resultado(conn, tid, limpio, trabajos.ahora())
-    finally:
-        conn.close()
+    def guardar():
+        conn = db.conectar(hilos=True)
+        try:
+            return trabajos.guardar_resultado(conn, tid, limpio, trabajos.ahora())
+        finally:
+            conn.close()
+
+    que = await asyncio.to_thread(guardar)
     if que == "no_existe":
         return _error(404, "no_existe")
     if que in ("no_entregado", "conflicto"):
@@ -270,23 +286,29 @@ async def captura(request: Request, tid: int):
     png = await _cuerpo(request)
     if not png.startswith(PNG):
         return _error(400, "png")
-    conn = db.conectar(hilos=True)
-    try:
-        t = trabajos.leer(conn, tid)
-        if t is None:
-            return _error(404, "no_existe")
-        carpeta = config.carpeta_datos(crear=True) / "capturas" / "perfil"
-        carpeta.mkdir(parents=True, exist_ok=True, mode=0o700)
-        ruta = carpeta / f"trabajo-{int(tid)}.png"
-        fd = os.open(ruta, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(png)
-        with db.junto(conn):
-            conn.execute("INSERT INTO eventos (tipo, detalle, captura, creado_en, plataforma) VALUES "
-                         "('perfil_captura', ?, ?, ?, 'facebook_perfil')",
-                         (f"captura borrosa del trabajo {int(tid)} ({t['tipo']})", str(ruta), iso(trabajos.ahora())))
-    finally:
-        conn.close()
+    def guardar() -> bool:
+        conn = db.conectar(hilos=True)
+        try:
+            t = trabajos.leer(conn, tid)
+            if t is None:
+                return False
+            carpeta = config.carpeta_datos(crear=True) / "capturas" / "perfil"
+            carpeta.mkdir(parents=True, exist_ok=True, mode=0o700)
+            ruta = carpeta / f"trabajo-{int(tid)}.png"
+            fd = os.open(ruta, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(png)
+            with db.junto(conn):
+                conn.execute("INSERT INTO eventos (tipo, detalle, captura, creado_en, plataforma) VALUES "
+                             "('perfil_captura', ?, ?, ?, 'facebook_perfil')",
+                             (f"captura borrosa del trabajo {int(tid)} ({t['tipo']})", str(ruta),
+                              iso(trabajos.ahora())))
+            return True
+        finally:
+            conn.close()
+
+    if not await asyncio.to_thread(guardar):
+        return _error(404, "no_existe")
     return JSONResponse({"guardada": True})
 
 
@@ -409,11 +431,15 @@ def zip_guardado() -> dict | None:
 async def actualizacion(request: Request):
     """El zip de la versión nueva, solo mientras hay un trabajo `actualizar` en curso."""
     _comprobar(request)
-    conn = db.conectar(hilos=True)
-    try:
-        en_curso = zip_en_uso(conn)
-    finally:
-        conn.close()
+
+    def mirar() -> bool:
+        conn = db.conectar(hilos=True)
+        try:
+            return zip_en_uso(conn)
+        finally:
+            conn.close()
+
+    en_curso = await asyncio.to_thread(mirar)
     ruta = ruta_zip()
     if not en_curso or not ruta.is_file():
         return _error(404, "sin_actualizacion")

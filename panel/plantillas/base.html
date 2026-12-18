@@ -94,5 +94,22 @@
   <main id="contenido" tabindex="-1">
     {% block contenido %}{% endblock %}
   </main>
+  {% if aviso_popup %}
+  {#- Cristian, 18 dic: popup del freno o la parada de los mensajes privados, hasta que alguien pulse «Entendido». -#}
+  <dialog id="aviso-dm" aria-labelledby="t-aviso-dm">
+    <div class="dialogo">
+      <h2 id="t-aviso-dm">{{ 'Facebook frenó los mensajes privados' if aviso_popup.tipo == 'dm_frenado' else 'Mensajes privados parados' }}</h2>
+      <p>{{ aviso_popup.detalle }}</p>
+      <p class="tenue pequena">{{ 'Perfil' if aviso_popup.plataforma == 'facebook_perfil' else 'Página' }} · {{ aviso_popup.creado_en[:16].replace('T', ' ') }} (UTC).
+        {% if aviso_popup.tipo == 'dm_parado' %}Cuando esté arreglado, pulsa «Reanudar» en Inicio.{% else %}No hace falta hacer nada: acaba solo.{% endif %} También se mandó por correo.</p>
+      <form method="post" action="/aviso-visto" class="acciones">
+        <input type="hidden" name="id" value="{{ aviso_popup.id }}">
+        <input type="hidden" name="volver" value="{{ ruta_actual }}">
+        <button>{{ c.icono('check') if c is defined else '' }}<span>Entendido</span></button>
+      </form>
+    </div>
+  </dialog>
+  <script nonce="{{ request.state.csp_nonce }}">(function () { var d = document.getElementById('aviso-dm'); if (d && !d.open && d.showModal) d.showModal(); else if (d) d.setAttribute('open', ''); })();</script>
+  {% endif %}
 </body>
 </html>

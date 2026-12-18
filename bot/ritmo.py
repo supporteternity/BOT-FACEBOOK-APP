@@ -24,6 +24,10 @@ from bot.canal import PAGINA, Canal, clave
 ZONA = ZoneInfo(config.ZONA_HORARIA)
 # Mensajes privados que cuentan para el tope diario: los que salieron de verdad (no los simulados ni los fallidos).
 RESULTADOS_QUE_CUENTAN = ("ok",)
+# Cristian, 18 dic: esperas al azar, fijas en el código y iguales en perfil y Página (sin ajuste en el panel).
+ENTRE_COMENTARIOS = (30.0, 60.0)  # segundos al azar entre un comentario atendido y el siguiente
+ENTRE_PASOS = (5.0, 20.0)  # segundos al azar entre el primer paso (pública o DM) y el segundo
+ENTRE_PASOS_MAX = timedelta(seconds=ENTRE_PASOS[1])
 
 
 def iso(dt: datetime) -> str:

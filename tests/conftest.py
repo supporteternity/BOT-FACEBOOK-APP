@@ -120,3 +120,14 @@ def pytest_collection_modifyitems(config, items):
         if item.nodeid in pendientes:
             item.add_marker(pytest.mark.xfail(reason="Plan 2.0: comportamiento viejo (ver v2_pendientes_tarea7.txt); se adapta en la tarea 7-8",
                                               strict=False))
+
+
+@pytest.fixture(autouse=True)
+def _orden_fijo(monkeypatch):
+    """Cristian, 18 dic: el orden pública/DM se sortea y la espera entre los dos pasos es de 5-20 s al azar. Los tests
+    de antes prueban el flujo con «pública primero» y 5 s; aquí se fijan así. El azar de verdad lo prueba
+    `test_azar_y_frenos.py` (que pone sus propios valores)."""
+    from bot import procesar
+
+    monkeypatch.setattr(procesar, "PROB_DM_PRIMERO", 0.0)
+    monkeypatch.setattr(procesar, "ENTRE_PASOS", (5.0, 5.0))

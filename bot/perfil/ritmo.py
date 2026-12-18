@@ -3,8 +3,9 @@ solo añade el tecleo humano.
 
 - Plan 2.0 (D3): sin descanso de noche ni descansos largos. Si Facebook avisa «vas demasiado rápido», paran los
   frenos de 24 y 48 h (`freno.py`): son de Facebook, no un descanso.
-- Pausa entre comentarios: «Cada cuánto escribe» (`perfil_cada_dm`, CONTRATOS §14.1; 60 s de fábrica) ±15 s al azar
-  (Plan 2.0, D2: 45-75 s), nunca menos de 30 s. Entre la respuesta pública y su DM, 5 s (`procesar.ESPERA_ANTES_DEL_DM`). También durante el calentamiento (CONTRATOS §21): el calentamiento solo limita el tope diario
+- Pausa entre comentarios: 30-60 s al azar, fija en el código (Cristian, 18 dic: sin ajuste en el panel;
+  `bot.ritmo.ENTRE_COMENTARIOS`). Entre los dos pasos de un comentario, 5-20 s al azar (`bot.ritmo.ENTRE_PASOS`).
+  También durante el calentamiento (CONTRATOS §21): el calentamiento solo limita el tope diario
   (100 → 250 → elegido, `bot.ritmo.tope_dm`), no la pausa.
 - Tras un intento que no sacó nada (CONTRATOS §22): 30–60 s, sin gastar el turno.
 - Lo antiguo (CONTRATOS §38 y §42): la misma pausa entre antiguos; si entra un
@@ -22,11 +23,10 @@ import random
 import sqlite3
 from datetime import datetime, timedelta
 
-from bot import config
 from bot.perfil import trabajos
+from bot.ritmo import ENTRE_COMENTARIOS
 
-PAUSA_MINIMA = timedelta(seconds=30)
-AZAR_PAUSA = 15.0  # Plan 2.0 (D2): ±15 s alrededor de «Cada cuánto escribe» (antes ±50 %)
+PAUSA_MINIMA = timedelta(seconds=ENTRE_COMENTARIOS[0])
 PAUSA_SIN_SALIDA = (30.0, 60.0)  # tras un intento que no sacó nada (CONTRATOS §22)
 NOTIFICACIONES_CADA = (20, 30)  # Plan 2.0 (§4.1); antes (30, 60)
 NOTIFICACIONES_HORA = 3600 // NOTIFICACIONES_CADA[0]  # 180: una cada 20 s cabe entera
@@ -34,15 +34,10 @@ BANDEJA_HORA = 20
 BANDEJA_CADA = (3 * 60, 6 * 60)
 
 
-def pausa_media(conn: sqlite3.Connection, ahora: datetime) -> timedelta:
-    """La elegida en «Cada cuánto escribe», también durante el calentamiento (CONTRATOS §21)."""
-    return timedelta(seconds=float(config.leer(conn, "perfil_cada_dm")))
-
-
 def pausa(conn: sqlite3.Connection, ahora: datetime, rng: random.Random) -> timedelta:
-    """Pausa al azar tras atender un comentario: media ±15 s (Plan 2.0, D2), nunca menos de 30 s."""
-    media = pausa_media(conn, ahora).total_seconds()
-    return max(PAUSA_MINIMA, timedelta(seconds=media + rng.uniform(-AZAR_PAUSA, AZAR_PAUSA)))
+    """Pausa al azar tras atender un comentario: 30-60 s (Cristian, 18 dic). `conn` y `ahora` se quedan en la firma
+    para no tocar a quien llama."""
+    return timedelta(seconds=rng.uniform(*ENTRE_COMENTARIOS))
 
 
 def pausa_sin_salida(rng: random.Random) -> timedelta:

@@ -35,8 +35,8 @@ DEFAULTS: dict[str, Any] = {
     # Topes y pausas (CONTRATOS §5). Meta no publica un límite de DMs: el tope diario y la escalera de pausas
     # (reglas.PAUSAS_LIMITE) lo mitigan.
     "tope_diario_dm": 1000,  # máximo de mensajes privados al día
-    # Plan 2.0 (P6): sin modo desborde. P1: la Página va al mismo ritmo que el perfil (antes 0, en cuanto comentan).
-    "cada_dm": 60,  # segundos entre un comentario y el siguiente de la Página (CONTRATOS §14.1)
+    # Plan 2.0 (P6): sin modo desborde. La espera entre comentarios ya no es un ajuste: 30-60 s al azar fijos en el
+    # código, igual en perfil y Página (Cristian, 18 dic; `bot.ritmo.ENTRE_COMENTARIOS`).
     # «Que el bot no se frene» (CONTRATOS §12, 1 dic). Palabra(s) que la persona escribe por Messenger para recibir la
     # información (sin distinguir mayúsculas ni acentos); la primera va en los textos con {palabra}.
     "palabras_clave": ["Salvaje"],  # Plan 2.0 (§4.5): antes «ACADEMIA»; no se cambia donde ya hay otra
@@ -62,8 +62,14 @@ DEFAULTS: dict[str, Any] = {
     # Canal «perfil» (DISENO-PERFIL.md §2.5 y respuestas del dueño, 1 dic; CONTRATOS §8.5). Los ajustes de
     # `canal.CLAVES_DE_CANAL` llevan el prefijo `perfil_`; los demás (landing, utm, textos…) son compartidos.
     "perfil_cuenta_id": "",  # número de la cuenta del perfil (lo pone el VPS al ver la sesión)
+    # Cristian, 18 dic: freno solo de los DM (la respuesta pública sigue). Hasta cuándo por el límite de solicitudes
+    # de Facebook (24 h) y parada tras 3 DM fallidos seguidos (hasta «Reanudar»). Se guardan solos; no son botones.
+    "dm_frenado_hasta": "",
+    "dm_parado": False,
+    "perfil_dm_frenado_hasta": "",
+    "perfil_dm_parado": False,
+    "aviso_visto_id": 0,  # último aviso del popup que alguien cerró con «Entendido»
     "perfil_tope_diario_dm": 1000,  # Plan 2.0 (P2), antes 500. Botones de TOPES_DIA; calentamiento en `ritmo.tope_dm`
-    "perfil_cada_dm": 60,  # «Cada cuánto escribe» (CADAS; CONTRATOS §14.1). Plan 2.0 (D2): 60 ±15 s; antes 150
     "perfil_modo_prueba": True,
     "perfil_usuarios_prueba": [],  # números o alias de Facebook (con o sin «perfil:»)
     "perfil_orden_pausa": False,
@@ -242,12 +248,6 @@ RANGOS: dict[str, tuple[int, int]] = {
 TOPES_DIA: dict[str, tuple[tuple[int, ...], int]] = {
     "perfil_tope_diario_dm": ((100, 200, 300, 500, 750, 1000), 1000),  # Plan 2.0 (P2): 1000 marcado
     "tope_diario_dm": ((250, 500, 1000, 1300, 1500), 1000),
-}
-# «Velocidad de respuesta» completa (CONTRATOS §14.1, 11 dic). Cada cuánto escribe, en segundos:
-# clave → (opciones, recomendada, rojas). Las rojas piden «Entiendo el riesgo».
-CADAS: dict[str, tuple[tuple[int, ...], int, tuple[int, ...]]] = {
-    "perfil_cada_dm": ((450, 240, 150, 90, 60, 40), 60, (40,)),  # Plan 2.0 (D2): 60 ya no va en rojo
-    "cada_dm": ((0, 30, 60, 150, 240), 60, ()),  # Plan 2.0 (P1): 60 s también en la Página
 }
 # Ajustes que solo admiten unos valores (los botones del panel).
 OPCIONES: dict[str, tuple] = {

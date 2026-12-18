@@ -244,6 +244,11 @@ AVISOS_CHAT: dict[str, tuple[str, ...]] = {
     "contenido": ("incluye contenido que otras personas denunciaron", "contains content that others have reported",
                   "enlace bloqueado", "link is blocked", "infringe nuestras normas comunitarias"),
 }
+# Límite diario de solicitudes de mensaje (Cristian, 18 dic). La frase en inglés sale de la captura del cliente del
+# 18 dic («You've reached the message request limit»); las de español NO se han visto aún en el Facebook real.
+LIMITE_SOLICITUDES = ("message request limit", "limit to how many requests you can send",
+                      "límite de solicitudes de mensajes", "límite de solicitudes de mensaje",
+                      "límite de cuántas solicitudes puedes enviar")
 # Marcas de «no se envió» genéricas: si solo hay esto, el aviso es desconocido (se para, D67).
 NO_ENVIADO = ("no se envió", "no se pudo enviar", "not sent", "failed to send", "couldn't send")
 

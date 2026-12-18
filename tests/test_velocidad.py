@@ -1,5 +1,6 @@
-"""«Velocidad de respuesta» completa, como en el bot de TikTok (CONTRATOS §14.1, decisión del usuario 11 dic): cada
-cuánto escribe y máximo al día (Plan 2.0, P6: sin extra de desborde), en Inicio de los dos canales."""
+"""«Velocidad de respuesta» en Inicio de los dos canales (CONTRATOS §14). Cristian, 18 dic: la espera entre
+comentarios ya no se elige («Cada cuánto escribe» quitado): 30-60 s al azar en el código, igual en perfil y Página.
+Lo que se elige sigue siendo el máximo al día."""
 
 from datetime import timedelta
 
@@ -12,113 +13,76 @@ from test_procesar import base, correos, rng  # noqa: F401 — fixtures
 from bot import config, procesar
 from bot.ritmo import iso
 
-PERFIL_CADAS = (450, 240, 150, 90, 60, 40)
-PAGINA_CADAS = (0, 30, 60, 150, 240)
 
-
-def test_opciones_del_contrato():
-    assert config.CADAS["perfil_cada_dm"] == (PERFIL_CADAS, 60, (40,))  # Plan 2.0 (D2): 60 recomendado
-    assert config.CADAS["cada_dm"] == (PAGINA_CADAS, 60, ())  # Plan 2.0 (P1): 60 también en la Página
-    assert not hasattr(config, "EXTRAS")
-    assert config.DEFAULTS["perfil_cada_dm"] == 60 and config.DEFAULTS["cada_dm"] == 60  # P1: la Página, igual
+def test_sin_ajuste_cada_cuanto_escribe():
+    assert not hasattr(config, "CADAS") and not hasattr(config, "EXTRAS")
+    assert "perfil_cada_dm" not in config.DEFAULTS and "cada_dm" not in config.DEFAULTS
 
 
 # ---------------------------------------------------------------- panel
 
 
-def test_inicio_del_perfil_enseña_las_dos_columnas(dueno):  # noqa: F811
-    html = perfil(dueno).get("/").text
-    assert "Velocidad de respuesta" in html
-    assert "Cada cuánto escribe" in html and "Máximo de mensajes al día" in html and "Extra" not in html
-    for v in PERFIL_CADAS:
-        assert f'name="cada" value="{v}"' in html
-    assert 'name="extra"' not in html and 'name="cada" value="60" checked' in html
-
-
-def test_inicio_de_la_pagina_enseña_sus_columnas(dueno):  # noqa: F811
-    html = dueno.get("/").text
-    for v in PAGINA_CADAS:
-        assert f'name="cada" value="{v}"' in html
-    assert 'name="cada" value="60" checked' in html and 'name="extra"' not in html
+@pytest.mark.parametrize("vista", ["perfil", "pagina"])
+def test_inicio_enseña_la_espera_al_azar_y_solo_el_maximo(dueno, vista):  # noqa: F811
+    html = (perfil(dueno) if vista == "perfil" else dueno).get("/").text
+    assert "Velocidad de respuesta" in html and "30-60 s" in html and "Máximo de mensajes al día" in html
+    assert "Cada cuánto escribe" not in html and 'name="cada"' not in html and 'name="tope"' in html
 
 
 def test_el_equipo_no_ve_los_botones(equipo):  # noqa: F811
     html = equipo.get("/").text
-    assert "Velocidad de respuesta" in html and 'name="cada"' not in html
+    assert "Velocidad de respuesta" in html and 'name="tope"' not in html
 
 
-def test_guarda_cada_en_su_canal(dueno, conn):  # noqa: F811
-    r = dueno.post("/tope", data={"vista": "perfil", "tope": "500", "cada": "240"}, follow_redirects=False)
+def test_guarda_el_maximo_en_su_canal(dueno, conn):  # noqa: F811
+    r = dueno.post("/tope", data={"vista": "perfil", "tope": "500"}, follow_redirects=False)
     assert "tope=ok" in r.headers["location"]
-    assert config.leer(conn, "perfil_cada_dm") == 240 and config.leer(conn, "cada_dm") == 60
-    assert 'name="cada" value="240" checked' in perfil(dueno).get("/").text
+    assert config.leer(conn, "perfil_tope_diario_dm") == 500 and config.leer(conn, "tope_diario_dm") == 1000
 
 
-@pytest.mark.parametrize("datos, clave", [({"cada": "40"}, "perfil_cada_dm")])
-def test_rojo_sin_entiendo_el_riesgo_no_guarda_nada(dueno, conn, datos, clave):  # noqa: F811
-    antes = config.leer(conn, clave)
-    r = dueno.post("/tope", data={"vista": "perfil", "tope": "300", **datos}, follow_redirects=False)
-    assert "tope=riesgo" in r.headers["location"]
-    assert config.leer(conn, clave) == antes and config.leer(conn, "perfil_tope_diario_dm") == 1000
-    r = dueno.post("/tope", data={"vista": "perfil", "tope": "300", "entiendo_riesgo": "1", **datos},
-                   follow_redirects=False)
-    assert "tope=ok" in r.headers["location"] and config.leer(conn, clave) == int(next(iter(datos.values())))
+def test_un_cada_viejo_en_el_formulario_se_ignora(dueno, conn):  # noqa: F811
+    r = dueno.post("/tope", data={"vista": "perfil", "tope": "300", "cada": "40"}, follow_redirects=False)
+    assert "tope=ok" in r.headers["location"] and config.leer(conn, "perfil_tope_diario_dm") == 300
 
 
-@pytest.mark.parametrize("datos", [{"cada": "100"}, {"cada": "x"}])
-def test_valores_que_no_son_botones_no_guardan_nada(dueno, conn, datos):  # noqa: F811
-    r = dueno.post("/tope", data={"vista": "perfil", "tope": "300", "entiendo_riesgo": "1", **datos},
-                   follow_redirects=False)
-    assert "tope=no_vale" in r.headers["location"]
-    assert config.leer(conn, "perfil_tope_diario_dm") == 1000 and config.leer(conn, "perfil_cada_dm") == 60
+def test_rojo_sin_entiendo_el_riesgo_no_guarda_nada(dueno, conn):  # noqa: F811
+    r = dueno.post("/tope", data={"vista": "pagina", "tope": "1300"}, follow_redirects=False)
+    assert "tope=riesgo" in r.headers["location"] and config.leer(conn, "tope_diario_dm") == 1000
+    r = dueno.post("/tope", data={"vista": "pagina", "tope": "1300", "entiendo_riesgo": "1"}, follow_redirects=False)
+    assert "tope=ok" in r.headers["location"] and config.leer(conn, "tope_diario_dm") == 1300
 
 
-def test_sin_cada_no_se_toca(dueno, conn):  # noqa: F811
-    config.guardar(conn, "perfil_cada_dm", 90)
-    dueno.post("/tope", data={"vista": "perfil", "tope": "300"})
-    assert config.leer(conn, "perfil_cada_dm") == 90 and config.leer(conn, "perfil_tope_diario_dm") == 300
+@pytest.mark.parametrize("tope", ["100000", "x", ""])
+def test_valores_que_no_son_botones_no_guardan_nada(dueno, conn, tope):  # noqa: F811
+    r = dueno.post("/tope", data={"vista": "perfil", "tope": tope, "entiendo_riesgo": "1"}, follow_redirects=False)
+    assert "tope=no_vale" in r.headers["location"] and config.leer(conn, "perfil_tope_diario_dm") == 1000
 
 
-# ---------------------------------------------------------------- la Página respeta «cada cuánto»
+# ---------------------------------------------------------------- la Página espera 30-60 s entre comentarios
 
 
-def _dm_hace(conn, segundos):
+def _accion_hace(conn, tipo, segundos):
     with conn:
-        conn.execute("INSERT INTO acciones (tipo, resultado, hecho_en, plataforma) VALUES ('dm', 'ok', ?, 'facebook')",
-                     (iso(AHORA - timedelta(seconds=segundos)),))
+        conn.execute("INSERT INTO acciones (tipo, resultado, hecho_en, plataforma) VALUES (?, 'ok', ?, 'facebook')",
+                     (tipo, iso(AHORA - timedelta(seconds=segundos)),))
 
 
-def test_pagina_al_momento_por_defecto(base):  # noqa: F811
-    _dm_hace(base, 1)
-    meter_comentario(base, "c1", "Ana")
-    assert procesar.procesar_comentario(base, GraphFalso().graph(), "c1", AHORA, rng()) == "completado"
-
-
-def test_pagina_espera_su_turno_en_la_cola(base):  # noqa: F811
-    config.guardar(base, "cada_dm", 60)
-    _dm_hace(base, 20)
+@pytest.mark.parametrize("tipo", ["dm", "respuesta"])
+def test_pagina_espera_su_turno_en_la_cola(base, tipo):  # noqa: F811
+    _accion_hace(base, tipo, 20)  # el comentario anterior acabó hace 20 s (con su DM o con su pública)
     meter_comentario(base, "c1", "Ana")
     falso = GraphFalso()
     assert procesar.procesar_lote(base, falso.graph(), AHORA, rng()) == 0
-    assert not falso.de("dm")
     assert base.execute("SELECT estado FROM comentarios WHERE id = 'c1'").fetchone()[0] == "pendiente"
-    assert procesar.procesar_lote(base, falso.graph(), AHORA + timedelta(seconds=41), rng()) == 1
-    assert len(falso.de("dm")) == 1
+    # como mucho 60 s después de la acción anterior, ya le toca
+    procesar.procesar_lote(base, falso.graph(), AHORA + timedelta(seconds=41), rng())  # su DM queda esperando
+    assert base.execute("SELECT estado FROM comentarios WHERE id = 'c1'").fetchone()[0] == "publica_enviada"
 
 
-def test_pagina_dos_comentarios_seguidos_solo_sale_uno(base):  # noqa: F811
-    config.guardar(base, "cada_dm", 30)
+def test_pagina_dos_comentarios_seguidos_solo_empieza_uno(base):  # noqa: F811
     meter_comentario(base, "c1", "Ana")
     meter_comentario(base, "c2", "Beto")
     falso = GraphFalso()
     procesar.procesar_lote(base, falso.graph(), AHORA, rng())
-    assert len(falso.de("dm")) == 1
     estados = dict(base.execute("SELECT id, estado FROM comentarios").fetchall())
-    assert estados["c2"] == "pendiente"
-
-
-def test_cada_60_ya_no_pide_entiendo_el_riesgo(dueno, conn):  # noqa: F811
-    """Plan 2.0 (D2): 60 s es el ritmo de fábrica; solo 40 sigue en rojo."""
-    config.guardar(conn, "perfil_cada_dm", 150)
-    r = dueno.post("/tope", data={"vista": "perfil", "tope": "300", "cada": "60"}, follow_redirects=False)
-    assert "tope=ok" in r.headers["location"] and config.leer(conn, "perfil_cada_dm") == 60
+    assert estados == {"c1": "publica_enviada", "c2": "pendiente"}

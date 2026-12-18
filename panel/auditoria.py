@@ -35,6 +35,7 @@ ACCIONES: list[tuple[re.Pattern, str]] = [(re.compile(p), n) for p, n in (
     (r"^/salir$", "Salir del panel"),
     (r"^/pausar$", "Pausar el bot"),
     (r"^/reanudar$", "Reanudar el bot"),
+    (r"^/aviso-visto$", "Cerrar el aviso de mensajes privados"),
     (r"^/apagar$", "Apagar el bot"),
     (r"^/encender$", "Encender el bot"),
     (r"^/textos/nuevo$", "Añadir un texto"),

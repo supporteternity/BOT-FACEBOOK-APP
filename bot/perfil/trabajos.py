@@ -157,7 +157,8 @@ ERRORES = frozenset({"antes_de_enviar", "tras_enviar", "cerrado", "chat_sin_conf
 # `detalle` de un «cerrado» que salió DESPUÉS de pulsar Intro (CONTRATOS §29): a esa persona ya se le escribió.
 CERRADO_TRAS_PULSAR = "tras_pulsar"
 CLASES_PARADA = frozenset({"sesion_cerrada", "verificacion", "captcha", "demasiado_rapido", "restringido",
-                           "suspendida", "contenido", "desconocido"})
+                           "suspendida", "contenido", "desconocido",
+                           "limite_solicitudes"})  # 18 dic: solo frena los DM 24 h (procesar)
 MAX_DETALLE = 500
 
 

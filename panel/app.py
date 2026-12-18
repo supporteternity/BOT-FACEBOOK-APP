@@ -46,7 +46,7 @@ from bot.canal import PAGINA, PERFIL, Canal
 from bot.canal import clave as clave_canal
 from bot.freno import MODOS_PARADO, MODOS_PERSONA, Freno
 from bot.perfil import api as api_perfil
-from bot.ritmo import ZONA, _fecha, iso
+from bot.ritmo import ENTRE_COMENTARIOS, ZONA, _fecha, iso
 from panel import admin, auditoria, telemetria
 
 log = logging.getLogger("panel")
@@ -87,7 +87,8 @@ _reloj = monotonic
 DIAS_SESION = 30
 
 # Estados de `comentarios.estado` (CONTRATOS.md §2), en el orden en que se enseñan en el Registro.
-ESTADOS_COMENTARIO = ("pendiente", "publica_enviada", "reintentar", "completado", "saltado", "simulado", "fallido")
+ESTADOS_COMENTARIO = ("pendiente", "publica_enviada", "dm_enviado", "reintentar", "completado", "saltado", "simulado",
+                      "fallido")
 # Eventos con lo último que se sabe del token de la Página (Inicio y Conexión).
 EVENTOS_TOKEN = ("token_ok", "token_error", "meta_token")
 RE_VERIFY = re.compile(r"[A-Za-z0-9_-]{8,100}")
@@ -148,7 +149,7 @@ TEXTOS_NECESARIOS = ("dm", "respuesta")
 
 
 # Rol «equipo» (PLAN-PANEL-ADMIN A1): lo que puede abrir o pulsar. Todo lo demás es para Dueño y Soporte.
-RUTAS_EQUIPO = re.compile(r"^/$|^/(pausar|reanudar|salir|ver|leads|leads\.csv|registro|registro\.csv|publicaciones|textos)$"
+RUTAS_EQUIPO = re.compile(r"^/$|^/(pausar|reanudar|aviso-visto|salir|ver|leads|leads\.csv|registro|registro\.csv|publicaciones|textos)$"
                           r"|^/(leads|registro|publicaciones|textos)/")
 # Solo Dueño y Soporte (también se comprueba en cada ruta).
 RUTAS_ADMIN = re.compile(r"^/(usuarios|admin)(/|$)")
@@ -602,7 +603,12 @@ def crear_app() -> FastAPI:
             modo_bot = "sin_trabajar"  # §39
         if modo_bot == "activo" and canal is PERFIL and sin_completados(conn, ahora()):
             modo_bot = "sin_completados"  # §42
-        cabecera = {"modo_bot": modo_bot, "pausado_bot": config.leer(conn, clave_canal(canal, "orden_pausa")),
+        # Popup (Cristian, 18 dic): el último freno o parada de los DM, de cualquier canal, que nadie ha cerrado aún.
+        aviso_popup = conn.execute(
+            "SELECT id, tipo, detalle, creado_en, plataforma FROM eventos WHERE tipo IN ('dm_frenado', 'dm_parado') "
+            "AND id > ? ORDER BY id DESC LIMIT 1", (int(config.leer(conn, "aviso_visto_id") or 0),)).fetchone()
+        cabecera = {"aviso_popup": aviso_popup,
+                    "modo_bot": modo_bot, "pausado_bot": config.leer(conn, clave_canal(canal, "orden_pausa")),
                     "sin_senal_bot": sin_senal, "usuario": getattr(request.state, "usuario", None),
                     "canal": canal.nombre, "ruta_actual": request.url.path}
         return plantillas.TemplateResponse(
@@ -909,12 +915,12 @@ def crear_app() -> FastAPI:
 
         por_estado = {e: n for e, n in conn.execute(
             "SELECT estado, COUNT(*) FROM comentarios WHERE plataforma = ? AND estado IN ('pendiente', 'reintentar', "
-            "'publica_enviada') GROUP BY estado", (plat,))}
+            "'publica_enviada', 'dm_enviado') GROUP BY estado", (plat,))}
         aviso = conn.execute("SELECT recibido_en, campo, firma_ok FROM avisos_meta ORDER BY id DESC LIMIT 1").fetchone()
         datos = {
             "estado": estado, "nombre_modo": NOMBRES_MODO.get(estado["modo"], estado["modo"]),
             "pausado": cfg[clave_canal(canal, "orden_pausa")], "cola": cola, "mas_viejo": _hace(mas_viejo, momento),
-            "cola_estados": {e: por_estado.get(e, 0) for e in ("pendiente", "reintentar", "publica_enviada")},
+            "cola_estados": {e: por_estado.get(e, 0) for e in ("pendiente", "reintentar", "publica_enviada", "dm_enviado")},
             # El tope del bot es por las últimas 24 h (ritmo.cupo_dm): la barra usa la misma cuenta (ritmo.dm_24h).
             "dms_24h": ritmo.dm_24h(conn, momento, canal),
             "fallidos_hoy": contar("SELECT COUNT(*) FROM comentarios WHERE plataforma = ? AND estado = 'fallido' "
@@ -946,19 +952,12 @@ def crear_app() -> FastAPI:
         clave_tope = clave_canal(canal, "tope_diario_dm")
         opciones, recomendado = config.TOPES_DIA[clave_tope]
         datos.update(tope_elegido=cfg[clave_tope], topes_dia=opciones, tope_recomendado=recomendado)
-        clave_cada = clave_canal(canal, "cada_dm")
-        cadas, cada_recomendada, cadas_rojas = config.CADAS[clave_cada]
-        datos.update(cadas=cadas, cada_recomendada=cada_recomendada, cadas_rojas=cadas_rojas,
-                     cada_elegida=cfg[clave_cada],
-                     cada_etiquetas={v: _duracion_corta(v) if v else "En cuanto comentan" for v in cadas})
-        if cfg[clave_cada]:
-            datos.update(al_ritmo=int(24 * 3600 // cfg[clave_cada]))  # Plan 2.0 (D3): sin descanso
+        # Cristian, 18 dic: la espera entre comentarios ya no se elige: 30-60 s al azar, fija en el código.
+        datos.update(espera_azar="{:.0f}-{:.0f} s".format(*ENTRE_COMENTARIOS))
         if canal is PERFIL:
             from bot.perfil import computadora
-            from bot.perfil import ritmo as ritmo_perfil
 
-            datos.update(cada_media=_duracion_corta(ritmo_perfil.pausa_media(conn, momento).total_seconds()),
-                         horas_activas=24)
+            datos.update(horas_activas=24)
             datos.update(calentamiento=calentamiento(conn, momento),
                          tope_elegido=cfg["perfil_tope_diario_dm"],
                          estado_pc=computadora.etiqueta(conn, momento), pc=computadora.estado(conn, momento))
@@ -1142,50 +1141,51 @@ def crear_app() -> FastAPI:
         return _a_inicio(k)
 
     @app.post("/tope")
-    def cambiar_tope(request: Request, vista: str = Form(""), tope: str = Form(""), cada: str = Form(""),
+    def cambiar_tope(request: Request, vista: str = Form(""), tope: str = Form(""),
                      entiendo_riesgo: str = Form("")):
-        """«Velocidad de respuesta» desde Inicio, como en el bot de TikTok (CONTRATOS §14 y §14.1): máximo al día y
-        cada cuánto escribe (Plan 2.0, P6: sin extra de desborde). `cada` vacío = no se toca. Solo Dueño y Soporte (no está
-        en RUTAS_EQUIPO). Las opciones en rojo, solo con «Entiendo el riesgo» al pasar a ellas; si algo no vale o
-        falta la casilla, no se guarda nada."""
+        """«Velocidad de respuesta» desde Inicio (CONTRATOS §14): máximo al día. La espera entre comentarios ya no se
+        elige (Cristian, 18 dic: 30-60 s al azar en el código). Solo Dueño y Soporte (no está en RUTAS_EQUIPO). Las
+        opciones en rojo, solo con «Entiendo el riesgo» al pasar a ellas; si algo no vale o falta la casilla, no se
+        guarda nada."""
         k = canal_pedido(request, vista)
         clave_tope = clave_canal(k, "tope_diario_dm")
-        clave_cada = clave_canal(k, "cada_dm")
         opciones, recomendado = config.TOPES_DIA[clave_tope]
-        cadas, _, cadas_rojas = config.CADAS[clave_cada]
         volver = "/?tope={}#tope-dia"
-
-        def numero(texto: str, vacio: int | None = -1) -> int | None:
-            if not texto.strip():
-                return vacio
-            try:
-                return int(texto.strip())
-            except ValueError:
-                return -1
-
-        valor, v_cada = numero(tope), numero(cada, None)
-        if valor not in opciones or (v_cada is not None and v_cada not in cadas):
+        try:
+            valor = int(tope.strip())
+        except ValueError:
+            valor = -1
+        if valor not in opciones:
             return _a_inicio(k, volver.format("no_vale"))
         conn = db.conectar(hilos=True)
         try:
             antes = config.leer(conn, clave_tope)
-            cada_antes = config.leer(conn, clave_cada)
-            nuevo_rojo = ((valor > recomendado and valor != antes)
-                          or (v_cada is not None and v_cada in cadas_rojas and v_cada != cada_antes))
-            if nuevo_rojo and entiendo_riesgo != "1":
+            if valor > recomendado and valor != antes and entiendo_riesgo != "1":
                 return _a_inicio(k, volver.format("riesgo"))
             # El middleware apunta «antes → después» en Administración.
             if valor != antes:
                 config.guardar(conn, clave_tope, valor)
-            if v_cada is not None and v_cada != cada_antes:
-                config.guardar(conn, clave_cada, v_cada)
         finally:
             conn.close()
         return _a_inicio(k, volver.format("ok"))
 
+    @app.post("/aviso-visto")
+    def aviso_visto(request: Request, id: str = Form(""), volver: str = Form("/"), conn=Depends(conexion)):
+        """«Entendido» del popup de los DM: deja de salir hasta el siguiente aviso. El middleware lo apunta."""
+        if id.isdigit() and int(id) > int(config.leer(conn, "aviso_visto_id") or 0):
+            config.guardar(conn, "aviso_visto_id", int(id))
+        return RedirectResponse(volver if RE_VOLVER.fullmatch(volver or "") else "/", status_code=303)
+
     @app.post("/reanudar")
     def reanudar(request: Request, vista: str = Form(""), conn=Depends(conexion)):
         k = canal_pedido(request, vista)
+        if config.leer(conn, clave_canal(k, "dm_parado")):
+            # Cristian, 18 dic: «Reanudar» quita la parada de los DM tras 3 fallos. El freno por el límite de Facebook
+            # no se quita: acaba solo a su hora.
+            config.guardar(conn, clave_canal(k, "dm_parado"), False)
+            with conn:
+                conn.execute("INSERT INTO eventos (tipo, detalle, creado_en, plataforma) VALUES ('dm_reanudado', "
+                             "'mensajes privados reanudados desde el panel', ?, ?)", (iso(ahora()), k.plataforma))
         if k is PERFIL:
             from bot.perfil import freno as freno_perfil
 
@@ -2068,7 +2068,7 @@ def crear_app() -> FastAPI:
             "SELECT p.*, COUNT(c.id) AS comentarios, "
             "COALESCE(SUM(c.estado = 'completado'), 0) AS completados, "
             "COALESCE(SUM(c.estado = 'fallido'), 0) AS fallidos, "
-            "COALESCE(SUM(c.estado IN ('pendiente', 'reintentar', 'publica_enviada')), 0) AS en_cola "
+            "COALESCE(SUM(c.estado IN ('pendiente', 'reintentar', 'publica_enviada', 'dm_enviado')), 0) AS en_cola "
             "FROM publicaciones p LEFT JOIN comentarios c ON c.post_id = p.id WHERE p.plataforma = ? "
             "GROUP BY p.id ORDER BY p.primera_vez DESC, p.id DESC LIMIT 500", (canal.plataforma,)
         ).fetchall()

@@ -66,7 +66,7 @@ def ciclo(conn, canal, ahora=AHORA):
     (el DM del comentario)."""
     hecho = atender(conn, canal, ahora)
     if hecho:
-        procesar.procesar_lote(conn, canal, ahora + procesar.ESPERA_ANTES_DEL_DM, random.Random(1), maximo=1,
+        procesar.procesar_lote(conn, canal, ahora + timedelta(seconds=5), random.Random(1), maximo=1,
                                canal=PERFIL)
     return hecho
 

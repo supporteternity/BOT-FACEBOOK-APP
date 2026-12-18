@@ -66,7 +66,7 @@ def test_caso_normal_un_dm_apuntado_sin_integrity_error(base, canal):
     """Antiguo sin otro DM de la persona: pública → 5 s → DM, una sola fila con `dm_en`."""
     cid = antiguo(base, 1, "ventas", persona="42")
     assert atender(base, canal) is True
-    lote(base, canal, AHORA + procesar.ESPERA_ANTES_DEL_DM)
+    lote(base, canal, AHORA + timedelta(seconds=5))
     c = fila(base, cid)
     assert (c["estado"], c["motivo"]) == ("completado", None) and c["dm_en"]
     assert [r[0] for r in con_dm(base, "perfil:42")] == [cid]
@@ -91,7 +91,7 @@ def test_dm_apuntado_por_otro_mientras_espera_los_5_s(base, canal):
     assert atender(base, canal) is True
     assert fila(base, cid)["estado"] == procesar.PUBLICA_ENVIADA
     otro = ya_con_dm(base, 2, "perfil:42")
-    lote(base, canal, AHORA + procesar.ESPERA_ANTES_DEL_DM)
+    lote(base, canal, AHORA + timedelta(seconds=5))
     c = fila(base, cid)
     assert (c["estado"], c["motivo"], c["dm_en"]) == ("completado", "ya_atendido", None)
     assert canal.de("enviar_dm_comentario") == []
@@ -106,7 +106,7 @@ def test_alias_que_resulta_ser_la_persona_que_ya_tenia_dm(base, canal, caplog):
     cid = antiguo(base, 1, "ventas", persona="u:ana")
     canal.poner("enviar_dm_comentario", {"recipient_id": "perfil:42", "message_id": "m-1"})
     assert atender(base, canal) is True
-    lote(base, canal, AHORA + procesar.ESPERA_ANTES_DEL_DM)
+    lote(base, canal, AHORA + timedelta(seconds=5))
     c = fila(base, cid)
     assert (c["estado"], c["motivo"], c["dm_en"]) == ("completado", "ya_atendido", None)
     assert [r[0] for r in con_dm(base, "perfil:42")] == [otro]

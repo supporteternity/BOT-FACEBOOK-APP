@@ -39,6 +39,7 @@ from bot.agente.pantallas.comun import (
 from bot.agente.selectores import (
     AVISOS_CHAT,
     CHAT_CERRADO,
+    LIMITE_SOLICITUDES,
     MARCAS_PROPIO,
     NO_ENVIADO,
     RE_BOTON_ACEPTAR,
@@ -180,6 +181,19 @@ def _texto_principal(ctx: Contexto) -> str:
         return normalizar(ctx.loc(sel("chat_principal")).first.inner_text(timeout=1_000)).casefold()
     except Exception:  # noqa: BLE001
         return ""
+
+
+def _limite_solicitudes(ctx: Contexto, texto_principal: str) -> bool:
+    """¿Facebook enseña el aviso de límite de solicitudes de mensaje? En la captura del 18 dic sale en la ventanita
+    (`[role="dialog"]`, fuera de `[role="main"]`), así que se mira en las dos."""
+    textos = [texto_principal]
+    try:
+        ventanitas = ctx.pagina.locator('[role="dialog"]')
+        if ventanitas.count():
+            textos.append(normalizar(ventanitas.last.inner_text(timeout=1_000)).casefold())
+    except Exception:  # noqa: BLE001
+        pass
+    return any(f in t.replace("’", "'") for t in textos for f in LIMITE_SOLICITUDES)
 
 
 def _boton_aceptar(ctx: Contexto):
@@ -428,9 +442,14 @@ def _editor_dm(ctx: Contexto, numero: str):
             if editor.count() and editor.last.is_visible():
                 ctx.revisar()
                 return editor.last
-        if any(f in _texto_principal(ctx) for f in CHAT_CERRADO):
+        texto = _texto_principal(ctx)
+        if any(f in texto for f in CHAT_CERRADO):
             ctx.revisar()
             return None
+        if _limite_solicitudes(ctx, texto):
+            # 18 dic: Facebook no deja más solicitudes de mensaje hoy. Antes no se reconocía y se esperaba hasta el
+            # tiempo límite, DM tras DM. No se escribió nada: el VPS frena solo los DM 24 h.
+            raise AvisoFacebook("limite_solicitudes", f"límite de solicitudes de mensaje al escribir a {numero}")
         boton = _boton_aceptar(ctx)
         if not aceptada and boton.count() and boton.first.is_visible():
             boton.first.click()

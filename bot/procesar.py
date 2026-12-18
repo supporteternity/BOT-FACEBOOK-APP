@@ -8,11 +8,15 @@ Máquina de estados de `comentarios.estado` (Plan 2.0, data-model.md §2; perfil
     pendiente ──reglas──> saltado (propio, ya_atendido, respuesta_a_comentario,
         │                          publicacion_inactiva, caducado, no_existe)
         ├──modo de prueba──> simulado (en `motivo`, lo que habría enviado)
-        └──respuesta pública (ok, o falla 2 veces: motivo publica_fallida)──> publica_enviada ──5 s──> DM
+        ├──al azar, la mitad (Cristian, 18 dic): respuesta pública (ok, o falla 2 veces: publica_fallida)
+        │      ──> publica_enviada ──5-20 s──> DM
+        └──la otra mitad: DM primero ──> dm_enviado ──5-20 s──> respuesta pública ──> completado (o fallido si
+               el DM falló). Si el DM falla, la pública sale igual. Reintento del DM: `pendiente/dm_primero`.
     publica_enviada / reintentar ──DM ok──> completado
         ├──no acepta mensajes──> completado (motivo no_acepta_dm)
         ├──DM en el aire──> completado (motivo dm_incierto: nunca se repite)
         └──DM falla──> reintentar (1 vez a los 5 min) ──otra vez──> fallido (motivo dm_fallido)
+    Entre un comentario y el siguiente, 30-60 s al azar (`bot.ritmo.ENTRE_COMENTARIOS`).
 
 Reglas de seguridad:
 - **Antes de cada llamada** se apunta el intento y una marca (`publica_incierta`, `dm_incierto`) y se hace commit:
@@ -58,7 +62,7 @@ from bot.canal import (
 from bot.canal import clave as clave_canal
 from bot.freno import Alerta, Freno
 from bot.graph import ErrorRed, Graph, GraphError
-from bot.ritmo import _fecha, iso
+from bot.ritmo import ENTRE_COMENTARIOS, ENTRE_PASOS, ENTRE_PASOS_MAX, _fecha, iso
 
 log = logging.getLogger("bot.procesar")
 
@@ -68,18 +72,104 @@ CADUCIDAD = timedelta(days=7)  # Meta solo deja responder en privado a un coment
 VENTANA_MENSAJES = timedelta(hours=24)  # Messenger: se puede contestar dentro de las 24 h del mensaje
 ESPERA_SIN_TEXTOS = timedelta(minutes=15)
 AVISO_FALTA_TEXTO = timedelta(hours=24)  # CONTRATOS §17, punto 3
-EN_COLA = ("pendiente", "reintentar", "publica_enviada")  # Plan 2.0 (data-model.md §2)
+EN_COLA = ("pendiente", "reintentar", "publica_enviada", "dm_enviado")  # Plan 2.0 + orden al azar (18 dic)
 FINALES = ("completado", "saltado", "simulado", "fallido")
 DM_INCIERTO = "dm_incierto"
 CODIGO_DM_SIN_CONFIRMAR = "perfil/dm_sin_confirmar"  # §41: el DM pudo salir y no se confirmó en el chat
 PUBLICA_INCIERTA = "publica_incierta"  # la respuesta pública quedó en el aire: antes de repetirla se comprueba
-# Plan 2.0 (data-model.md §2): pública → 5 s → DM en los dos canales.
+# Plan 2.0 (data-model.md §2) y orden al azar (18 dic): pública ↔ DM con 5-20 s entre medias, en los dos canales.
 PUBLICA_ENVIADA = "publica_enviada"  # estado: la respuesta pública ya se hizo (o falló); falta el DM
 PUBLICA_FALLIDA = "publica_fallida"
 DM_FALLIDO = "dm_fallido"
 NO_EXISTE = "no_existe"
 NO_ACEPTA_DM = "no_acepta_dm"
-ESPERA_ANTES_DEL_DM = timedelta(seconds=5)  # D2
+DM_ENVIADO = "dm_enviado"  # estado (orden al azar, 18 dic): el DM ya se intentó primero; falta la respuesta pública
+DM_PRIMERO = "dm_primero"  # motivo: este comentario va con el DM primero (su reintento no vuelve a sortear el orden)
+SEGUNDOS = (PUBLICA_ENVIADA, DM_ENVIADO)  # estados con el segundo paso pendiente
+PROB_DM_PRIMERO = 0.5  # Cristian, 18 dic: el orden se sortea en cada comentario
+# Azar propio para el orden y las esperas: no gasta el `rng` de los textos (así los tests que eligen texto no cambian).
+_AZAR = random.Random()
+
+
+LIMITE_SOLICITUDES = "limite_solicitudes"  # clase de parada del agente (aviso de Facebook en el chat)
+FRENO_LIMITE = timedelta(hours=24)  # lo que dice Facebook: «in 24 hours»
+FALLOS_DM_SEGUIDOS = 3  # Cristian, 18 dic: tras 3 DM fallidos seguidos, los DM se paran hasta «Reanudar»
+REVISAR_PARADO = timedelta(hours=1)  # con los DM parados, cada comentario vuelve a mirar cada hora
+# Resultados de un DM que no son «fallo del bot»: salió, se simuló o la persona no puede recibir mensajes.
+NO_CUENTAN_COMO_FALLO = ("ok", "simulado", "cerrado", "no_respondible", "destinatario_restringido", NO_ACEPTA_DM)
+
+
+def dms_frenados(conn: sqlite3.Connection, ahora: datetime, canal: Canal) -> datetime | None:
+    """Si los DM de este canal están frenados, hasta cuándo esperar (la respuesta pública sigue). Por el límite de
+    solicitudes: hasta su hora. Por 3 fallos seguidos: no acaba solo; se vuelve a mirar cada hora hasta «Reanudar»."""
+    if _leer(conn, "dm_parado", canal):
+        return ahora + REVISAR_PARADO
+    hasta = _leer(conn, "dm_frenado_hasta", canal)
+    if hasta and _fecha(hasta) > ahora:
+        return _fecha(hasta)
+    return None
+
+
+def _frenar_dms(conn: sqlite3.Connection, c: sqlite3.Row, e: ParadaCanal, texto_id: int, ahora: datetime,
+                duracion: int, canal: Canal, primero: bool) -> str:
+    """Facebook dice que se acabaron las solicitudes de mensaje por hoy (18 dic). No se escribió nada: el DM vuelve a
+    esperar en la cola (Cristian: «espera en la cola») sin gastar el intento, los DM se frenan 24 h y se avisa con
+    popup y correo. Con el DM primero, el comentario vuelve a `pendiente` y va antes la respuesta pública."""
+    hasta = ahora + FRENO_LIMITE
+    cid = c["id"]
+    with db.junto(conn, inmediata=True):
+        _accion(conn, "dm", c, texto_id, LIMITE_SOLICITUDES, ahora, duracion)
+        cambios = {"estado": "pendiente", "motivo": None, "listo_desde": None} if primero else {
+            "motivo": None, "listo_desde": iso(hasta)}
+        _cambiar(conn, cid, ahora, **cambios, intentos=max(c["intentos"], 0), dm_texto_id=None,
+                 codigo_error=_codigo(e), ultimo_error=_detalle(e))
+        _evento(conn, "dm_frenado", f"Facebook no deja mandar más solicitudes de mensaje hoy: los mensajes privados "
+                                    f"esperan en la cola hasta {iso(hasta)}. La respuesta pública sigue.", ahora, canal)
+    config.guardar(conn, clave_canal(canal, "dm_frenado_hasta"), iso(hasta))  # hace su propio commit
+    log.error("Límite de solicitudes de mensaje de Facebook: DM frenados hasta %s", iso(hasta))
+    _alertar(conn, Alerta("frenado", redaccion.asunto(redaccion.SOLO_AVISO,
+                                                     "Facebook frenó los mensajes privados 24 horas"),
+                          "Facebook enseña el aviso «límite de solicitudes de mensaje»: no deja escribir por privado "
+                          "a más personas nuevas durante 24 horas.\n\nEl bot sigue respondiendo en público a cada "
+                          "comentario. Los mensajes privados esperan en la cola, en orden, y salen solos cuando acabe "
+                          "el freno.\n\nNo hace falta hacer nada."), ahora, canal)
+    return _estado(conn, cid)
+
+
+def _revisar_fallos_dm(conn: sqlite3.Connection, ahora: datetime, canal: Canal) -> None:
+    """3 DM seguidos que no salieron por un fallo del bot o de Facebook (no porque la persona no pueda recibir) →
+    los DM se paran hasta que alguien pulse «Reanudar» (Cristian, 18 dic). Popup y correo. Se cuenta desde la última
+    vez que se paró o se reanudó."""
+    if _leer(conn, "dm_parado", canal):
+        return
+    desde = conn.execute("SELECT MAX(creado_en) FROM eventos WHERE tipo IN ('dm_parado', 'dm_reanudado') "
+                         "AND plataforma = ?", (canal.plataforma,)).fetchone()[0] or ""
+    ultimos = [f[0] for f in conn.execute(
+        "SELECT resultado FROM acciones WHERE plataforma = ? AND tipo = 'dm' AND resultado != 'simulado' "
+        "AND hecho_en > ? ORDER BY id DESC LIMIT ?", (canal.plataforma, desde, FALLOS_DM_SEGUIDOS))]
+    if len(ultimos) < FALLOS_DM_SEGUIDOS or any(r in NO_CUENTAN_COMO_FALLO for r in ultimos):
+        return
+    config.guardar(conn, clave_canal(canal, "dm_parado"), True)  # hace su propio commit
+    with db.junto(conn, inmediata=True):
+        _evento(conn, "dm_parado", f"{FALLOS_DM_SEGUIDOS} mensajes privados seguidos fallaron: los mensajes privados "
+                                   "se paran hasta pulsar «Reanudar». La respuesta pública sigue.", ahora, canal)
+    log.error("%s DM fallidos seguidos: DM parados hasta «Reanudar»", FALLOS_DM_SEGUIDOS)
+    _alertar(conn, Alerta("frenado", redaccion.asunto(redaccion.SOLO_AVISO,
+                                                     "Mensajes privados parados: 3 fallos seguidos"),
+                          f"Los últimos {FALLOS_DM_SEGUIDOS} mensajes privados no salieron y el bot no sabe por qué. "
+                          "Para no castigar la cuenta, los mensajes privados se paran. El bot sigue respondiendo en "
+                          "público y los mensajes privados esperan en la cola.\n\nQué hacer: abre la ventana de "
+                          "Chrome del bot y mira si Facebook enseña algún aviso. Cuando esté bien, pulsa «Reanudar» "
+                          "en el panel. Si no sabes qué pasa, reenvía este correo a soporte."), ahora, canal)
+
+
+def _luego(ahora: datetime) -> str:
+    """Cuándo va el segundo paso: 5-20 s al azar (Cristian, 18 dic)."""
+    return iso(ahora + timedelta(seconds=_AZAR.uniform(*ENTRE_PASOS)))
+
+
+def _dm_primero() -> bool:
+    return _AZAR.random() < PROB_DM_PRIMERO
 INTENTOS_PUBLICA = 2  # la pública falla dos veces → el DM sale igual
 INTENTOS_DM_V2 = 2  # el DM: 1 intento + 1 reintento a los 5 min
 REINTENTO_DM_V2 = timedelta(minutes=5)
@@ -652,7 +742,7 @@ def procesar_comentario(conn: sqlite3.Connection, graph: Graph, comment_id: str,
 def _procesar(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime,
               rng: random.Random, canal: Canal = PAGINA) -> tuple[str, str | None]:
     """Plan 2.0 (D2, P1): reglas de salto → modo prueba → cupo del día → turno de ritmo → respuesta pública → a los
-    5 s el DM. (estado, por qué parar el lote o None). Motivos para parar: `modo`, `sin_cupo`, `textos`, `ritmo`,
+    5-20 s el DM, o al revés al azar. (estado, por qué parar el lote o None). Motivos para parar: `modo`, `sin_cupo`, `textos`, `ritmo`,
     `espera`."""
     c = _fila(conn, cid)
     if c is None:
@@ -664,22 +754,36 @@ def _procesar(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime,
     if c["estado"] in FINALES or c["estado"] not in EN_COLA:
         return c["estado"], "espera"
     if c["listo_desde"] and _fecha(c["listo_desde"]) > ahora:
-        return c["estado"], "ritmo" if c["estado"] == PUBLICA_ENVIADA else "espera"
+        return c["estado"], "ritmo" if c["estado"] in SEGUNDOS else "espera"
     if not puede_trabajar(conn, canal) or circuito_abierto(conn, ahora, canal):
         return c["estado"], "modo"
     cfg = _cfg(conn, canal)
     prueba = cfg["modo_prueba"] and not es_usuario_prueba(c["user_id"], c["nombre"], cfg)
+    if c["estado"] == DM_ENVIADO:  # el DM fue primero: solo falta la respuesta pública
+        if (c["publica_texto_id"] is not None and c["publica_en"] is None) or c["motivo"] == PUBLICA_INCIERTA:
+            # La pública se encargó y no se supo el resultado: nunca se repite (I2). `publica_incierta` en
+            # `dm_enviado` solo puede venir del flujo viejo (DM → pública); por si acaso, tampoco se repite.
+            return _cerrar_tras_dm(conn, cid, ahora), None
+        if prueba:  # el modo de prueba se activó después del DM: no se publica nada a quien no es de prueba
+            return _cerrar_tras_dm(conn, cid, ahora), None
+        return _publica_v2(conn, graph, c, ahora, rng, canal, tras_dm=True)
+    if c["estado"] == "pendiente" and c["motivo"] == DM_INCIERTO:
+        # El DM primero quedó en el aire (el proceso cayó): cuenta como enviado y falta la pública.
+        return _dm_completado(conn, c, c["dm_texto_id"], ahora, 0, DM_INCIERTO, canal, primero=True), "ritmo"
     if c["estado"] != "pendiente":  # publica_enviada o reintentar: solo falta el DM
         if prueba:
             # El modo de prueba se activó después de la pública: no se manda el DM a quien no es de prueba.
             _cambiar(conn, cid, ahora, estado="simulado", listo_desde=None,
                      motivo="modo de prueba: no se mandó el mensaje privado (la respuesta pública sí salió)")
             return "simulado", None
+        if (hasta := dms_frenados(conn, ahora, canal)) is not None:
+            _cambiar(conn, cid, ahora, listo_desde=iso(hasta))  # el DM espera en la cola; no corta a los demás
+            return c["estado"], None
         return _dm_v2(conn, graph, c, ahora, rng, cfg, canal)
 
     if c["motivo"] == PUBLICA_INCIERTA:
         # La pública se encargó y no se supo el resultado (p. ej. el proceso se cayó): nunca se repite (I2).
-        _cambiar(conn, cid, ahora, estado=PUBLICA_ENVIADA, intentos=0, listo_desde=iso(ahora + ESPERA_ANTES_DEL_DM))
+        _cambiar(conn, cid, ahora, estado=PUBLICA_ENVIADA, intentos=0, listo_desde=_luego(ahora))
         return PUBLICA_ENVIADA, "ritmo"
 
     motivo = _motivo_salto(conn, c, graph.page_id, cfg, ahora)
@@ -698,6 +802,13 @@ def _procesar(conn: sqlite3.Connection, graph: Graph, cid: str, ahora: datetime,
         return c["estado"], "ritmo"  # «Cada cuánto escribe» (CONTRATOS §14.1)
     if not _dm_preparable(conn, c, ahora, rng, canal):
         return c["estado"], "textos"  # sin DM posible no se publica nada: la pública promete el mensaje
+    # Orden al azar (Cristian, 18 dic). Si la persona ya tiene su DM en esta publicación, solo hay pública.
+    frenados = dms_frenados(conn, ahora, canal) is not None  # con los DM frenados, la pública primero
+    dm_primero = not frenados and (c["motivo"] == DM_PRIMERO or (
+        not reglas.ya_atendido(conn, c["user_id"], c["post_id"], sin=cid) and _dm_primero()))
+    if dm_primero:
+        estado, parar = _dm_v2(conn, graph, c, ahora, rng, cfg, canal, primero=True)
+        return estado, "ritmo" if estado == DM_ENVIADO else parar  # la pública espera sus 5-20 s
     return _publica_v2(conn, graph, c, ahora, rng, canal)
 
 
@@ -733,21 +844,43 @@ def _publica_hecha(conn: sqlite3.Connection, cid: str, ahora: datetime, **campos
 
 
 def _publica_v2(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: datetime, rng: random.Random,
-                canal: Canal) -> tuple[str, str | None]:
+                canal: Canal, tras_dm: bool = False) -> tuple[str, str | None]:
     """Plan 2.0 (§4.2): la respuesta pública, antes del DM. Se reclama con `publica_incierta` (commit) antes de
     encargarla. Ok → `publica_enviada`. Comentario que ya no existe → `saltado/no_existe` (sin DM, §4.3.0). Falla dos
     veces → `publica_enviada/publica_fallida` (el DM sale igual). En el aire → `publica_enviada/publica_incierta`
-    (nunca se repite, I2). Después espera 5 s antes del DM (D2)."""
+    (nunca se repite, I2). Después espera 5-20 s antes del DM.
+    `tras_dm` (orden al azar, 18 dic): el DM ya fue primero; la pública es el último paso y el comentario se cierra
+    (`_cerrar_tras_dm`) pase lo que pase, sin volver a tocar el DM. Su «en el aire» es `publica_texto_id` sin
+    `publica_en`, para no pisar el motivo del DM."""
     cid = c["id"]
+    seguir = None if tras_dm else "ritmo"
+
+    def hecha(**campos) -> None:  # la pública salió, pudo salir o falló del todo
+        if tras_dm:
+            _cerrar_tras_dm(conn, cid, ahora, **{k: v for k, v in campos.items()
+                                               if k in ("publica_en", "publica_texto_id", "codigo_error",
+                                                        "ultimo_error")})
+        else:
+            _publica_hecha(conn, cid, ahora, **campos)
+
+    def a_la_cola(**campos) -> None:  # seguro que no se escribió nada: vuelve a esperar su turno
+        if tras_dm:
+            campos.pop("motivo", None)
+            campos.pop("intentos", None)
+            campos["publica_texto_id"] = None
+        _cambiar(conn, cid, ahora, **campos)
+
     try:
         texto_id, texto = textos.preparar(conn, "respuesta", c["nombre"], c["post_id"], rng)
     except (textos.SinTextos, textos.SinLanding) as e:
         _evento(conn, "error", f"{cid}: no se puede preparar la respuesta pública: {e}", ahora, canal)
         _cambiar(conn, cid, ahora, listo_desde=iso(ahora + ESPERA_SIN_TEXTOS))
         return c["estado"], "textos"
-    if not _reclamar(conn, c, ahora, motivo=PUBLICA_INCIERTA):  # en el aire (commit)
+    reclamado = (_reclamar(conn, c, ahora, sumar=False, publica_texto_id=texto_id) if tras_dm
+                 else _reclamar(conn, c, ahora, motivo=PUBLICA_INCIERTA))  # en el aire (commit)
+    if not reclamado:
         return _estado(conn, cid), None
-    luego = iso(ahora + ESPERA_ANTES_DEL_DM)
+    luego = _luego(ahora)
     ultimo: Exception | None = None
     for _intento in range(INTENTOS_PUBLICA):
         inicio = _ahora_mono()
@@ -756,46 +889,52 @@ def _publica_v2(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: d
         except ParadaCanal as e:
             _accion(conn, "respuesta", c, texto_id, _clase(e), ahora, _ms(inicio))
             if e.sin_enviar:  # seguro que no se escribió nada: vuelve a la cola tal cual
-                _cambiar(conn, cid, ahora, motivo=None, intentos=max(c["intentos"], 0),
+                a_la_cola(motivo=None, intentos=max(c["intentos"], 0),
                          codigo_error=e.codigo, ultimo_error=_detalle(e))
             else:
-                _publica_hecha(conn, cid, ahora, intentos=0, listo_desde=luego,
+                hecha(intentos=0, listo_desde=luego,
                                codigo_error=e.codigo, ultimo_error=_detalle(e))
             raise
         except GraphError as e:
             _accion(conn, "respuesta", c, texto_id, _clase(e), ahora, _ms(inicio))
+            if e.code == 100 and e.subcode == 33 and tras_dm:  # el DM ya salió: se cierra sin pública
+                hecha(codigo_error=e.codigo, ultimo_error=e.detalle[:500])
+                return _estado(conn, cid), None
             if e.code == 100 and e.subcode == 33:  # ¿borrado o permisos? la misma guarda que el DM
                 return _cien_treinta_y_tres(conn, graph, cid, e, ahora, "publica", None, "respuesta pública",
                                             canal), None
             if e.token_invalido or e.permisos:  # el bot entero se para; el comentario vuelve a la cola
-                _cambiar(conn, cid, ahora, motivo=None, intentos=max(c["intentos"], 0), codigo_error=e.codigo,
+                a_la_cola(motivo=None, intentos=max(c["intentos"], 0), codigo_error=e.codigo,
                          ultimo_error=e.detalle[:500])
                 _parar_por_meta(conn, e, ahora, f"respuesta pública al comentario {cid}", canal)
                 return _estado(conn, cid), "modo"
             if e.limite:
                 hasta = _parar_por_limite(conn, e, ahora, f"comentario {cid}", canal)
-                _cambiar(conn, cid, ahora, motivo=None, intentos=max(c["intentos"], 0), listo_desde=iso(hasta),
+                a_la_cola(motivo=None, intentos=max(c["intentos"], 0), listo_desde=iso(hasta),
                          codigo_error=e.codigo, ultimo_error=e.detalle[:500])
                 return _estado(conn, cid), "modo"
             log.warning("Respuesta pública al comentario %s falló: %s", cid, _detalle(e))
             if e.temporal:  # 5xx o error desconocido de Meta: pudo publicarse. Nunca se repite (I2); se pasa al DM
-                _publica_hecha(conn, cid, ahora, intentos=0, listo_desde=luego,
+                hecha(intentos=0, listo_desde=luego,
                                codigo_error=e.codigo, ultimo_error=e.detalle[:500])
-                return _estado(conn, cid), "ritmo"
+                return _estado(conn, cid), seguir
             ultimo = e
             continue
         except ErrorRed as e:
             _accion(conn, "respuesta", c, texto_id, _clase(e), ahora, _ms(inicio))
             log.warning("Respuesta pública al comentario %s falló: %s", cid, _detalle(e))
             if no_empezado(e):  # la computadora no tocó Facebook: vuelve a la cola sin gastar nada (CONTRATOS §15.2)
-                _cambiar(conn, cid, ahora, motivo=None, intentos=max(c["intentos"], 0),
+                a_la_cola(motivo=None, intentos=max(c["intentos"], 0),
                          listo_desde=iso(ahora + REINTENTO_DM_V2 / 5), codigo_error=_codigo(e),
                          ultimo_error=_detalle(e))
                 return _estado(conn, cid), None
             if e.quiza_enviado:  # pudo publicarse: nunca se repite; se pasa al DM
-                _publica_hecha(conn, cid, ahora, intentos=0, listo_desde=luego,
+                hecha(intentos=0, listo_desde=luego,
                                codigo_error=_codigo(e), ultimo_error=_detalle(e))
-                return _estado(conn, cid), "ritmo"
+                return _estado(conn, cid), seguir
+            if getattr(e, "otra_publicacion", False) and tras_dm:  # nada escrito y el DM ya salió: se cierra
+                hecha(codigo_error=_codigo(e), ultimo_error=_detalle(e))
+                return _estado(conn, cid), None
             if getattr(e, "otra_publicacion", False):
                 return _otra_publicacion(conn, c, e, ahora), None
             ultimo = e
@@ -805,26 +944,43 @@ def _publica_v2(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: d
         except Exception as e:  # cualquier otra cosa: no se sabe si salió → como en el aire
             _accion(conn, "respuesta", c, texto_id, _clase(e), ahora, _ms(inicio))
             log.exception("Respuesta pública al comentario %s: fallo inesperado", cid)
-            _publica_hecha(conn, cid, ahora, intentos=0, listo_desde=luego,
+            hecha(intentos=0, listo_desde=luego,
                            codigo_error=_codigo(e), ultimo_error=_detalle(e))
-            return _estado(conn, cid), "ritmo"
+            return _estado(conn, cid), seguir
         duracion = _ms(inicio)
+        if r.get("existe") is False and tras_dm:  # el DM ya salió: se cierra sin pública
+            _accion(conn, "respuesta", c, texto_id, NO_EXISTE, ahora, duracion)
+            hecha(codigo_error=NO_EXISTE, ultimo_error="el comentario ya no existe")
+            return _estado(conn, cid), None
         if r.get("existe") is False:
             _accion(conn, "respuesta", c, texto_id, NO_EXISTE, ahora, duracion)
             log.info("Comentario %s: ya no existe; sin respuesta pública ni DM", cid)
             return _caducar(conn, c, ahora, NO_EXISTE), None
         with db.junto(conn, inmediata=True):
-            _publica_hecha(conn, cid, ahora, motivo=None, intentos=0, listo_desde=luego,
+            hecha(motivo=None, intentos=0, listo_desde=luego,
                            publica_en=iso(ahora), publica_texto_id=texto_id, codigo_error=None, ultimo_error=None)
             _accion(conn, "respuesta", c, texto_id, "ok", ahora, duracion)
             _usado(conn, texto_id)
-        log.info("Comentario %s: respuesta pública hecha (%s); el DM en 5 s", cid, r.get("via") or "respuesta")
+        log.info("Comentario %s: respuesta pública hecha (%s)%s", cid, r.get("via") or "respuesta",
+                 "" if tras_dm else "; el DM en 5-20 s")
         _me_gusta(conn, graph, cid, ahora, _cfg(conn, canal))  # Página, opcional; nunca tumba nada
-        return _estado(conn, cid), "ritmo"
-    _publica_hecha(conn, cid, ahora, motivo=PUBLICA_FALLIDA, intentos=0, listo_desde=luego,
+        return _estado(conn, cid), seguir
+    hecha(motivo=PUBLICA_FALLIDA, intentos=0, listo_desde=luego,
                    codigo_error=_codigo(ultimo), ultimo_error=_detalle(ultimo))
-    _evento(conn, "error", f"{cid}: la respuesta pública no salió ({_detalle(ultimo)}); el DM sale igual", ahora, canal)
-    return _estado(conn, cid), "ritmo"
+    _evento(conn, "error", f"{cid}: la respuesta pública no salió ({_detalle(ultimo)})"
+            + ("" if tras_dm else "; el DM sale igual"), ahora, canal)
+    return _estado(conn, cid), seguir
+
+
+def _cerrar_tras_dm(conn: sqlite3.Connection, cid: str, ahora: datetime, **campos) -> str:
+    """Orden al azar, DM primero (18 dic): la respuesta pública ya se hizo, falló, quedó en el aire o el comentario ya
+    no existe. Se cierra: `fallido` si el DM falló, si no `completado`. El motivo del DM se conserva."""
+    columnas = "".join(f"{k} = ?, " for k in campos)
+    with db.junto(conn):
+        conn.execute(f"UPDATE comentarios SET estado = CASE WHEN motivo = ? THEN 'fallido' ELSE 'completado' END, "
+                     f"{columnas}listo_desde = NULL, intentos = 0, actualizado_en = ? WHERE id = ? AND estado = ?",
+                     (DM_FALLIDO, *campos.values(), iso(ahora), cid, DM_ENVIADO))
+    return _estado(conn, cid)
 
 
 def _otra_publicacion(conn: sqlite3.Connection, c: sqlite3.Row, e: ErrorRed, ahora: datetime) -> str:
@@ -847,20 +1003,23 @@ def _responder_comentario(graph: Graph, cid: str, texto: str, nombre: str | None
 
 
 def _dm_v2(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: datetime, rng: random.Random, cfg: dict,
-           canal: Canal) -> tuple[str, str | None]:
-    """Plan 2.0 (§4.3, C1): el DM, 5 s después de la pública. Se reclama con `dm_incierto` (commit) antes de
+           canal: Canal, primero: bool = False) -> tuple[str, str | None]:
+    """Plan 2.0 (§4.3, C1): el DM, 5-20 s después de la pública (o antes, al azar). Se reclama con `dm_incierto` (commit) antes de
     encargarlo. En el aire (`ya_empezado`, tiempo agotado, el proceso cayó) → `completado` con `dm_en`: nunca se
-    repite. Falla claro → 1 reintento a los 5 min → `fallido/dm_fallido`. No acepta mensajes → `completado`."""
+    repite. Falla claro → 1 reintento a los 5 min → `fallido/dm_fallido`. No acepta mensajes → `completado`.
+    `primero` (orden al azar, 18 dic): el DM va antes que la pública; en vez de cerrar, deja `dm_enviado` con la
+    pública a los 5-20 s (también si falló del todo: la pública sale igual). Su reintento: `pendiente/dm_primero`.
+    La espera entre comentarios se mira antes del primer paso (`_procesar`), no aquí."""
     cid = c["id"]
     if c["motivo"] == DM_INCIERTO:
-        return _dm_completado(conn, c, c["dm_texto_id"], ahora, 0, DM_INCIERTO, canal), None
+        return _dm_completado(conn, c, c["dm_texto_id"], ahora, 0, DM_INCIERTO, canal, primero=primero), None
     if reglas.ya_atendido(conn, c["user_id"], c["post_id"], sin=cid):
+        if primero:  # ya tiene su DM en esta publicación: solo la pública
+            return _publica_v2(conn, graph, c, ahora, rng, canal)
         _cambiar(conn, cid, ahora, estado="completado", motivo="ya_atendido", listo_desde=None)
         return "completado", None
     if canal is PAGINA and ahora >= _caduca(c):  # Meta no deja responder en privado pasados 7 días
         return _caducar(conn, c, ahora), None
-    if _antes_de_su_turno(conn, ahora, canal):
-        return c["estado"], "ritmo"
     try:
         texto_id, texto = textos.preparar(conn, "dm", c["nombre"], c["post_id"], rng)
     except (textos.SinTextos, textos.SinLanding) as e:
@@ -875,17 +1034,28 @@ def _dm_v2(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: dateti
     try:
         respuesta = graph.enviar_dm_comentario(cid, texto)
     except Exception as e:  # cualquier fallo se clasifica y se anota
-        estado = _error_dm_v2(conn, graph, cid, e, texto_id, ahora, _ms(inicio), canal)
+        if isinstance(e, ParadaCanal) and e.clase_parada == LIMITE_SOLICITUDES and e.sin_enviar:
+            # `c` es la fila de antes de reclamar: el freno no gasta el intento (no se escribió nada)
+            return _frenar_dms(conn, c, e, texto_id, ahora, _ms(inicio), canal, primero), None
+        estado = _error_dm_v2(conn, graph, cid, e, texto_id, ahora, _ms(inicio), canal, primero)
+        _revisar_fallos_dm(conn, ahora, canal)
+        if primero and estado == "reintentar":  # p. ej. permisos o 100/33: «reintentar» diría que la pública ya está
+            _cambiar(conn, cid, ahora, estado="pendiente", motivo=DM_PRIMERO)
+            estado = "pendiente"
         if isinstance(e, ParadaCanal):
             raise
         return estado, None
-    return _dm_completado(conn, _fila(conn, cid), texto_id, ahora, _ms(inicio), None, canal, respuesta), None
+    return _dm_completado(conn, _fila(conn, cid), texto_id, ahora, _ms(inicio), None, canal, respuesta,
+                          primero=primero), None
 
 
 def _dm_completado(conn: sqlite3.Connection, c: sqlite3.Row, texto_id: int | None, ahora: datetime, duracion: int,
-                   motivo: str | None, canal: Canal, respuesta: dict | None = None) -> str:
-    """El DM salió (o pudo salir y nunca se repite): `completado` con `dm_en`, acción y contacto."""
+                   motivo: str | None, canal: Canal, respuesta: dict | None = None, primero: bool = False) -> str:
+    """El DM salió (o pudo salir y nunca se repite): `completado` con `dm_en`, acción y contacto. `primero`: queda
+    `dm_enviado` y la pública va a los 5-20 s."""
     cid = c["id"]
+    final = {"estado": DM_ENVIADO, "listo_desde": _luego(ahora)} if primero else {"estado": "completado",
+                                                                                   "listo_desde": None}
     respuesta = respuesta or {}
     psid = respuesta.get("recipient_id")
     psid = psid if isinstance(psid, str) and psid.strip() else None
@@ -899,8 +1069,8 @@ def _dm_completado(conn: sqlite3.Connection, c: sqlite3.Row, texto_id: int | Non
                 conn.execute("UPDATE comentarios SET user_id = ? WHERE user_id = ? AND plataforma = ? AND id != ? "
                              "AND estado IN ('pendiente', 'reintentar', 'publica_enviada')",
                              (psid, alias, canal.plataforma, cid))
-            _cambiar(conn, cid, ahora, estado="completado", dm_en=c["dm_en"] or iso(ahora),
-                     dm_texto_id=texto_id or c["dm_texto_id"], intentos=0, listo_desde=None, motivo=motivo,
+            _cambiar(conn, cid, ahora, **final, dm_en=c["dm_en"] or iso(ahora),
+                     dm_texto_id=texto_id or c["dm_texto_id"], intentos=0, motivo=motivo,
                      codigo_error=None if motivo is None else c["codigo_error"],
                      ultimo_error=None if motivo is None else c["ultimo_error"], **extra)
             if duracion or motivo is None:
@@ -912,18 +1082,23 @@ def _dm_completado(conn: sqlite3.Connection, c: sqlite3.Row, texto_id: int | Non
         # Otro comentario de la misma persona en la misma publicación ya tenía el DM (sin from.id no se pudo saber
         # antes). El DM salió: se apunta como atendido.
         with db.junto(conn):
-            _cambiar(conn, cid, ahora, estado="completado", motivo="ya_atendido", dm_texto_id=texto_id,
-                     listo_desde=None)
+            # Un DM «en el aire» conserva su marca: así «Reintentar» nunca le manda otro (I1).
+            _cambiar(conn, cid, ahora, **final, motivo=motivo or "ya_atendido", dm_texto_id=texto_id)
             _accion(conn, "dm", c, texto_id, "ok", ahora, duracion)
         log.error("Comentario %s: DM enviado pero la persona ya tenía otro en esa publicación", cid)
-        return "completado"
+        return final["estado"]
     log.info("Comentario %s: DM %s", cid, "enviado" if motivo is None else f"dado por enviado ({motivo})")
-    return "completado"
+    return final["estado"]
 
 
 def _error_dm_v2(conn: sqlite3.Connection, graph: Graph, cid: str, e: Exception, texto_id: int, ahora: datetime,
-                 duracion: int, canal: Canal) -> str:
+                 duracion: int, canal: Canal, primero: bool = False) -> str:
+    """`primero`: el comentario aún no tiene pública. Un DM que «pudo salir» o no se puede mandar pasa a
+    `dm_enviado` (la pública sale igual); uno que se reintenta vuelve a `pendiente/dm_primero`, no a `reintentar`
+    (que significa «la pública ya está»)."""
     c = _fila(conn, cid)
+    reintentar_como = {"estado": "pendiente", "motivo": DM_PRIMERO} if primero else {"estado": "reintentar",
+                                                                                     "motivo": None}
     log.warning("DM al comentario %s falló: %s", cid, _detalle(e))
     comun = {"codigo_error": _codigo(e), "ultimo_error": _detalle(e)}
     if isinstance(e, ParadaCanal):
@@ -931,17 +1106,18 @@ def _error_dm_v2(conn: sqlite3.Connection, graph: Graph, cid: str, e: Exception,
         if e.sin_enviar:  # seguro que no se escribió: vuelve a esperar su DM, sin gastar el intento
             _cambiar(conn, cid, ahora, motivo=None, intentos=max(c["intentos"] - 1, 0), dm_texto_id=None, **comun)
             return _estado(conn, cid)
-        return _dm_completado(conn, _fila(conn, cid), texto_id, ahora, 0, DM_INCIERTO, canal)
+        return _dm_completado(conn, _fila(conn, cid), texto_id, ahora, 0, DM_INCIERTO, canal, primero=primero)
     # 10900 = «ya se respondió en privado a este comentario»: la persona ya tiene un DM (cuenta para `ya_atendido`)
     if isinstance(e, GraphError) and (e.codigo == CODIGO_CERRADO_TRAS_PULSAR or e.code == 10900):
         _accion(conn, "dm", c, texto_id, _clase(e), ahora, duracion)
-        return _dm_completado(conn, _fila(conn, cid), texto_id, ahora, 0, NO_ACEPTA_DM, canal)
+        return _dm_completado(conn, _fila(conn, cid), texto_id, ahora, 0, NO_ACEPTA_DM, canal, primero=primero)
     if isinstance(e, GraphError) and (e.no_respondible or e.destinatario_restringido) \
             and e.codigo != "perfil/chat_sin_confirmar":
         _accion(conn, "dm", c, texto_id, _clase(e), ahora, duracion)
-        _cambiar(conn, cid, ahora, estado="completado", motivo=NO_ACEPTA_DM, listo_desde=None, dm_texto_id=None,
-                 **comun)
-        return "completado"
+        cierre = {"estado": DM_ENVIADO, "listo_desde": _luego(ahora)} if primero else {"estado": "completado",
+                                                                                         "listo_desde": None}
+        _cambiar(conn, cid, ahora, **cierre, motivo=NO_ACEPTA_DM, dm_texto_id=None, **comun)
+        return cierre["estado"]
     if isinstance(e, GraphError) and e.code == 100 and e.subcode == 33:
         _accion(conn, "dm", c, texto_id, _clase(e), ahora, duracion)
         _cambiar(conn, cid, ahora, dm_texto_id=None)
@@ -953,9 +1129,9 @@ def _error_dm_v2(conn: sqlite3.Connection, graph: Graph, cid: str, e: Exception,
     if isinstance(e, GraphError) and e.limite:
         _accion(conn, "dm", c, texto_id, _clase(e), ahora, duracion)
         hasta = _parar_por_limite(conn, e, ahora, f"comentario {cid}", canal)
-        _cambiar(conn, cid, ahora, estado="reintentar", motivo=None, dm_texto_id=None, listo_desde=iso(hasta),
+        _cambiar(conn, cid, ahora, **reintentar_como, dm_texto_id=None, listo_desde=iso(hasta),
                  intentos=max(c["intentos"] - 1, 0), **comun)
-        return "reintentar"
+        return reintentar_como["estado"]
     no_salio = (isinstance(e, ErrorRed) and not e.quiza_enviado) or (
         isinstance(e, GraphError) and (e.clase == "otro" and 400 <= e.status < 500
                                        or e.codigo == "perfil/chat_sin_confirmar"))
@@ -964,30 +1140,33 @@ def _error_dm_v2(conn: sqlite3.Connection, graph: Graph, cid: str, e: Exception,
         _accion(conn, "dm", c, texto_id, _clase(e), ahora, duracion)
         if not isinstance(e, (GraphError, ErrorRed)):
             _evento(conn, "error", f"{cid}: {_detalle(e)}", ahora, canal)
-        return _dm_completado(conn, _fila(conn, cid), texto_id, ahora, 0, DM_INCIERTO, canal)
+        return _dm_completado(conn, _fila(conn, cid), texto_id, ahora, 0, DM_INCIERTO, canal, primero=primero)
     _accion(conn, "dm", c, texto_id, _clase(e), ahora, duracion)
     intentos = c["intentos"] - (1 if no_empezado(e) else 0)
     if intentos >= INTENTOS_DM_V2:
-        _cambiar(conn, cid, ahora, estado="fallido", motivo=DM_FALLIDO, listo_desde=None, dm_texto_id=None,
-                 intentos=intentos, **comun)
+        # Con el DM primero, la pública sale igual y luego se cierra `fallido` (`_cerrar_tras_dm`).
+        cierre = {"estado": DM_ENVIADO, "listo_desde": _luego(ahora)} if primero else {"estado": "fallido",
+                                                                                         "listo_desde": None}
+        _cambiar(conn, cid, ahora, **cierre, motivo=DM_FALLIDO, dm_texto_id=None, intentos=intentos, **comun)
         _atencion(conn, cid, c["nombre"], "no se le pudo mandar el mensaje privado", ahora, canal)
-        return "fallido"
-    _cambiar(conn, cid, ahora, estado="reintentar", motivo=None, dm_texto_id=None, intentos=intentos,
+        return cierre["estado"]
+    _cambiar(conn, cid, ahora, **reintentar_como, dm_texto_id=None, intentos=intentos,
              listo_desde=iso(ahora + REINTENTO_DM_V2), **comun)
-    return "reintentar"
+    return reintentar_como["estado"]
 
 
 def _antes_de_su_turno(conn: sqlite3.Connection, ahora: datetime, canal: Canal) -> bool:
-    """¿Es pronto para otro DM de la Página? (`cada_dm` > 0 y el último DM intentado, sin los simulados, fue hace
-    menos). El perfil lleva su propia pausa en el cerebro (`bot.perfil.ritmo`)."""
+    """¿Es pronto para empezar otro comentario en la Página? 30-60 s al azar desde la última acción (DM o pública,
+    sin los simulados; Cristian, 18 dic). La espera sale de la hora de esa acción como semilla: cada consulta da la
+    misma, sin guardarla en ningún sitio. El perfil lleva su propia pausa en el cerebro (`bot.perfil.ritmo`)."""
     if canal.nombre == "perfil":
         return False
-    cada = _leer(conn, "cada_dm", canal)
-    if not cada:
-        return False
-    ultimo = conn.execute("SELECT MAX(hecho_en) FROM acciones WHERE plataforma = ? AND tipo = 'dm' "
+    ultimo = conn.execute("SELECT MAX(hecho_en) FROM acciones WHERE plataforma = ? AND tipo IN ('dm', 'respuesta') "
                           "AND resultado != 'simulado'", (canal.plataforma,)).fetchone()[0]
-    return ultimo is not None and ahora - _fecha(ultimo) < timedelta(seconds=cada)
+    if ultimo is None:
+        return False
+    espera = random.Random(ultimo).uniform(*ENTRE_COMENTARIOS)
+    return ahora - _fecha(ultimo) < timedelta(seconds=espera)
 
 
 def _marca_perfil(post_id: str) -> str:
@@ -1061,13 +1240,14 @@ def procesar_lote(conn: sqlite3.Connection, graph: Graph, ahora: datetime, rng: 
     del día o salta el cortacircuitos. `reloj`: función que da la hora; si se pasa, la hora se recalcula para cada
     comentario (el proceso «trabajar» la pasa; los tests usan una hora fija).
     `canal`: solo se toman comentarios de su `plataforma`. Una `ParadaCanal` corta el lote y sale."""
-    if conn.execute("SELECT 1 FROM comentarios WHERE plataforma = ? AND estado = ? AND listo_desde > ? LIMIT 1",
-                    (canal.plataforma, PUBLICA_ENVIADA, iso(ahora))).fetchone():
-        return 0  # D2: alguien espera sus 5 s para el DM; la pública del siguiente, después
+    if conn.execute("SELECT 1 FROM comentarios WHERE plataforma = ? AND estado IN (?, ?) AND listo_desde > ? "
+                    "AND listo_desde <= ? LIMIT 1",
+                    (canal.plataforma, *SEGUNDOS, iso(ahora), iso(ahora + ENTRE_PASOS_MAX))).fetchone():
+        return 0  # alguien espera sus 5-20 s para el segundo paso; el siguiente comentario, después
     filtro, args = f"estado IN ({','.join('?' * len(EN_COLA))})", EN_COLA
     cola = [f[0] for f in conn.execute(
         f"SELECT id FROM comentarios WHERE plataforma = ? AND {filtro} AND (listo_desde IS NULL OR listo_desde <= ?) "
-        "ORDER BY CASE estado WHEN 'publica_enviada' THEN 0 ELSE 1 END, recibido_en, id LIMIT ?",
+        "ORDER BY CASE WHEN estado IN ('publica_enviada', 'dm_enviado') THEN 0 ELSE 1 END, recibido_en, id LIMIT ?",
         (canal.plataforma, *args, iso(ahora), maximo)).fetchall()]
     atendidos = 0
     for cid in cola:

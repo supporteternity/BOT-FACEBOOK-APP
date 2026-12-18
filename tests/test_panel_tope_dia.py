@@ -23,8 +23,9 @@ def test_inicio_del_perfil_enseña_la_tarjeta_con_todos_los_botones(dueno):  # n
     for v in PERFIL_OPCIONES:
         assert f'name="tope" value="{v}"' in html
     assert 'name="tope" value="1000" checked' in html  # Plan 2.0 (P2): tope de fábrica 1000
-    assert html.count("velocidad-riesgo") == 1 and 'name="entiendo_riesgo"' in html  # solo 40 s (Plan 2.0: 1000 recomendado)
-    assert 'name="vista" value="perfil"' in html and "Escribe de media" in html
+    # Sin «Cada cuánto escribe» (18 dic): en el perfil ningún botón en rojo (1000 es el recomendado y el máximo).
+    assert html.count("velocidad-riesgo") == 0 and 'name="entiendo_riesgo"' in html
+    assert 'name="vista" value="perfil"' in html and "30-60 s" in html
 
 
 def test_inicio_de_la_pagina_enseña_sus_botones(dueno):  # noqa: F811

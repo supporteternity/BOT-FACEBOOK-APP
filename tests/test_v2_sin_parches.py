@@ -27,7 +27,7 @@ def test_chat_py_sin_continue():
 
 
 def test_sin_descanso_de_noche():
-    """D3: ni descanso de noche ni descansos largos. A las 03:00 (hora del cliente) la pausa sigue en 45-75 s."""
+    """D3: ni descanso de noche ni descansos largos. A las 03:00 (hora del cliente) la pausa sigue en 30-60 s."""
     import random
     from datetime import UTC, datetime
 
@@ -41,7 +41,7 @@ def test_sin_descanso_de_noche():
     assert "perfil_descanso" not in config.DEFAULTS and "descanso" not in config.DEFAULTS
     rng = random.Random(3)
     for _ in range(200):
-        assert 45 <= ritmo_perfil.pausa(conn, a_las_3, rng).total_seconds() <= 75
+        assert 30 <= ritmo_perfil.pausa(conn, a_las_3, rng).total_seconds() <= 60
 
 
 class _PaginaLigera:
@@ -123,8 +123,8 @@ def test_version_no_es_010():
 
 
 def test_recomendados_del_panel():
-    """contracts/panel.md: tope 1000 marcado en el perfil; «Cada cuánto escribe» 60 s en los dos canales."""
+    """contracts/panel.md: tope 1000 marcado en el perfil. «Cada cuánto escribe» ya no existe (Cristian, 18 dic)."""
     from bot import config
 
     assert config.TOPES_DIA["perfil_tope_diario_dm"][1] == 1000
-    assert config.CADAS["perfil_cada_dm"][1] == 60 and config.CADAS["cada_dm"][1] == 60
+    assert not hasattr(config, "CADAS")

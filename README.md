@@ -2,10 +2,10 @@
 
 Este programa trabaja para tu **Página de Facebook**. Cada vez que alguien comenta una publicación o un reel:
 
-1. Le **responde en el comentario** («te mando la info por privado», con variantes).
-2. **5 segundos después**, le manda **un mensaje privado por Messenger** con la información y el enlace a tu landing. Si el comentario ya no existe, no le escribe.
-3. Si la respuesta pública no sale, el mensaje privado sale igual. Si el mensaje privado no sale, se reintenta **una vez a los 5 minutos** y después se pasa al siguiente.
-4. Entre un comentario y el siguiente espera **unos 60 segundos** (entre 45 y 75, al azar). Como mucho **1000 mensajes privados al día**: lo que llega después espera en la cola, en orden, al día siguiente.
+1. Le **responde en el comentario** («te mando la info por privado», con variantes) y le manda **un mensaje privado por Messenger** con la información y el enlace a tu landing. **El orden se sortea en cada comentario**: unas veces primero la respuesta y otras primero el mensaje privado, con **5 a 20 segundos al azar** entre los dos.
+2. Si va primero la respuesta y el comentario ya no existe, no le escribe por privado.
+3. Si uno de los dos no sale, el otro sale igual. Si el mensaje privado no sale, se reintenta **una vez a los 5 minutos**. Si **3 mensajes privados seguidos** fallan, los mensajes privados se paran hasta pulsar «Reanudar» (la respuesta pública sigue) y te avisa en el panel y por correo.
+4. Entre un comentario y el siguiente espera **de 30 a 60 segundos, al azar** (no se cambia en el panel). Si Facebook avisa de que llegaste al **límite de solicitudes de mensaje**, los mensajes privados esperan en la cola 24 horas y salen solos después; la respuesta pública sigue y te avisa en el panel y por correo. Como mucho **1000 mensajes privados al día**: lo que llega después espera en la cola, en orden, al día siguiente.
 5. **Sin descansos.** Trabaja día y noche. Solo se para si lo apagas en el panel, si Meta o Facebook piden ir más despacio (espera y sigue solo) o si hace falta una persona (te avisa por correo).
 
 Reglas que el bot cumple siempre:

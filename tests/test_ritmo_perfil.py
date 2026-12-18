@@ -22,19 +22,12 @@ def dm_ok(conn, momento, n=1):
                          (iso(momento), PERFIL.plataforma))
 
 
-def test_por_defecto_cada_minuto(conn):
-    dm_ok(conn, AHORA - timedelta(days=20))
-    assert ritmo.pausa_media(conn, AHORA).total_seconds() == pytest.approx(60)  # Plan 2.0 (D2): antes 150
-
-
 @pytest.mark.parametrize("dias", [0, 6, 9, 13])
-@pytest.mark.parametrize("cada", [450, 150, 40])
-def test_desde_el_primer_dia_tope_y_pausa_elegidos(conn, dias, cada):
-    """§37 (decisión del usuario, 15 dic): sin calentamiento. Desde el primer día valen el tope y la pausa elegidos."""
-    config.guardar(conn, "perfil_cada_dm", cada)
+def test_desde_el_primer_dia_el_tope_elegido(conn, dias):
+    """§37 (decisión del usuario, 15 dic): sin calentamiento. Desde el primer día vale el tope elegido. La pausa ya no
+    se elige (Cristian, 18 dic: 30-60 s al azar)."""
     dm_ok(conn, AHORA - timedelta(days=dias))
     assert ritmo_base.tope_dm(conn, AHORA, PERFIL) == config.leer(conn, "perfil_tope_diario_dm")
-    assert ritmo.pausa_media(conn, AHORA).total_seconds() == pytest.approx(cada)
 
 
 @pytest.mark.parametrize("dias,tope", [(0, 1000), (6, 1000), (8, 1000), (13, 1000), (15, 1000)])
@@ -46,22 +39,14 @@ def test_sin_calentamiento_siempre_el_elegido(conn, dias, tope):
 
 def test_sin_ningun_dm_ya_vale_el_elegido(conn):
     assert ritmo_base.tope_dm(conn, AHORA, PERFIL) == config.leer(conn, "perfil_tope_diario_dm")
-    assert ritmo.pausa_media(conn, AHORA).total_seconds() == pytest.approx(60)  # §21: la elegida
 
 
-def test_pausa_al_azar_media_mas_menos_50_y_nunca_menos_de_30_s(conn):
-    config.guardar(conn, "perfil_tope_diario_dm", 1000)
-    config.guardar(conn, "perfil_cada_dm", 60)  # 1 min de media: entre 30 y 90 s
+def test_pausa_al_azar_entre_30_y_60_s(conn):
+    """Cristian, 18 dic: 30-60 s al azar, nunca menos de 30 ni más de 60, y variada."""
     dm_ok(conn, AHORA - timedelta(days=20))
     rng = random.Random(3)
     pausas = [ritmo.pausa(conn, AHORA, rng).total_seconds() for _ in range(500)]
-    assert min(pausas) >= 30 - 0.01 and max(pausas) <= 90 + 0.01
-    assert all(p >= 30 for p in pausas)
-
-
-def test_pausa_minima_de_30_s(conn, monkeypatch):
-    monkeypatch.setattr(ritmo, "pausa_media", lambda conn, ahora: timedelta(seconds=10))
-    assert ritmo.pausa(conn, AHORA, random.Random(1)) == timedelta(seconds=30)
+    assert min(pausas) >= 30 and max(pausas) <= 60 and max(pausas) - min(pausas) > 25
 
 
 def test_sin_descanso_de_noche_ni_descanso_largo():

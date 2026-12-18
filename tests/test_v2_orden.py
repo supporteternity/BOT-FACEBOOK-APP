@@ -178,10 +178,11 @@ def test_publica_en_el_aire_no_se_repite_y_pasa_al_dm(base, falso, canal):
 
 def test_tres_comentarios_misma_persona_un_solo_dm(base, falso, canal):
     cids = [meter(base, canal, n) for n in (1, 2, 3)]
-    for cid in cids:
-        assert uno(base, falso, cid, canal) == "publica_enviada"
-    for cid in cids:
-        assert uno(base, falso, cid, canal, AHORA + timedelta(seconds=5)) == "completado"
+    # Cristian, 18 dic: 30-60 s entre un comentario y el siguiente, también en la Página (antes, públicas seguidas)
+    for i, cid in enumerate(cids):
+        assert uno(base, falso, cid, canal, AHORA + timedelta(seconds=61 * i)) == "publica_enviada"
+    for i, cid in enumerate(cids):
+        assert uno(base, falso, cid, canal, AHORA + timedelta(seconds=61 * 3 + 5 + i)) == "completado"
     assert falso.pasos.count("dm") == 1 and falso.pasos.count("responder") == 3
     assert [fila(base, c)["motivo"] for c in cids] == [None, "ya_atendido", "ya_atendido"]
 

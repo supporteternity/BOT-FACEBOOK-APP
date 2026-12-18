@@ -56,7 +56,8 @@ def pagina(conn, monkeypatch):
     textos.sembrar(conn)
     config.guardar(conn, "landing", "https://salvaje.com/info")
     config.guardar(conn, "modo_prueba", False)
-    config.guardar(conn, "cada_dm", 0)
+    # Antes `cada_dm` = 0 (sin espera). Ya no es un ajuste (Cristian, 18 dic): sin espera entre comentarios en estos tests.
+    monkeypatch.setattr(procesar, "ENTRE_COMENTARIOS", (0.0, 0.0))
     return conn
 
 

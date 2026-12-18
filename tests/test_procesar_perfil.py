@@ -304,7 +304,8 @@ def test_cerrado_antes_de_escribir_no_cuenta_como_atendida(base, canal):
 def test_sin_saber_si_se_publico_no_se_publica(base, canal):
     cid = meter_perfil(base, 1, estado="dm_enviado", motivo="publica_incierta")
     canal.poner("pagina_ya_respondio", ErrorRed("sin computadora", quiza_enviado=False))
-    assert uno(base, canal, cid) == "dm_enviado"
+    # 18 dic: `dm_enviado` vuelve a estar en la cola (orden al azar). La pública en el aire se cierra sin repetirla.
+    assert uno(base, canal, cid) == "completado"
     assert fila(base, cid)["motivo"] == "publica_incierta" and not canal.de("responder_comentario")
 
 

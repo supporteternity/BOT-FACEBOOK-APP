@@ -78,9 +78,9 @@ def test_lectura_en_la_espera_de_75_s(conn, vps):  # noqa: F811
         agente.paso()
     dm = conn.execute("SELECT id FROM trabajos_perfil WHERE tipo = 'enviar_dm'").fetchone()
     assert dm is not None
-    # Ya salió el DM del primero: empieza la pausa de 45-75 s antes del siguiente.
+    # Ya salió el DM del primero: empieza la pausa de 30-60 s (Cristian, 18 dic) antes del siguiente.
     hasta = c.proximo_paso
-    assert hasta is not None and timedelta(seconds=45) <= hasta - reloj() <= timedelta(seconds=75)
+    assert hasta is not None and timedelta(seconds=30) <= hasta - reloj() <= timedelta(seconds=60)
     correr(c, agente, reloj, (hasta - reloj()).total_seconds() + 30)
     en_la_pausa = [t["tipo"] for t in _trabajos(conn, dm["id"]) if datetime.fromisoformat(t["creado_en"]) < hasta]
     assert "leer_notificaciones" in en_la_pausa

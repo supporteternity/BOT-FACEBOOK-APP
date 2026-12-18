@@ -40,7 +40,7 @@ from bot.perfil import antiguos, bandeja, computadora, detector, trabajos
 from bot.perfil import freno as freno_perfil
 from bot.perfil import ritmo as ritmo_perfil
 from bot.perfil.remoto import PerfilRemoto
-from bot.ritmo import _fecha, iso
+from bot.ritmo import ENTRE_PASOS_MAX, _fecha, iso
 
 log = logging.getLogger("bot.perfil.bucle")
 
@@ -525,27 +525,33 @@ class Cerebro:
         """Si algo pudo salir en Facebook, la pausa de siempre. Si no (p. ej. la pública no encontró el comentario),
         30–60 s: un intento fallido no gasta el turno de los DMs de detrás (CONTRATOS §22). `antiguo` (§42): lo que
         salió es un mensaje antiguo (§38)."""
-        if self.remoto().salidas != salidas_antes and self._dm_pendiente():
-            # Plan 2.0 (D2): salió la respuesta pública y su DM espera 5 s, no la pausa entera. Tras un DM siempre va
-            # la pausa entera, aunque haya más públicas esperando su DM (lo último ya no es una pública).
-            self.proximo_paso = self.reloj() + procesar.ESPERA_ANTES_DEL_DM
+        segundo = self._segundo_paso() if self.remoto().salidas != salidas_antes else None
+        if segundo is not None:
+            # Salió el primer paso (pública o DM, al azar) y el segundo espera sus 5-20 s, no la pausa entera. Tras el
+            # segundo paso siempre va la pausa entera (lo último ya no es un primer paso pendiente).
+            self.proximo_paso = segundo
         elif self.remoto().salidas != salidas_antes:
             self._pausar(antiguo)
         else:
             self.proximo_paso = self.reloj() + ritmo_perfil.pausa_sin_salida(self.rng)
         self.antiguo_en = self.reloj() if antiguo else None
 
-    def _dm_pendiente(self) -> bool:
-        """¿Lo último que intentó el perfil fue la respuesta pública de un comentario que sigue esperando su DM, y ese
-        DM toca ya (en los 5 s)? Solo ese comentario: otras públicas que esperan su DM (p. ej. «Reintentar» del panel,
-        o un DM que se reintenta más tarde) no adelantan nada ni cortan la vuelta."""
+    def _segundo_paso(self) -> datetime | None:
+        """¿Lo último que hizo el perfil fue el primer paso de un comentario (la pública o el DM) que sigue esperando
+        el otro, y toca en los próximos 20 s? Entonces, cuándo. Solo ese comentario: otros que esperan su segundo paso
+        (p. ej. «Reintentar» del panel, o un DM que se reintenta más tarde) no adelantan nada ni cortan la vuelta."""
         f = self.conn.execute(
-            "SELECT c.estado, c.listo_desde FROM acciones a JOIN comentarios c ON c.id = a.comentario_id "
-            "WHERE a.id = (SELECT MAX(id) FROM acciones WHERE plataforma = ?) AND a.tipo = 'respuesta'",
+            "SELECT c.estado, c.listo_desde, a.tipo FROM acciones a JOIN comentarios c ON c.id = a.comentario_id "
+            "WHERE a.id = (SELECT MAX(id) FROM acciones WHERE plataforma = ?) AND a.tipo IN ('respuesta', 'dm')",
             (PERFIL.plataforma,)).fetchone()
-        if f is None or f["estado"] != procesar.PUBLICA_ENVIADA:
-            return False
-        return f["listo_desde"] is None or f["listo_desde"] <= iso(self.reloj() + procesar.ESPERA_ANTES_DEL_DM)
+        if f is None or (f["tipo"], f["estado"]) not in (("respuesta", procesar.PUBLICA_ENVIADA),
+                                                          ("dm", procesar.DM_ENVIADO)):
+            return None
+        ahora = self.reloj()
+        if f["listo_desde"] is None:
+            return ahora
+        cuando = _fecha(f["listo_desde"])
+        return max(ahora, cuando) if cuando <= ahora + ENTRE_PASOS_MAX else None
 
     def _pausar(self, antiguo: bool = False) -> None:
         """La pausa tras una acción que sale (DM, respuesta o mensaje por Messenger): 45-75 s (Plan 2.0, D2), sin
@@ -554,9 +560,9 @@ class Cerebro:
         self.proximo_paso = momento + ritmo_perfil.pausa(self.conn, momento, self.rng)
 
     def _con_cola(self) -> bool:
-        return self.conn.execute("SELECT 1 FROM comentarios WHERE plataforma = ? AND estado IN "
-                                 "('pendiente', 'reintentar', 'publica_enviada') LIMIT 1",
-                                 (PERFIL.plataforma,)).fetchone() is not None
+        marcas = ",".join("?" * len(procesar.EN_COLA))
+        return self.conn.execute(f"SELECT 1 FROM comentarios WHERE plataforma = ? AND estado IN ({marcas}) LIMIT 1",
+                                 (PERFIL.plataforma, *procesar.EN_COLA)).fetchone() is not None
 
     def _autoprueba(self, ahora: datetime) -> None:
         """Una vez al día, con la cola vacía: el agente abre cada pantalla sin actuar y mira los selectores."""
@@ -629,8 +635,8 @@ class Cerebro:
             cola = lambda t: self._paso(t, freno_perfil.revisar(self.conn, t))  # noqa: E731
             pasos = (self._notificaciones, self._lectura_urgente, cola, self._repaso, self._bandeja,
                      lambda t: bool(self._mensajes(t, puede=True)))
-            if self._dm_pendiente():
-                # Plan 2.0 (D2): entre la respuesta pública y su DM, solo los 5 s; nada de lecturas en medio.
+            if self._segundo_paso() is not None:
+                # Entre el primer y el segundo paso de un comentario, solo sus 5-20 s; nada de lecturas en medio.
                 falta = (self.proximo_paso - self.reloj()).total_seconds() if self.proximo_paso else 0.0
                 if falta > 0:
                     return max(ESPERA_CORTA, falta)
@@ -639,8 +645,8 @@ class Cerebro:
                 if computadora.estado(self.conn, self.reloj()) != "conectada":
                     return ESPERA_CORTA
                 hizo |= paso(self.reloj())
-                if paso is cola and pasos[0] is not cola and self._dm_pendiente():
-                    break  # Plan 2.0 (D2, tarea 14): acaba de salir la pública; su DM a los 5 s, sin repaso en medio
+                if paso is cola and pasos[0] is not cola and self._segundo_paso() is not None:
+                    break  # acaba de salir el primer paso; el segundo a los 5-20 s, sin repaso en medio
         except ParadaCanal as p:
             if self.conn.in_transaction:
                 self.conn.rollback()

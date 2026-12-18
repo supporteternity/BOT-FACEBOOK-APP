@@ -180,10 +180,9 @@ def _antiguo(conn, numero, hace_dias):
 
 def test_lo_antiguo_no_retrasa_lo_nuevo_mas_que_la_pausa_normal(conn, vps):
     """Plan 2.0 (D3, P3, D4): sin descansos y lo antiguo es un comentario más (pública → 5 s → DM). Tras su DM, lo
-    nuevo espera solo la pausa normal (45-75 s) y sale antes que el siguiente antiguo."""
+    nuevo espera solo la pausa normal (30-60 s) y sale antes que el siguiente antiguo."""
     _, agente, reloj = vps
     config.guardar(conn, "perfil_antiguos", True)
-    config.guardar(conn, "perfil_cada_dm", 60)
     publicacion(conn, POST, INICIO)
     viejos = [_antiguo(conn, n, 10 + n) for n in (1, 2, 3)]
     agente.posts[POST] = [comentario(str(n), str(9000 + n), INICIO - timedelta(days=10 + n)) for n in (1, 2, 3)]
@@ -198,7 +197,7 @@ def test_lo_antiguo_no_retrasa_lo_nuevo_mas_que_la_pausa_normal(conn, vps):
     nuevo = conn.execute("SELECT estado, dm_en FROM comentarios WHERE id = ?", (f"perfil:{POST}_77",)).fetchone()
     assert nuevo["estado"] == "completado"
     espera = datetime.fromisoformat(nuevo["dm_en"]) - antiguo_en
-    assert timedelta(seconds=45) <= espera <= timedelta(seconds=75 + 30), espera
+    assert timedelta(seconds=30) <= espera <= timedelta(seconds=60 + 30), espera  # 30-60 s (Cristian, 18 dic)
     # Ningún antiguo salió entre el primero y el nuevo.
     otros = [datetime.fromisoformat(dm(v)) for v in viejos if v != salidos[0] and dm(v)]
     assert all(m > datetime.fromisoformat(nuevo["dm_en"]) for m in otros)

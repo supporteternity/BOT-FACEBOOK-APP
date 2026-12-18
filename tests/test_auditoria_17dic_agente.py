@@ -196,3 +196,44 @@ def test_a10_docstring_del_bucle_ya_no_habla_de_recargar():
     from bot.agente import bucle
 
     assert "tras recargar el chat" not in bucle.__doc__
+
+
+# ---------------------------------------------------------------- A7: «Message» abre el chat de OTRA persona
+
+
+def _enviar_por_message(monkeypatch, persona, recordados):
+    escritos, intros = [], []
+    monkeypatch.setattr(chat, "_leer_recuerdos", lambda: None)
+    monkeypatch.setattr(chat, "_guardar_recuerdos", lambda: None)
+    monkeypatch.setattr(chat, "_CIFRADOS", recordados)
+    monkeypatch.setattr(chat, "_por_message", lambda ctx, n, a: setattr(ctx.pagina, "url", f"{B}/messages/t/555/"))
+    monkeypatch.setattr(chat, "ir_y_cerrar", lambda ctx, url: setattr(ctx.pagina, "url", url))
+    monkeypatch.setattr(chat, "_editor_dm", lambda ctx, n: SimpleNamespace(inner_text=lambda: ""))
+    monkeypatch.setattr(chat, "persona_del_chat", lambda ctx: persona)
+    monkeypatch.setattr(chat, "teclear_por_trozos", lambda *a, **k: escritos.append(a[2]))
+    monkeypatch.setattr(chat, "escrito_bien", lambda *_: True)
+    monkeypatch.setattr(chat, "pulsar_intro", lambda ctx: intros.append(1))
+    monkeypatch.setattr(chat, "leer_mensajes", lambda ctx: [])
+    return escritos, intros
+
+
+def test_a7_chat_de_otra_persona_no_se_escribe_ni_se_recuerda(monkeypatch):
+    recordados = {"111": f"{B}/messages/t/555/"}  # recordado por error de otra vez
+    escritos, intros = _enviar_por_message(monkeypatch, "999", recordados)
+    with pytest.raises(chat.ChatSinConfirmar):
+        chat.enviar(_ctx(), "111", "Hola Ana")
+    assert escritos == [] and intros == [] and "111" not in recordados
+
+
+def test_a7_chat_de_la_persona_se_envia_y_se_recuerda(monkeypatch):
+    recordados = {}
+    escritos, intros = _enviar_por_message(monkeypatch, "111", recordados)
+    assert chat.enviar(_ctx(), "111", "Hola Ana").estado == "enviado"
+    assert intros == [1] and recordados == {"111": f"{B}/messages/t/555/"}
+
+
+def test_a7_sin_saber_de_quien_es_se_envia_como_antes(monkeypatch):
+    recordados = {}  # p. ej. chat cifrado cuya cabecera no enlaza: C1, se escribe y se recuerda
+    escritos, intros = _enviar_por_message(monkeypatch, None, recordados)
+    assert chat.enviar(_ctx(), "111", "Hola Ana").estado == "enviado"
+    assert intros == [1] and recordados == {"111": f"{B}/messages/t/555/"}

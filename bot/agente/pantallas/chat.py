@@ -9,7 +9,8 @@ Un solo camino para el DM:
 5. `pulsar_intro`: antes mira el plazo y apunta «pulsado» en el diario. Es el único Intro que publica.
 6. ~2,5 s, vigía y `enviado`. Sin recargar el chat: lo que impide un DM doble es el diario del agente (I1). Si
    debajo de nuestro mensaje ya se ve un aviso de Facebook, se hace caso.
-La bandeja (`abrir_hilo`) sigue confirmando de quién es cada chat por su cabecera.
+La bandeja (`abrir_hilo`) sigue confirmando de quién es cada chat por su cabecera. En el DM, si la cabecera dice
+claramente que el chat es de OTRA persona, no se escribe (ChatSinConfirmar); si no se puede saber, se sigue (C1).
 """
 
 from __future__ import annotations
@@ -474,6 +475,17 @@ def enviar(ctx: Contexto, numero: str, texto: str, marca: str = "", alias: str =
     if editor is None:
         return Envio("cerrado")
     ctx.pagina.wait_for_timeout(ASENTAR_ANTES_DE_ESCRIBIR_MS)
+    try:
+        persona = persona_del_chat(ctx) if numero else None
+    except AvisoFacebook:
+        raise
+    except Exception:  # noqa: BLE001 — sin cabecera legible (p. ej. la ventanita): no se sabe, como antes de C1
+        persona = None
+    if persona and persona != numero:
+        # El chat abierto es claramente de OTRA persona: no se escribe nada y ese chat deja de recordarse.
+        if _CIFRADOS.pop(numero, None):
+            _guardar_recuerdos()
+        raise ctx.error(f"El chat abierto es de {persona}, no de {numero}: no se escribe", ChatSinConfirmar)
     if normalizar(editor.inner_text()):
         vaciar(ctx, editor)  # borrador de otra vez: fuera
     teclear_por_trozos(ctx, editor, texto)
@@ -509,7 +521,7 @@ def enviar(ctx: Contexto, numero: str, texto: str, marca: str = "", alias: str =
     actual = urlparse(ctx.pagina.url or "")
     donde = actual.path if actual.path.startswith("/messages/") and "/messages/new" not in actual.path else None
     donde = donde or (urlparse(_url_de_chat(conocido)).path if conocido else None)
-    if numero and donde:
+    if numero and donde:  # si resultara ser de otra persona, el próximo DM lo ve y lo olvida
         _CIFRADOS[numero] = URL_BASE + donde
         _guardar_recuerdos()
     firma = firmas(numero, mensajes)[nuestros[-1]] if nuestros else None  # la del mensaje visto, si se ve

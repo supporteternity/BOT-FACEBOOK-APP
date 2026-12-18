@@ -96,7 +96,7 @@ def fb_falso(hacer):
 
 
 def test_con_chat_conocido_va_directo(fb_falso):
-    enviar(fb_falso, "123", "hola", marca="m", chat_url="/messages/t/999")
+    enviar(fb_falso, "999", "hola", marca="m", chat_url="/messages/t/999")
     assert fb_falso.visitadas == ["https://www.facebook.com/messages/t/999"]
     assert [e["texto"] for e in fb_falso.enviados] == ["hola"]
 
@@ -109,7 +109,7 @@ def test_sin_chat_va_por_perfil_y_message(fb_falso):
 
 
 def test_no_recarga_el_chat_tras_enviar(fb_falso):
-    enviar(fb_falso, "123", "hola", marca="m", chat_url="/messages/t/999")
+    enviar(fb_falso, "999", "hola", marca="m", chat_url="/messages/t/999")
     assert len(fb_falso.visitadas) == 1
 
 
@@ -136,7 +136,7 @@ def test_la_ventana_del_pin_se_cierra_sin_escribir_en_ella(hacer):
 
 def test_texto_largo_se_escribe_entero(fb_falso):
     texto = "¡Qué onda, salvaje! Vi tu comentario y aquí te mando el link 👉🏼 https://salvaje.com/info " * 3
-    enviar(fb_falso, "123", texto.strip(), marca="m", chat_url="/messages/t/999")
+    enviar(fb_falso, "999", texto.strip(), marca="m", chat_url="/messages/t/999")
     assert [e["texto"] for e in fb_falso.enviados] == [texto.strip()]
 
 
@@ -238,7 +238,7 @@ def _dm(**datos):
 
 
 def test_enviar_dm_con_chat_va_directo_y_lo_devuelve(fb_falso, tmp_path):
-    r = _ejecutor(fb_falso, tmp_path).hacer(_dm(chat="/messages/t/999"), lambda: None)
+    r = _ejecutor(fb_falso, tmp_path).hacer(_dm(numero="999", chat="/messages/t/999"), lambda: None)
     assert fb_falso.visitadas == ["https://www.facebook.com/messages/t/999"]
     assert r["ok"] is True and r["chat"] == "/messages/t/999"
     assert [e["texto"] for e in fb_falso.enviados] == ["hola"]

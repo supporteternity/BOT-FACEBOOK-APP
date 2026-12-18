@@ -65,7 +65,7 @@ Códigos:
 | `autoprueba` | — | `correcta: bool`, `fallos: [str]` |
 | `abrir_sesion` | — | `ventana: true` |
 | `cerrar_sesion` | — | `cerrada: bool` |
-| `actualizar` | lo que defina la fase P4 | lo que devuelva `bot.agente.actualizar.desde_trabajo(datos)`; sin esa función → `no_empezado` |
+| `actualizar` | lo que defina la fase P4 | lo que devuelva `bot.agente.actualizar.desde_trabajo(datos)` (`{"ok": true, "lanzada": true}`: la actualización sigue en un proceso aparte); sin esa función → `no_empezado`. En Windows, si no se puede `CREATE_BREAKAWAY_FROM_JOB`, se lanza como tarea propia `BotFacebookPerfil-actualizar` (CONTRATOS §47); si tampoco se puede, error y no se para nada |
 
 - **`marca`** (decisión): el trozo de texto que identifica el DM de **esa** publicación, p. ej. `utm_content=perfil-<post>`. Lo manda el VPS. El agente no lo inventa. Plan 2.0 (C1): el agente ya no la busca en el chat; el VPS la sigue mandando.
 - `url` de la publicación: si no viene, `https://www.facebook.com/<post_id>`. El enlace al comentario es esa URL con `comment_id=<id>`.
@@ -79,10 +79,10 @@ Uno de:
 - `{"ok": true, ...}`
 - `{"error": "antes_de_enviar", "detalle"?}` — seguro que no se pulsó Intro.
 - `{"error": "tras_enviar", "detalle"?}` — se pulsó Intro y no se pudo confirmar. **Nunca se reintenta.**
-- `{"error": "cerrado"}`, `{"error": "chat_sin_confirmar"}`, `{"error": "no_disponible"}`
+- `{"error": "cerrado"}`, `{"error": "chat_sin_confirmar"}`, `{"error": "no_disponible"}`. `chat_sin_confirmar` en `enviar_dm`/`enviar_mensaje` (CONTRATOS §46): antes de escribir, la cabecera dice claramente que el chat abierto es de OTRA persona; no se escribe nada, el agente olvida ese chat y el VPS lo reintenta a los 5 min (al 2.º, `fallido`). Si no se puede saber de quién es el chat, se escribe igual (C1).
 - `{"error": "parada", "clase": "...", "sin_enviar": bool, "detalle": "..."}`. Clases: `sesion_cerrada`, `verificacion`, `captcha`, `demasiado_rapido`, `restringido`, `suspendida`, `contenido`, `desconocido`.
 - `{"error": "no_empezado", "detalle"?}`, `{"error": "ya_empezado"}`
-- Solo `responder`: `{"error": "sin_caja", "detalle"?}` (nada publicado; el VPS manda el DM igual) y `{"error": "otra_publicacion", "detalle"?}` (CONTRATOS §45: la página abierta no era la publicación pedida; nada escrito, sin DM, el VPS lo reintenta más tarde).
+- Solo `responder`: `{"error": "sin_caja", "detalle"?}` (nada publicado; el VPS manda el DM igual) y `{"error": "otra_publicacion", "detalle"?}` (CONTRATOS §45: la página abierta no era la publicación pedida; nada escrito, sin DM, el VPS lo reintenta más tarde). Un número suelto (`/<n>`, `/videos/<n>`) y un reel (`/reel/<n>`, `/watch?v=<n>`) con el mismo número son la misma publicación; un error de Playwright al abrir el comentario cuenta como intento fallido y también pasa por esa comprobación (§46.3).
 
 Decisiones:
 

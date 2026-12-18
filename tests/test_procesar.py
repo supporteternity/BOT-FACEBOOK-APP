@@ -577,8 +577,9 @@ def test_publica_sin_conexion_se_repite_sin_comprobar(base, falso):
     meter_comentario(base, "c1", "Ana")
     falso.poner("respuesta", httpx.ConnectError, OK)
     procesar_uno(base, falso, "c1")
-    assert fila(base, "c1")["motivo"] is None
-    assert procesar_uno(base, falso, "c1", AHORA + timedelta(minutes=1)) == "completado"
+    assert (fila(base, "c1")["motivo"], fila(base, "c1")["intentos"]) == (None, 0)  # sin conexión: no gasta intento
+    assert procesar_uno(base, falso, "c1", AHORA + timedelta(minutes=1)) == procesar.PUBLICA_ENVIADA
+    assert procesar_uno(base, falso, "c1", AHORA + timedelta(minutes=2)) == "completado"
     assert falso.de("comprobar") == []
 
 

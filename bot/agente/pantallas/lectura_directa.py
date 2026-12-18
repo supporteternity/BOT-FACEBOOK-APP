@@ -155,5 +155,6 @@ def leer_directo(ctx, url: str, conocidos: set[str]) -> dict | None:
     if not cs:
         log.info("Lectura directa sin comentarios en %s: se lee con Chrome", url)
         return None
+    log.info("Lectura directa bien: %s comentarios de %s", len(cs), url)
     return {"comentarios": cs, "filtro": "recientes" if INTENT_RECIENTES else "todos", "fin": cursor is None,
             "conocido": any(c["id"] in conocidos for c in cs), "origen": "directo"}

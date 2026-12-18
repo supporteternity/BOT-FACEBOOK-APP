@@ -7,6 +7,7 @@ real): imitan la forma que ya lee `comentarios.py`. Sin comprobar contra el Face
 from __future__ import annotations
 
 import json
+import logging
 import os
 import random
 from pathlib import Path
@@ -115,10 +116,12 @@ def test_gql_post_y_reel_dan_los_mismos_campos_y_las_respuestas_con_su_padre():
     assert all(set(c) == CAMPOS for c in comentarios_de_gql(_fixture("gql_post.json")))
 
 
-def test_reel_se_lee_con_su_consulta_y_el_numero_del_reel(http):
+def test_reel_se_lee_con_su_consulta_y_el_numero_del_reel(http, caplog):
     h = http(HttpFalso(_html(), [_fixture("gql_reel.json")]))
-    r = leer_directo(Ctx(), f"{B}/reel/2000000001", set())
+    with caplog.at_level(logging.INFO, logger="bot.agente.pantallas.lectura_directa"):
+        r = leer_directo(Ctx(), f"{B}/reel/2000000001", set())
     assert r["origen"] == "directo" and r["filtro"] == "todos" and r["fin"] is True
+    assert f"Lectura directa bien: 4 comentarios de {B}/reel/2000000001" in caplog.text  # rastro para la prueba real
     assert {c["id"] for c in r["comentarios"]} == {"3000000001", "3000000002", "3000000003", "3000000004"}
     (form,) = h.posts
     assert form["doc_id"] == "1111" and form["fb_api_req_friendly_name"] == CONSULTA_REEL

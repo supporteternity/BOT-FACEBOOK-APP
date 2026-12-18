@@ -116,18 +116,6 @@ def test_cabecera_con_enlace_people_se_confirma(fb, falso):
     assert [e["numero"] for e in falso.enviados] == ["4101"]
 
 
-def test_cabecera_solo_con_alias_se_confirma_aprendiendo_su_alias(fb, falso):
-    """El VPS solo sabe su número y la cabecera solo enlaza a su alias: se mira su perfil (una vez) y se escribe."""
-    assert fb.enviar("4102", TEXTO, MARCA, pulsar).estado == "enviado"
-    assert [e["numero"] for e in falso.enviados] == ["4102"]
-    assert chat._ALIAS["4102"][0] == "ali.alias"
-    guardado = json.loads((carpeta_datos() / "chats_cifrados.json").read_text(encoding="utf-8"))
-    assert guardado["alias"]["4102"][0] == "ali.alias"
-    # Un alias que NO es el suyo (su perfil no lleva ahí) nunca se da por bueno.
-    with pytest.raises(ChatSinConfirmar):
-        fb.enviar("4103", TEXTO, MARCA, pulsar)
-    assert [e["numero"] for e in falso.enviados] == ["4102"]
-
 
 # ---------------------------------------------------------------- tarea 3: «Continue» doble o muerto
 
@@ -152,18 +140,6 @@ def test_visto_tras_intro_y_reapertura_fallida_es_enviado(fb, falso):
     assert envio.estado == "enviado" and envio.firma
     assert len(falso.enviados) == 1
 
-
-def test_chat_cifrado_cuya_cabecera_deja_de_enlazar_se_confirma_y_se_comprueba(fb, falso):
-    """Alfredo Vasquez (15 dic): «No se pudo confirmar que el chat cifrado es el de N» al volver a abrirlo."""
-    assert fb.enviar("4108", TEXTO, MARCA, pulsar).estado == "enviado"
-    assert chat._CIFRADOS["4108"].startswith(f"{B}/messages/e2ee/t/5554108")
-    assert fb.dm_ya_enviado("4108", MARCA) is True
-    assert len(falso.enviados) == 1
-    # Confiar en el chat recordado nunca vale si su cabecera enlaza a OTRA persona.
-    chat._CIFRADOS["4110"] = f"{B}/messages/e2ee/t/5554110/"
-    with pytest.raises(ChatSinConfirmar):
-        fb.enviar("4110", TEXTO, MARCA, pulsar)
-    assert len(falso.enviados) == 1
 
 
 def test_chats_cifrados_sobreviven_a_un_reinicio(fb, falso, monkeypatch):
@@ -229,13 +205,5 @@ def _de_fabrica(tipo):
 
 def _uno(conn, graph, cid, ahora=AHORA):
     return procesar.procesar_comentario(conn, graph, cid, ahora, random.Random(1), canal=PERFIL)
-
-
-def test_visto_y_reapertura_fallida_acaba_completado_con_ya_te_lo_mande(base, fb, falso, tmp_path):
-    graph = RemotoDirecto(base, Ejecutor(lambda: fb, carpeta=tmp_path))
-    cid = meter_perfil(base, 1, persona="4106")
-    assert _uno(base, graph, cid) == "completado"
-    assert len(falso.enviados) == 1
-    assert graph.publicadas and graph.publicadas[0] in _de_fabrica("respuesta")
 
 

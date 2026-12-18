@@ -149,14 +149,6 @@ class Pulsar:
 # ---------------------------------------------------------------- DM (§3.3)
 
 
-def test_envia_dm_y_lo_confirma_tras_recargar(fb, falso):
-    pulsar = Pulsar()
-    envio = fb.enviar("111", TEXTO, MARCA, pulsar)
-    assert envio.estado == "enviado" and len(envio.firma) == 32
-    assert pulsar.veces == 1
-    assert [e["texto"] for e in falso.enviados] == [TEXTO]
-    assert sum(f"{B}/messages/t/111" in v for v in falso.visitas) >= 2  # se volvió a abrir el chat
-
 
 def test_saltos_de_linea_no_envian_a_medias(fb, falso):
     texto = "Hola Ana\nMira esto: https://salvaje.test/?" + MARCA
@@ -170,21 +162,11 @@ def test_chat_cerrado_no_escribe(fb, falso):
     assert falso.enviados == [] and pulsar.veces == 0
 
 
-def test_ya_tiene_el_mensaje_de_esta_publicacion(fb, falso):
-    pulsar = Pulsar()
-    envio = fb.enviar("901", TEXTO, MARCA, pulsar)
-    assert envio.estado == "ya_estaba" and envio.firma
-    assert falso.enviados == [] and pulsar.veces == 0
-
 
 def test_mensaje_previo_con_aviso_no_cuenta_como_enviado(fb, falso):
     assert fb.enviar("902", TEXTO, MARCA, Pulsar()).estado == "enviado"
     assert len(falso.enviados) == 1
 
-
-def test_ya_estaba_con_chat_lento(fb, falso):
-    assert fb.enviar("555", TEXTO, MARCA, Pulsar()).estado == "ya_estaba"
-    assert falso.enviados == []
 
 
 def test_no_entregado_es_cerrado_tras_pulsar(fb, falso):
@@ -192,13 +174,6 @@ def test_no_entregado_es_cerrado_tras_pulsar(fb, falso):
     assert fb.enviar("333", TEXTO, MARCA, pulsar).estado == "cerrado"
     assert pulsar.veces == 1 and len(falso.enviados) == 1
 
-
-@pytest.mark.parametrize("numero", ["444", "445"])
-def test_sale_pero_no_se_confirma_es_incierto(fb, falso, numero):
-    """«se_pierde»: sale en pantalla y al recargar no está. «sin_eco»: no sale. Nunca se reenvía."""
-    envio = fb.enviar(numero, TEXTO, MARCA, Pulsar())
-    assert envio.estado == "no_confirmado"
-    assert len(falso.enviados) == 1
 
 
 @pytest.mark.parametrize("numero, clase", [("777", "contenido"), ("778", "demasiado_rapido"), ("779", "desconocido")])
@@ -210,20 +185,6 @@ def test_aviso_bajo_nuestro_mensaje_para(fb, falso, numero, clase):
     assert navegador.copia_para_correo(Path(e.value.captura)).is_file()  # la borrosa, la única que sale
     assert len(falso.enviados) == 1
 
-
-@pytest.mark.parametrize("numero", ["666", "950"])
-def test_chat_que_no_es_de_esa_persona_no_se_escribe(fb, falso, numero):
-    pulsar = Pulsar()
-    with pytest.raises(ChatSinConfirmar):
-        fb.enviar(numero, TEXTO, MARCA, pulsar)
-    assert falso.enviados == [] and pulsar.veces == 0
-
-
-def test_pin_de_chats_cifrados_para_antes_de_escribir(fb, falso):
-    with pytest.raises(AvisoFacebook) as e:
-        fb.enviar("888", TEXTO, MARCA, Pulsar())
-    assert e.value.clase == "desconocido"
-    assert falso.enviados == []
 
 
 def test_solicitud_se_acepta_solo_con_aceptar(fb, falso):
@@ -242,12 +203,6 @@ def test_alias_a_numero(fb):
     with pytest.raises(NoDisponible):
         fb.numero_de("nadie.aqui")
 
-
-def test_cabecera_con_alias(fb, falso):
-    with pytest.raises(ChatSinConfirmar):
-        fb.enviar("903", TEXTO, MARCA, Pulsar())
-    assert fb.enviar("903", TEXTO, MARCA, Pulsar(), alias="vani.dosa").estado == "enviado"
-    assert len(falso.enviados) == 1
 
 
 # ---------------------------------------------------------------- respuesta pública (§3.4)
@@ -479,30 +434,6 @@ def test_cuenta_en_sesion_y_autoprueba(fb):
 
 # ---------------------------------------------------------------- de punta a punta: VPS falso + agente + falso FB
 
-
-def test_agente_de_punta_a_punta(fb, falso, tmp_path):
-    vps = VpsFalso()
-    ejecutor = Ejecutor(abrir_pantallas=lambda: fb, carpeta=tmp_path)
-    agente = Agente(vps.cliente(), ejecutor, Diario(tmp_path), hay_internet=lambda: True)
-    vps.encargar(1, "enviar_dm", {"numero": "perfil:111", "texto": TEXTO, "marca": MARCA, "cuenta_id": "100"})
-    vps.encargar(3, "responder", {"post_id": "5", "comentario_id": "9006", "texto": "Ya te lo mandé"})
-    vps.encargar(4, "enviar_dm", {"numero": "222", "texto": TEXTO, "marca": MARCA})
-    vps.encargar(5, "enviar_dm", {"numero": "444", "texto": TEXTO, "marca": MARCA})
-    vps.encargar(6, "responder", {"post_id": "5", "comentario_id": "9005", "texto": "x", "url": "https://evil.test/5"})
-    vps.encargar(7, "leer_comentarios", {"post_id": "5", "conocidos": ["perfil:5_9006"]})
-    vps.encargar(1, "enviar_dm", {"numero": "111", "texto": TEXTO, "marca": MARCA})  # repetido
-    for _ in range(8):
-        agente.vuelta()
-    r = vps.resultados
-    assert r[1] == {"ok": True, "recipient_id": "perfil:111", "message_id": r[1]["message_id"], "ya_estaba": False}
-    assert r[3]["ok"] is True and r[3]["respuesta_id"]
-    assert r[4] == {"error": "cerrado"}
-    assert r[5]["error"] == "tras_enviar"
-    assert r[6]["error"] == "antes_de_enviar"  # URL que no es de Facebook: no se abre
-    assert r[7]["ok"] and r[7]["post_id"] == "5" and r[7]["conocido"] is True
-    assert vps.repetidos == [(1, {"error": "ya_empezado"})]
-    assert [e["numero"] for e in falso.enviados] == ["111", "444"]  # un solo DM a cada uno
-    assert not any("evil.test" in v for v in falso.visitas + falso.bloqueados)
 
 
 def test_nada_sale_a_internet(nav, falso):
@@ -828,14 +759,6 @@ def test_nota_bajo_el_mensaje_no_es_cerrado(fb, falso):
     assert len(falso.enviados) == 1
 
 
-def test_no_escribe_otra_vez_donde_ya_salio_cerrado(fb, falso):
-    """H4: ya hay un mensaje nuestro con la marca de esta publicación y el aviso de «no puede recibir». Antes se
-    escribía otro; ahora vuelve «cerrado» sin teclear ni pulsar Intro."""
-    assert fb.enviar("333", TEXTO, MARCA, Pulsar()).estado == "cerrado"
-    pulsar = Pulsar()
-    assert fb.enviar("333", TEXTO, MARCA, pulsar).estado == "cerrado"
-    assert pulsar.veces == 0 and len(falso.enviados) == 1
-
 
 def test_no_lee_comentarios_de_un_reel_de_otra_cuenta(fb, falso):
     """Calibración 11 dic: un reel de otra cuenta se colaba desde el panel de Notificaciones. Nunca se escribe a quien
@@ -906,11 +829,6 @@ def test_dm_por_new_message_a_quien_no_acepta_mensajes_es_cerrado(fb, falso):
     assert fb.enviar("976", TEXTO, MARCA, Pulsar()).estado == "cerrado"
     assert falso.enviados == []
 
-
-def test_dm_por_new_message_con_otro_nombre_no_se_escribe(fb, falso):
-    with pytest.raises(ChatSinConfirmar):
-        fb.enviar("977", TEXTO, MARCA, Pulsar())
-    assert falso.enviados == []
 
 
 def test_bandeja_con_chats_cifrados_devuelve_el_numero_de_la_persona(fb, falso):

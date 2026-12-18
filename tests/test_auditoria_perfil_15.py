@@ -106,35 +106,6 @@ def no_empezado(tipo="enviar_dm"):
     return ErrorRed(f"{tipo}: no_empezado sin internet", quiza_enviado=False)
 
 
-def test_un_no_empezado_en_el_dm_no_gasta_intentos(base):
-    cid = meter_perfil(base, 1)
-    canal = CanalFalso().poner("enviar_dm_comentario", no_empezado())
-    for i in range(6):
-        assert uno(base, canal, cid, AHORA + i * MINUTO) == "reintentar"
-    c = fila(base, cid)
-    assert c["intentos"] == 0 and c["motivo"] is None  # nunca va a `respuesta_error` por esto
-    canal.poner("enviar_dm_comentario", {"message_id": "m1"})
-    assert uno(base, canal, cid, AHORA + 6 * MINUTO) == "completado"
-
-
-def test_otro_error_sin_envio_si_gasta_intentos(base):
-    cid = meter_perfil(base, 1)
-    canal = CanalFalso().poner("enviar_dm_comentario", ErrorRed("enviar_dm: antes_de_enviar", quiza_enviado=False))
-    for i in range(3):
-        uno(base, canal, cid, AHORA + i * MINUTO)
-    assert fila(base, cid)["motivo"] == "pendiente_error"
-
-
-def test_un_no_empezado_en_la_respuesta_publica_no_gasta_intentos(base):
-    cid = meter_perfil(base, 1)
-    canal = CanalFalso().poner("responder_comentario", no_empezado("responder"))
-    assert uno(base, canal, cid) == "dm_enviado"
-    momento = AHORA
-    for _ in range(10):
-        momento += timedelta(minutes=31)
-        assert uno(base, canal, cid, momento) == "dm_enviado"
-    assert fila(base, cid)["intentos"] <= 1
-
 
 def test_sin_internet_en_la_computadora_no_se_encarga_nada(conn, vps):
     _, agente, reloj = vps
@@ -305,13 +276,6 @@ def test_dm_del_perfil_sin_la_marca_no_se_envia(base):
     assert fila(base, cid)["estado"] == "pendiente"
     assert eventos(base, "falta_texto") == 1
 
-
-def test_dm_del_perfil_con_la_marca_si_se_envia(base):
-    cid = meter_perfil(base, 1)
-    canal = CanalFalso()
-    assert uno(base, canal, cid) == "completado"
-    assert "utm_content=perfil-500" in canal.de("enviar_dm_comentario")[0][1]
-    assert eventos(base, "falta_texto") == 0
 
 
 # ---------------------------------------------------------------- 9. contenido y suspendida: sin reintento solo

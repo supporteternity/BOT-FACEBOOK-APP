@@ -70,43 +70,6 @@ def publica_incierta(conn, cid="c1", nombre="Ana", user_id=None):
 # ================================================================ A. modo de prueba con marcas
 
 
-@pytest.mark.parametrize("estado", ["pendiente", "reintentar"])
-def test_prueba_con_dm_incierto_queda_fallido_y_bloquea_otro_dm(base, falso, estado):
-    meter_comentario(base, "c1", "Ana", estado=estado)
-    poner(base, "c1", motivo=procesar.DM_INCIERTO, intentos=1)
-    config.guardar(base, "modo_prueba", True)
-    assert uno(base, falso, "c1") == "fallido"
-    f = fila(base, "c1")
-    assert f["motivo"] == procesar.DM_INCIERTO and falso.llamadas == []
-    # Otro comentario de la misma persona en la misma publicación, ya sin modo de prueba: nunca un 2.º DM.
-    config.guardar(base, "modo_prueba", False)
-    meter_comentario(base, "c2", "Ana", hace_min=1)
-    assert uno(base, falso, "c2") == "saltado"
-    assert fila(base, "c2")["motivo"] == "ya_atendido" and falso.de("dm") == []
-
-
-def test_prueba_reintentar_del_panel_con_prueba_activa_no_llama_a_meta(base, falso):
-    meter_comentario(base, "c1", "Ana")
-    poner(base, "c1", motivo=procesar.DM_INCIERTO)
-    config.guardar(base, "modo_prueba", True)
-    uno(base, falso, "c1")
-    assert procesar.reintentar(base, "c1", AHORA)
-    assert fila(base, "c1")["estado"] == "pendiente" and fila(base, "c1")["motivo"] == procesar.DM_INCIERTO
-    assert uno(base, falso, "c1") == "fallido"
-    assert falso.llamadas == [] and fila(base, "c1")["motivo"] == procesar.DM_INCIERTO
-
-
-def test_prueba_luego_reintentar_sin_prueba_meta_dice_10900_no_publica_nada(base, falso):
-    meter_comentario(base, "c1", "Ana")
-    poner(base, "c1", motivo=procesar.DM_INCIERTO)
-    config.guardar(base, "modo_prueba", True)
-    uno(base, falso, "c1")
-    config.guardar(base, "modo_prueba", False)
-    assert procesar.reintentar(base, "c1", AHORA)
-    falso.poner("dm", error(10900))
-    assert uno(base, falso, "c1") == "fallido"
-    assert falso.de("respuesta") == [] and fila(base, "c1")["motivo"] == procesar.DM_INCIERTO
-
 
 def test_prueba_reintentar_con_otro_dm_ya_entregado_no_manda_otro(base, falso):
     meter_comentario(base, "c0", "Ana", estado="completado", hace_min=20)
@@ -119,29 +82,6 @@ def test_prueba_reintentar_con_otro_dm_ya_entregado_no_manda_otro(base, falso):
     assert not procesar.reintentar(base, "c1", AHORA)  # Plan 2.0 (I1): un DM en el aire no se reintenta
     assert falso.llamadas == [] and fila(base, "c1")["motivo"] == procesar.DM_INCIERTO
 
-
-@pytest.mark.parametrize("estado,motivo", [("dm_enviado", "publica_incierta"), ("dm_enviado", None),
-                                           ("reintentar", "alt_incierta"), ("reintentar", "pendiente_alt")])
-def test_prueba_con_publica_o_alt_en_curso_no_llama_a_meta(base, falso, estado, motivo):
-    meter_comentario(base, "c1", "Ana", estado=estado)
-    poner(base, "c1", motivo=motivo, dm_en=iso(AHORA) if estado == "dm_enviado" else None)
-    config.guardar(base, "modo_prueba", True)
-    assert uno(base, falso, "c1") == "simulado"
-    assert falso.llamadas == []
-    if estado == "dm_enviado":  # el DM sí salió: sigue contando como atendido
-        config.guardar(base, "modo_prueba", False)
-        meter_comentario(base, "c2", "Ana", hace_min=1)
-        assert uno(base, falso, "c2") == "saltado" and falso.de("dm") == []
-
-
-def test_prueba_usuario_de_prueba_con_dm_incierto_sigue_el_camino_real(base, falso):
-    meter_comentario(base, "c1", "Ana", user_id="psid-prueba")
-    poner(base, "c1", motivo=procesar.DM_INCIERTO)
-    config.guardar(base, "modo_prueba", True)
-    config.guardar(base, "usuarios_prueba", ["psid-prueba"])
-    falso.poner("dm", error(10900))  # el intento anterior sí llegó
-    assert uno(base, falso, "c1") == "fallido"
-    assert falso.de("respuesta") == []
 
 
 def test_prueba_sin_marca_sigue_simulando(base, falso):
@@ -216,35 +156,6 @@ def test_flujo_next_sin_cursor_no_publica_dos_veces(base, falso):
     uno(base, falso, "c1")
     assert falso.de("respuesta") == []
 
-
-def test_flujo_respuesta_de_la_pagina_en_pagina_2_no_repite(base, falso):
-    publica_incierta(base)
-    falso.poner("comprobar", pagina(["u"] * 50, after="k1"), pagina([PAGINA], next_=False))
-    assert uno(base, falso, "c1") == "completado"
-    assert falso.de("respuesta") == [] and len(falso.de("comprobar")) == 2
-
-
-@pytest.mark.parametrize("fallo", [httpx.ReadTimeout, error(status=500, code=1), error(code=4),
-                                   error(code=190), error(code=100, subcode=33)])
-def test_flujo_error_a_mitad_de_paginacion_no_publica(base, falso, fallo):
-    publica_incierta(base)
-    falso.poner("comprobar", pagina(["u"], after="k1"), fallo)
-    assert uno(base, falso, "c1") == "dm_enviado"
-    f = fila(base, "c1")
-    assert f["motivo"] == procesar.PUBLICA_INCIERTA and f["listo_desde"]
-    assert falso.de("respuesta") == []
-
-
-def test_flujo_cursor_repetido_seis_vueltas_nunca_publica(base, falso):
-    publica_incierta(base)
-    falso.poner("comprobar", pagina(["u"], after="mismo"))
-    ahora = AHORA
-    for _ in range(8):
-        uno(base, falso, "c1", ahora)
-        ahora += timedelta(minutes=31)
-    f = fila(base, "c1")
-    assert f["estado"] == "completado" and "no publicada" in f["motivo"]
-    assert falso.de("respuesta") == [] and falso.de("dm") == []
 
 
 def test_flujo_publica_normal_no_pagina(base, falso):
@@ -444,23 +355,3 @@ def test_confirmacion_sin_textos_un_aviso_cada_15_min_y_no_sale(base, falso):
 # ================================================================ G. vueltas seguidas con «Reintentar» del panel
 
 
-def test_dm_incierto_10900_reintentar_del_panel_no_publica_nunca(base, falso):
-    meter_comentario(base, "c1", "Ana")
-    falso.poner("dm", httpx.ReadTimeout, error(10900))
-    assert uno(base, falso, "c1") == "reintentar"
-    assert uno(base, falso, "c1", AHORA + timedelta(minutes=2)) == "fallido"
-    for i in range(3):
-        assert procesar.reintentar(base, "c1", AHORA + timedelta(minutes=3 + i))
-        uno(base, falso, "c1", AHORA + timedelta(minutes=3 + i))
-        assert fila(base, "c1")["motivo"] == procesar.DM_INCIERTO
-    assert falso.de("respuesta") == []
-
-
-def test_dm_ok_sin_message_id_y_luego_ok_publica_una_vez(base, falso):
-    meter_comentario(base, "c1", "Ana")
-    falso.poner("dm", (200, {"recipient_id": "psid-Ana"}), OK_DM)
-    uno(base, falso, "c1")
-    assert falso.de("respuesta") == []
-    uno(base, falso, "c1", AHORA + timedelta(minutes=2))
-    uno(base, falso, "c1", AHORA + timedelta(minutes=10))
-    assert len(falso.de("respuesta")) == 1

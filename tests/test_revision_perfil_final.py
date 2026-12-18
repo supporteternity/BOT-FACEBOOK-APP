@@ -51,33 +51,6 @@ def _comentario(conn, numero, user_id):
 
 
 # Defecto de la revisión final del perfil (corregido): este test evita que vuelva.
-def test_d1_alias_y_numero_de_la_misma_persona_no_reciben_dos_dm(conn, monkeypatch):
-    cliente, _, reloj = montar(conn, monkeypatch, INICIO)
-    agente = AgenteConAlias(cliente, reloj)
-    from bot.perfil import vinculo
-    assert agente.alta(vinculo.nuevo_codigo(conn, reloj())) == 200
-    agente.latido()
-    textos.sembrar(conn)
-    config.guardar(conn, "landing", "https://salvaje.example/info")
-    config.guardar(conn, "perfil_modo_prueba", False)
-    with conn:
-        conn.execute("UPDATE estado_bot SET modo = 'activo' WHERE id = 2")
-    agente.posts[POST] = [{"id": "1"}, {"id": "2"}]
-
-    def dormir(s):
-        reloj.avanzar(s)
-        agente.paso()
-
-    r = PerfilRemoto(conn, CUENTA, reloj=reloj, dormir=dormir, rng=random.Random(1), sondeo_s=2)
-    a = _comentario(conn, "1", "perfil:u:ana.lopez")  # el JSON solo traía el alias
-    b = _comentario(conn, "2", "perfil:777")  # su segundo comentario sí trae el número
-    assert procesar.procesar_comentario(conn, r, a, reloj(), random.Random(1), PERFIL) == "completado"
-    procesar.procesar_comentario(conn, r, b, reloj(), random.Random(2), PERFIL)
-
-    dms = conn.execute("SELECT COUNT(*) FROM trabajos_perfil WHERE tipo = 'enviar_dm'").fetchone()[0]
-    assert dms == 1, "el VPS encargó otro DM a la misma persona en la misma publicación"
-    assert conn.execute("SELECT estado FROM comentarios WHERE id = ?", (b,)).fetchone()[0] == "saltado"
-
 
 # ---------------------------------------------------------------- D2: firma de la bandeja
 

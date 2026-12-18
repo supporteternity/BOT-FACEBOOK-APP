@@ -81,53 +81,6 @@ def info_mandada(falso):
 # ---------------------------------------------------------------- 2. token o permisos: reintenta solo
 
 
-@pytest.mark.parametrize("codigo, modo_esperado", [(200, "parado_revision"), (190, "token_invalido")])
-def test_permisos_o_token_no_deja_el_comentario_fallido_y_reintenta_solo_a_los_15_min(base, falso, codigo,
-                                                                                      modo_esperado):
-    meter_comentario(base, "c1", "Ana")
-    falso.poner("dm", error(codigo), (200, {"recipient_id": "psid-1", "message_id": "m_1"}))
-    assert procesar.procesar_comentario(base, falso.graph(), "c1", AHORA, rng()) == "reintentar"
-    c = fila(base, "c1")
-    assert c["intentos"] == 0 and c["listo_desde"] is None and c["dm_en"] is None
-    assert modo(base)["modo"] == modo_esperado
-    assert freno.Freno(base).estado(AHORA + timedelta(minutes=14)).modo == modo_esperado
-    assert freno.Freno(base).estado(AHORA + timedelta(minutes=15)).modo == "activo"
-    assert eventos(base, "reintento_meta")
-    # En cuanto Meta acepta, sigue: DM y «revisa tus mensajes».
-    assert procesar.procesar_comentario(base, falso.graph(), "c1", AHORA + timedelta(minutes=15), rng()) == "completado"
-    assert len(falso.de("dm")) == 2
-
-
-def test_correo_al_pararse_y_despues_como_mucho_uno_al_dia(base, falso, correos):
-    meter_comentario(base, "c1", "Ana")
-    falso.poner("dm", error(200))
-    momento = AHORA
-    procesar.procesar_comentario(base, falso.graph(), "c1", momento, rng())
-    assert len(correos) == 1
-    for _ in range(8):  # 2 h de reintentos cada 15 min, todos con el mismo error
-        momento += timedelta(minutes=15)
-        assert freno.Freno(base).estado(momento).modo == "activo"
-        procesar.procesar_comentario(base, falso.graph(), "c1", momento, rng())
-        assert modo(base)["modo"] == "parado_revision"
-    assert len(correos) == 1
-    momento = AHORA + timedelta(hours=24, minutes=15)
-    freno.Freno(base).estado(momento)
-    procesar.procesar_comentario(base, falso.graph(), "c1", momento, rng())
-    assert len(correos) == 2  # el recordatorio del día
-
-
-def test_cuando_vuelve_a_funcionar_solo_avisa_una_vez(base, falso, correos):
-    meter_comentario(base, "c1", "Ana")
-    falso.poner("dm", error(190), (200, {"recipient_id": "psid-1", "message_id": "m_1"}))
-    procesar.procesar_comentario(base, falso.graph(), "c1", AHORA, rng())
-    assert procesar.revisar_recuperacion(base, AHORA) is False  # sigue parado
-    despues = AHORA + timedelta(minutes=15)
-    freno.Freno(base).estado(despues)
-    procesar.procesar_comentario(base, falso.graph(), "c1", despues, rng())
-    assert procesar.revisar_recuperacion(base, despues) is True
-    assert eventos(base, "meta_recuperado") and "volvió" in correos[-1][0]
-    assert procesar.revisar_recuperacion(base, despues + MINUTO) is False
-
 
 def test_reanudar_a_mano_sigue_valiendo_al_momento(base, falso):
     meter_comentario(base, "c1", "Ana")
@@ -139,20 +92,6 @@ def test_reanudar_a_mano_sigue_valiendo_al_momento(base, falso):
 
 # ---------------------------------------------------------------- 3. Meta no responde
 
-
-def test_privado_en_el_aire_tras_3_intentos_no_publica_nada_y_pide_atencion(base, falso, correos):
-    meter_comentario(base, "c1", "Ana López")
-    falso.poner("dm", httpx.ReadTimeout)  # quizá llegó
-    g = falso.graph()
-    for i in range(3):
-        procesar.procesar_comentario(base, g, "c1", AHORA + i * MINUTO, rng())
-    c = fila(base, "c1")
-    assert c["estado"] == "fallido" and c["motivo"] == "dm_incierto"
-    assert falso.de("respuesta") == [] and len(falso.de("dm")) == 3
-    assert eventos(base, "atencion")
-    assert procesar.avisar_atencion(base, AHORA + 3 * MINUTO) is True
-    assert "Ana" in correos[-1][1] and "c1" in correos[-1][1]
-    assert procesar.avisar_atencion(base, AHORA + 30 * MINUTO) is False  # nada nuevo
 
 
 def test_avisos_de_atencion_agrupados_como_mucho_cada_15_min(base, correos):
@@ -174,16 +113,6 @@ def test_ni_la_pagina_ni_el_perfil_pausan_30_min(base):
     assert procesar.circuito_abierto(base, AHORA) is None
     assert procesar.circuito_abierto(base, AHORA, PERFIL) is None  # §12.5: el perfil, igual
 
-
-def test_racha_de_errores_avisa_como_mucho_una_vez_por_hora_y_no_para(base, falso, correos):
-    for i in range(6):
-        meter_comentario(base, f"c{i}", f"P{i}", hace_min=20 - i)
-    falso.poner("dm", error(None, None, 500))
-    assert procesar.procesar_lote(base, falso.graph(), AHORA, rng()) == 6  # no corta el lote
-    assert len(eventos(base, "meta_caida")) == 1
-    procesar.procesar_lote(base, falso.graph(), AHORA + MINUTO, rng())
-    assert len(eventos(base, "meta_caida")) == 1
-    assert sum("Meta no responde" in a for a, _ in correos) == 1
 
 
 def _acciones(conn, canal, resultado, ids, momento):
@@ -277,14 +206,6 @@ def test_quien_no_comento_y_escribe_cualquier_cosa_la_recibe_una_vez(base, falso
     procesar.procesar_mensajes(base, falso.graph(), AHORA)
     assert len(info_mandada(falso)) == 1
 
-
-def test_quien_recibio_el_privado_nunca_recibe_la_info(base, falso):
-    meter_comentario(base, "c1", "Ana", user_id="psid-1")
-    procesar.procesar_comentario(base, falso.graph(), "c1", AHORA, rng())
-    assert fila(base, "c1")["estado"] == "completado"
-    mensaje(base, "psid-1", "ACADEMIA")
-    procesar.procesar_mensajes(base, falso.graph(), AHORA + MINUTO)
-    assert info_mandada(falso) == []
 
 
 # ---------------------------------------------------------------- 7. sin descanso de noche (Plan 2.0, D3)

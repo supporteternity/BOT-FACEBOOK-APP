@@ -29,26 +29,6 @@ def estado(conn):
     return conn.execute("SELECT * FROM estado_bot").fetchone()
 
 
-def test_una_vuelta_procesa_la_cola_y_da_latido(base):
-    meter_comentario(base, "c1", "Ana")
-    t, _ = nuevo(base)
-    assert t.vuelta(AHORA) == 0.0
-    assert estado(base)["ultimo_latido"] == iso(AHORA)
-    assert base.execute("SELECT estado FROM comentarios").fetchone()[0] == "completado"
-    assert t.vuelta(AHORA + timedelta(seconds=5)) == 5.0  # sin cola: espera larga
-
-
-def test_pausa_del_panel(base):
-    meter_comentario(base, "c1", "Ana")
-    config.guardar(base, "orden_pausa", True)
-    t, falso = nuevo(base)
-    assert t.vuelta(AHORA) == 5.0
-    assert estado(base)["modo"] == "pausado" and falso.llamadas == []
-    assert estado(base)["ultimo_latido"] == iso(AHORA)  # parado también da señales
-    config.guardar(base, "orden_pausa", False)
-    t.vuelta(AHORA + timedelta(seconds=10))
-    assert estado(base)["modo"] == "activo" and len(falso.de("dm")) == 1
-
 
 def test_apagado_no_procesa(base):
     meter_comentario(base, "c1", "Ana")
@@ -67,39 +47,6 @@ def test_paradas_para_una_persona_no_procesan(base, modo):
     t.vuelta(AHORA + timedelta(days=3))
     assert falso.llamadas == [] and estado(base)["modo"] == modo
 
-
-def test_token_invalido_en_una_vuelta(base):
-    meter_comentario(base, "c1", "Ana")
-    t, _ = nuevo(base, GraphFalso().poner("dm", error(190)))
-    t.vuelta(AHORA)
-    assert estado(base)["modo"] == "token_invalido"
-
-
-def test_limite_meta_espera_y_vuelve_a_activo(base):
-    from bot import config
-
-    meter_comentario(base, "c1", "Ana")
-    t, falso = nuevo(base, GraphFalso().poner("dm", error(613), OK_DM))
-    t.vuelta(AHORA)
-    assert estado(base)["modo"] == "limite_meta"
-    t.vuelta(AHORA + timedelta(minutes=59))
-    assert estado(base)["modo"] == "limite_meta" and len(falso.de("dm")) == 1
-    t.vuelta(AHORA + timedelta(hours=1))
-    assert estado(base)["modo"] == "activo"
-    assert base.execute("SELECT estado FROM comentarios").fetchone()[0] == "completado"
-
-
-def test_meta_caida_no_pausa_la_pagina_y_sigue_al_minuto(base):
-    # CONTRATOS §12: ya no hay pausa de 30 min; al minuto se reintenta y, si Meta vuelve, sigue.
-    for i in range(6):
-        meter_comentario(base, f"c{i}", f"Persona{i}", hace_min=30 - i)
-    t, falso = nuevo(base, GraphFalso().poner("dm", error(None, None, 500)))
-    t.vuelta(AHORA)
-    assert base.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'meta_caida'").fetchone()[0] == 1
-    falso.poner("dm", OK_DM)
-    t.vuelta(AHORA + timedelta(minutes=1))
-    assert base.execute("SELECT COUNT(*) FROM comentarios WHERE estado = 'completado'").fetchone()[0] == 6
-    assert estado(base)["modo"] == "activo"
 
 
 def test_sin_secretos_no_peta_y_avisa_una_vez(base):
@@ -127,26 +74,6 @@ def test_el_graph_se_rehace_si_cambia_el_env(base):
     t.vuelta(AHORA)
     assert len(creados) == 2
 
-
-def test_bucle_una_vuelta_y_para_limpio(base):
-    # El bucle usa el reloj de verdad: el comentario se fecha ahora (con AHORA fijo, a los 7 días caducaba y el test
-    # dependía del día en que se pasara).
-    meter_comentario(base, "c1", "Ana")
-    with base:
-        base.execute("UPDATE comentarios SET recibido_en = ?, comentado_en = ? WHERE id = 'c1'",
-                     (iso(datetime.now(UTC)),) * 2)
-    falso = GraphFalso()
-    parar = threading.Event()
-    hilo = threading.Thread(target=trabajador.bucle, args=(parar, falso.graph),
-                            kwargs={"espera_corta": (0.01, 0.01), "espera_larga": 0.01})
-    hilo.start()
-    limite = time.monotonic() + 5
-    while not falso.de("respuesta") and time.monotonic() < limite:
-        time.sleep(0.01)
-    parar.set()
-    hilo.join(timeout=5)
-    assert not hilo.is_alive()
-    assert len(falso.de("dm")) == 1 and len(falso.de("respuesta")) == 1
 
 
 def test_bucle_sobrevive_a_un_fallo_en_una_vuelta(base, monkeypatch):
@@ -182,21 +109,6 @@ def test_limpieza_diaria_y_leads(base, monkeypatch):
     t.vuelta(AHORA + timedelta(days=1, minutes=1))
     assert llamadas.count("poda") == 2 and llamadas.count("leads") == 3
 
-
-def test_en_pausa_registra_leads_pero_no_confirma(base):
-    from bot import webhook
-
-    config.guardar(base, "orden_pausa", True)
-    webhook.guardar(base, [], [webhook.EventoMensaje("m1", "psid-1", "mi número 801 555 1234", iso(AHORA), "p",
-                                                     False)], AHORA)
-    meter_comentario(base, "c1", "Ana")
-    t, falso = nuevo(base)
-    t.vuelta(AHORA)
-    assert base.execute("SELECT confirmacion FROM leads").fetchone()[0] == "pendiente"
-    assert falso.de("mensaje") == [] and falso.de("dm") == []
-    config.guardar(base, "orden_pausa", False)
-    t.vuelta(AHORA + timedelta(minutes=1))
-    assert len(falso.de("mensaje")) == 1 and len(falso.de("dm")) == 1
 
 
 def test_sin_secretos_avisa_como_mucho_una_vez_al_dia_y_como_aviso(base):

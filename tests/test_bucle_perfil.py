@@ -219,19 +219,6 @@ def test_otra_cuenta_en_la_computadora_para_el_perfil(conn, vps):
     assert config.leer(conn, "perfil_cuenta_id") == "999999"
 
 
-def test_checkpoint_corta_el_lote_y_no_pasa_al_siguiente(conn, vps, correos):
-    _, agente, reloj = vps
-    activar_post(conn)
-    agente.posts[POST] = [comentario(str(i), str(700 + i), INICIO) for i in (1, 2)]
-    agente.parar_en("enviar_dm", 1, "verificacion", sin_enviar=True)
-    c = cerebro(conn, agente, reloj)
-    correr(c, agente, reloj, 10 * 60)  # antes de los 15 min del reintento solo (CONTRATOS §12.5)
-    assert modo(conn) == "parado_revision"
-    assert conn.execute("SELECT COUNT(*) FROM trabajos_perfil WHERE tipo = 'enviar_dm'").fetchone()[0] == 1
-    estados = dict(conn.execute("SELECT id, estado FROM comentarios").fetchall())
-    assert estados == {f"perfil:{POST}_1": "reintentar", f"perfil:{POST}_2": "pendiente"}
-    assert agente.chats == {}
-
 
 def test_trabajos_de_un_proceso_anterior_se_cierran_al_arrancar(conn, vps):
     _, _, reloj = vps

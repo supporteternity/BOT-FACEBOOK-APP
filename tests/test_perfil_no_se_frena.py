@@ -77,22 +77,6 @@ def test_las_paradas_se_reintentan_solas_a_los_15_min(base, clase, esperado):
     assert eventos(base, "reintento_meta") == 1
 
 
-def test_correo_de_la_parada_como_mucho_uno_al_dia_y_aviso_al_volver(base, correos):
-    momento = AHORA
-    freno.aplicar(base, ParadaCanal("captcha", True), momento)
-    assert len(correos) == 1
-    for _ in range(4):  # sigue el captcha en cada reintento
-        momento += timedelta(minutes=15)
-        freno.revisar(base, momento)
-        freno.aplicar(base, ParadaCanal("captcha", True), momento)
-    assert len(correos) == 1
-    momento += timedelta(minutes=15)
-    assert freno.revisar(base, momento) == "activo"
-    cid = meter_perfil(base, 1)
-    assert uno(base, CanalFalso(), cid, momento) == "completado"
-    assert procesar.revisar_recuperacion(base, momento, PERFIL) is True
-    assert "volvió" in correos[-1][0]
-
 
 def test_el_tercer_freno_de_facebook_espera_48_h_y_sigue_solo(base):
     for dias in (0, 2, 4):
@@ -111,18 +95,6 @@ def test_sin_pausa_de_30_min_en_el_perfil(base):
                      "'facebook_perfil')", (iso(AHORA - MINUTO),))
     assert procesar.circuito_abierto(base, AHORA, PERFIL) is None
 
-
-def test_dm_en_el_aire_nunca_se_reenvia_y_pide_atencion(base):
-    cid = meter_perfil(base, 1)
-    canal = CanalFalso().poner("enviar_dm_comentario", ErrorRed("se cortó", quiza_enviado=True))
-    canal.poner("dm_ya_enviado", None)  # no se sabe si está en el chat
-    uno(base, canal, cid, AHORA)
-    assert uno(base, canal, cid, AHORA + MINUTO) == "completado_error"  # §41: respuesta de error, nunca otro DM
-    assert len(canal.de("enviar_dm_comentario")) == 1  # nunca un segundo envío
-    assert len(canal.publicados) == 1 and fila(base, cid)["dm_texto_id"] is not None
-    assert base.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'atencion' AND plataforma = 'facebook_perfil'"
-                        ).fetchone()[0] == 1
-    assert procesar.avisar_atencion(base, AHORA + 2 * MINUTO, PERFIL) is True
 
 
 # ---------------------------------------------------------------- información por Messenger

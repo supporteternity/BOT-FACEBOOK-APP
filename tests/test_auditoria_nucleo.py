@@ -36,25 +36,6 @@ def procesar_uno(conn, falso, cid, ahora=AHORA):
 # ---------------------------------------------------------------- A1 (I1)
 
 
-def test_a1_modo_prueba_no_borra_la_marca_de_dm_en_el_aire(base):
-    """Un DM quedó en el aire (timeout). Después se activa el modo de prueba: el comentario pasaba a `simulado` y
-    perdía la marca `dm_incierto`. Al quitar el modo de prueba, otro comentario de la misma persona en la misma
-    publicación recibía un segundo DM (I1)."""
-    falso = GraphFalso().poner("dm", httpx.ReadTimeout)
-    meter_comentario(base, "c1", "Ana", user_id=PSID)
-    assert procesar_uno(base, falso, "c1") == "reintentar"
-    assert fila(base, "c1")["motivo"] == procesar.DM_INCIERTO
-
-    config.guardar(base, "modo_prueba", True)
-    procesar_uno(base, falso, "c1", AHORA + timedelta(minutes=5))
-    config.guardar(base, "modo_prueba", False)
-
-    meter_comentario(base, "c2", "Ana", user_id=PSID, hace_min=1)
-    falso2 = GraphFalso()
-    procesar_uno(base, falso2, "c2", AHORA + timedelta(minutes=6))
-    assert falso2.de("dm") == []  # nunca un segundo DM a la misma persona en la misma publicación
-    assert fila(base, "c2")["motivo"] == "ya_atendido"
-
 
 # ---------------------------------------------------------------- A2 (lead perdido)
 

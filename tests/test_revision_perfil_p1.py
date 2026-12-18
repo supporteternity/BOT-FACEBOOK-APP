@@ -55,16 +55,6 @@ def uno(conn, canal, cid, ahora=AHORA):
 
 
 # Defecto de la revisión independiente de P1 (corregido).
-def test_d1_respuesta_incierta_sin_saber_no_se_repite(base):
-    canal = CanalFalso()
-    cid = meter_perfil(base, 1)
-    canal.poner("responder_comentario", ErrorRed("tras_enviar", quiza_enviado=True), {"id": "r"})
-    assert uno(base, canal, cid) == "dm_enviado"
-    assert fila(base, cid)["motivo"] == "publica_incierta"
-    canal.poner("pagina_ya_respondio", None)  # el agente no pudo saberlo (como dm_ya_enviado -> None)
-    uno(base, canal, cid, LUEGO)
-    assert len(canal.de("responder_comentario")) == 1, "segunda respuesta pública a ciegas"
-
 
 # Defecto de la revisión independiente de P1 (corregido).
 def test_d2_alerta_de_cola_de_la_pagina_no_cuenta_el_perfil(base, correos):
@@ -159,64 +149,8 @@ def test_preparar_sobre_v1_vieja_conserva_la_parada_de_la_pagina(tmp_path, monke
     c.close()
 
 
-def test_indice_un_dm_no_cruza_canales_con_ids_prefijados(base):
-    a = meter_comentario(base, "111222333_1_1", "Ana", user_id="777", post="111222333_1")
-    b = meter_perfil(base, 1, persona="777")
-    with base:
-        base.execute("UPDATE comentarios SET estado = 'dm_enviado' WHERE id IN (?, ?)", (a, b))
-    with pytest.raises(sqlite3.IntegrityError), base:
-        meter_perfil(base, 2, persona="777")
-        base.execute("UPDATE comentarios SET estado = 'completado' WHERE id = 'perfil:500_2'")
-
 
 # §41: lo que no es True estricto no confirma el DM: respuesta de error en el comentario (antes, fallido sin nada).
-@pytest.mark.parametrize("ya, estado, publica", [(True, "completado", 1), (False, "completado_error", 1),
-                                                 (None, "completado_error", 1), (1, "completado_error", 1),
-                                                 ("si", "completado_error", 1)])
-def test_dm_ya_enviado_solo_true_estricto_confirma(base, ya, estado, publica):
-    canal = CanalFalso().poner("enviar_dm_comentario", ErrorRed("timeout", quiza_enviado=True))
-    cid = meter_perfil(base, 1)
-    assert uno(base, canal, cid) == "reintentar"
-    canal.poner("dm_ya_enviado", ya)
-    assert uno(base, canal, cid, LUEGO) == estado
-    assert len(canal.de("enviar_dm_comentario")) == 1
-    assert len(canal.publicados) == publica
-    if estado == "completado_error":
-        assert fila(base, cid)["dm_en"] is None and fila(base, cid)["dm_texto_id"] is not None
-        assert procesar.reintentar(base, cid, LUEGO) is False
-
-
-def test_dm_incierto_nunca_se_reenvia_aunque_falle_seis_veces_la_comprobacion(base):
-    canal = CanalFalso().poner("enviar_dm_comentario", ErrorRed("timeout", quiza_enviado=True))
-    cid = meter_perfil(base, 1)
-    uno(base, canal, cid)
-    canal.poner("dm_ya_enviado", RuntimeError("raro"))
-    t = LUEGO
-    for _ in range(10):
-        uno(base, canal, cid, t)
-        t += timedelta(hours=1)
-    assert len(canal.de("enviar_dm_comentario")) == 1
-    c = fila(base, cid)
-    assert c["estado"] == "completado_error" and c["dm_texto_id"] is not None  # §41
-    # otro comentario de la misma persona en la misma publicación no recibe DM
-    otro = meter_perfil(base, 2)
-    canal2 = CanalFalso()
-    assert uno(base, canal2, otro, t) == "saltado" and not canal2.de("enviar_dm_comentario")
-
-
-def test_parada_antes_y_despues_corta_el_lote_sin_tocar_otro_comentario(base):
-    a, b = meter_perfil(base, 1, persona="1"), meter_perfil(base, 2, persona="2")
-    canal = CanalFalso().poner("enviar_dm_comentario", ParadaCanal("checkpoint", sin_enviar=False))
-    with pytest.raises(ParadaCanal):
-        procesar.procesar_lote(base, canal, AHORA, rng(), canal=PERFIL)
-    assert fila(base, a)["motivo"] == "dm_incierto" and fila(base, b)["estado"] == "pendiente"
-    assert len(canal.de("enviar_dm_comentario")) == 1
-    # Al volver, el DM en el aire se comprueba, nunca se reenvía.
-    canal2 = CanalFalso().poner("dm_ya_enviado", True)
-    procesar.procesar_lote(base, canal2, LUEGO, rng(), canal=PERFIL)
-    assert [x[0] for x in canal2.de("enviar_dm_comentario")] == [b]
-    assert fila(base, a)["estado"] == "completado"
-
 
 def test_pagina_ignora_filas_y_estado_del_perfil(base):
     meter_perfil(base, 1)

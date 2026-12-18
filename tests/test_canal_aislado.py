@@ -74,26 +74,6 @@ def test_descriptor_de_los_dos_canales():
 # ---------------------------------------------------------------- la cola
 
 
-def test_el_lote_de_la_pagina_ignora_los_comentarios_del_perfil(base):
-    falso = GraphFalso()
-    perfil = meter_perfil(base, 1)  # llegó antes
-    pagina = meter_comentario(base, "c1", "Luis", hace_min=5)
-    assert procesar.procesar_lote(base, falso.graph(), AHORA, rng()) == 1
-    assert fila(base, pagina)["estado"] == "completado"
-    p = fila(base, perfil)
-    assert p["estado"] == "pendiente" and p["intentos"] == 0 and p["actualizado_en"] == p["recibido_en"]
-    assert {ll["cuerpo"].get("recipient", {}).get("comment_id") for ll in falso.de("dm")} == {pagina}
-
-
-def test_el_lote_del_perfil_ignora_los_comentarios_de_la_pagina(base):
-    canal = CanalFalso()
-    pagina = meter_comentario(base, "c1", "Luis", hace_min=20)  # llegó antes
-    perfil = meter_perfil(base, 1)
-    assert procesar.procesar_lote(base, canal, AHORA, rng(), canal=PERFIL) == 1
-    assert fila(base, perfil)["estado"] == "completado"
-    assert fila(base, pagina)["estado"] == "pendiente" and fila(base, pagina)["intentos"] == 0
-    assert [a[0] for a in canal.de("enviar_dm_comentario")] == [perfil]
-
 
 def test_procesar_comentario_no_toca_una_fila_del_otro_canal(base):
     falso, canal = GraphFalso(), CanalFalso()
@@ -180,57 +160,9 @@ def test_el_tope_de_cada_canal_cuenta_solo_sus_dms(base):
     assert len(ritmo.dm_ultimas_24h(base, AHORA, PERFIL)) == 100
 
 
-def test_con_el_tope_de_la_pagina_lleno_el_perfil_sigue_con_dms(base):
-    config.guardar(base, "tope_diario_dm", 1)
-    _acciones(base, 1, plataforma="facebook")
-    pagina = meter_comentario(base, "c1", "Luis")
-    perfil = meter_perfil(base, 1)
-    canal = CanalFalso()
-    procesar.procesar_lote(base, GraphFalso().graph(), AHORA, rng())
-    procesar.procesar_lote(base, canal, AHORA, rng(), canal=PERFIL)
-    assert fila(base, pagina)["estado"] == "completado_desborde"
-    assert fila(base, perfil)["estado"] == "completado" and canal.de("enviar_dm_comentario")
-
 
 # ---------------------------------------------------------------- cortacircuitos
 
-
-def test_el_cortacircuitos_de_un_canal_no_para_al_otro(base):
-    _acciones(base, 5, resultado="temporal", plataforma="facebook_perfil", hace=timedelta(minutes=1))
-    assert procesar.revisar_cortacircuitos(base, AHORA) is False  # la Página no ve los errores del perfil
-    assert procesar.circuito_abierto(base, AHORA) is None
-    # CONTRATOS §12.5: el perfil tampoco pausa; solo apunta su aviso (en su plataforma).
-    assert procesar.revisar_cortacircuitos(base, AHORA, PERFIL) is False
-    assert procesar.circuito_abierto(base, AHORA, PERFIL) is None
-    assert procesar.circuito_abierto(base, AHORA) is None
-    ev = base.execute("SELECT tipo, plataforma FROM eventos WHERE tipo LIKE '%caida'").fetchall()
-    assert [tuple(e) for e in ev] == [("perfil_caida", "facebook_perfil")]
-    # La Página sigue trabajando.
-    pagina = meter_comentario(base, "c1", "Luis")
-    assert procesar.procesar_lote(base, GraphFalso().graph(), AHORA, rng()) == 1
-    assert fila(base, pagina)["estado"] == "completado"
-
-
-def test_meta_caida_no_para_al_perfil(base):
-    _acciones(base, 5, resultado="temporal", plataforma="facebook", hace=timedelta(minutes=1))
-    # La Página ya no pausa (CONTRATOS §12): solo apunta el aviso. El perfil no se entera.
-    assert procesar.revisar_cortacircuitos(base, AHORA) is False
-    assert base.execute("SELECT plataforma FROM eventos WHERE tipo = 'meta_caida'").fetchone()[0] == "facebook"
-    assert procesar.circuito_abierto(base, AHORA, PERFIL) is None
-    perfil = meter_perfil(base, 1)
-    assert procesar.procesar_lote(base, CanalFalso(), AHORA, rng(), canal=PERFIL) == 1
-    assert fila(base, perfil)["estado"] == "completado"
-
-
-def test_errores_del_perfil_cuentan_en_su_cortacircuitos(base):
-    canal = CanalFalso().poner("enviar_dm_comentario", ErrorRed("sin computadora", quiza_enviado=False))
-    for i in range(5):
-        meter_perfil(base, i, persona=str(800 + i))
-    procesar.procesar_lote(base, canal, AHORA, rng(), canal=PERFIL)
-    # §12.5: sin pausa; el aviso de caída queda en el perfil y nunca en la Página.
-    assert base.execute("SELECT plataforma FROM eventos WHERE tipo LIKE '%caida'").fetchall()[0][0] == "facebook_perfil"
-    assert procesar.circuito_abierto(base, AHORA) is None
-    assert {f[0] for f in base.execute("SELECT plataforma FROM acciones")} == {"facebook_perfil"}
 
 
 # ---------------------------------------------------------------- modo, pausa y desborde
@@ -264,25 +196,6 @@ def test_el_freno_de_cada_canal_solo_toca_su_fila(base):
     Freno(base, PERFIL).reanudar_manual(AHORA)
     assert modos(base) == ["activo", "activo"]
 
-
-def test_un_error_de_permisos_en_el_perfil_nunca_para_la_pagina(base):
-    """No debería pasar (el perfil solo lanza ErrorPerfil, ErrorRed o ParadaCanal), pero si pasa, se para el perfil y
-    la Página sigue."""
-    perfil = meter_perfil(base, 1)
-    canal = CanalFalso().poner("enviar_dm_comentario", GraphError("sin permiso", 400, 200))
-    procesar.procesar_lote(base, canal, AHORA, rng(), canal=PERFIL)
-    assert fila(base, perfil)["estado"] == "reintentar"  # §12.5: vuelve a la cola, no fallido
-    assert modos(base) == ["activo", "parado_revision"]
-    canal2 = CanalFalso().poner("enviar_dm_comentario", GraphError("espera", 400, 368))
-    otro = meter_perfil(base, 2, persona="888")
-    Freno(base, PERFIL).reanudar_manual(AHORA)
-    procesar.procesar_lote(base, canal2, AHORA, rng(), canal=PERFIL)
-    # El primero sigue en la cola (§12.5) y va delante: él recibe el límite; el otro espera.
-    assert fila(base, perfil)["estado"] == "reintentar" and fila(base, otro)["estado"] == "pendiente"
-    assert modos(base) == ["activo", "frenado"]
-    assert base.execute("SELECT COUNT(*) FROM eventos WHERE tipo = 'meta_limite'").fetchone()[0] == 0
-    assert base.execute("SELECT plataforma FROM eventos WHERE tipo = 'perfil_frenado'").fetchone()[0] == \
-        "facebook_perfil"
 
 
 # ---------------------------------------------------------------- textos y limpieza

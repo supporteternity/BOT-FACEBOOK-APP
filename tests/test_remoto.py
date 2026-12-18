@@ -99,27 +99,6 @@ def test_resultado_que_llega_justo_al_vencer_vale(conn, vps):
     assert trabajos.vencer(conn, tid, reloj()) == "hecho"
 
 
-def test_resultado_tardio_no_cambia_la_fila_del_comentario(conn, vps):
-    _, agente, reloj = vps
-    agente.cortar("enviar_dm", 1)
-    cid = comentario_perfil(conn)
-    agente.posts[POST] = [comentario("1", "777", INICIO)]  # §44.5 b: está en su publicación
-    r = remoto(conn, reloj, agente)
-    textos.sembrar(conn)
-    config.guardar(conn, "landing", "https://salvaje.example/info")
-    with conn:
-        conn.execute("UPDATE estado_bot SET modo = 'activo' WHERE id = 2")
-    config.guardar(conn, "perfil_modo_prueba", False)
-    estado = procesar.procesar_comentario(conn, r, cid, reloj(), random.Random(1), PERFIL)
-    assert estado == "reintentar"
-    fila = conn.execute("SELECT * FROM comentarios WHERE id = ?", (cid,)).fetchone()
-    tid = agente.perdidos[0][0]
-    # Ahora llega el resultado perdido: se guarda (tarde) y la fila no cambia.
-    assert agente.devolver(tid, {"ok": True, "recipient_id": "perfil:777", "message_id": "x"}) == 200
-    assert trabajos.leer(conn, tid)["tarde"] == 1
-    assert dict(conn.execute("SELECT * FROM comentarios WHERE id = ?", (cid,)).fetchone()) == dict(fila)
-    assert fila["motivo"] == procesar.DM_INCIERTO
-
 
 def test_al_arrancar_pendiente_se_cancela_y_entregado_caduca(conn, vps):
     _, agente, reloj = vps

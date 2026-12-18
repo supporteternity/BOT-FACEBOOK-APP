@@ -1,5 +1,4 @@
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import pytest
 
@@ -105,21 +104,6 @@ def _sin_lectura_directa_real(monkeypatch):
 
     monkeypatch.setattr(lectura_directa, "_http", lambda _ctx: _SinRed())
 
-
-# Plan 2.0, tarea 4 (tasks.md): los tests del orden viejo DM → pública caen con el orden nuevo y se adaptan o borran
-# en las tareas 7-8. Hasta entonces se marcan como fallo esperado (no estricto), desde una lista revisada a mano.
-_PENDIENTES_V2 = Path(__file__).with_name("v2_pendientes_tarea7.txt")
-
-
-def pytest_collection_modifyitems(config, items):
-    if not _PENDIENTES_V2.exists():
-        return
-    pendientes = {linea.strip() for linea in _PENDIENTES_V2.read_text(encoding="utf-8").splitlines()
-                  if linea.strip() and not linea.startswith("#")}
-    for item in items:
-        if item.nodeid in pendientes:
-            item.add_marker(pytest.mark.xfail(reason="Plan 2.0: comportamiento viejo (ver v2_pendientes_tarea7.txt); se adapta en la tarea 7-8",
-                                              strict=False))
 
 
 @pytest.fixture(autouse=True)

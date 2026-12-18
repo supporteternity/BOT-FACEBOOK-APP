@@ -447,10 +447,54 @@ def lanzar_en_segundo_plano(url: str, sha256: str, datos: Path | None = None,
                 return abrir_proceso(orden, creationflags=banderas | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0),
                                      **opciones)
             except OSError:
-                return abrir_proceso(orden, creationflags=banderas, **opciones)
+                # La tarea del agente no deja salir de su grupo: un hijo normal moriría con el /End de `_parar_todo`
+                # y dejaría las tareas desactivadas. Se lanza como tarea propia del Programador de tareas.
+                return lanzar_como_tarea(orden, datos)
         return abrir_proceso(orden, start_new_session=True, **opciones)
     finally:
         registro.close()
+
+
+TAREA_ACTUALIZAR = f"{instalador.PREFIJO_WIN}-actualizar"
+
+
+def xml_tarea_actualizar(orden: list[str], datos: Path, usuario: str) -> str:
+    """Tarea sin disparadores (solo `/Run`), una instancia y como mucho 1 h. Con pythonw: sin ventana."""
+    programa = Path(orden[0])
+    sin_ventana = programa.with_name("pythonw.exe")
+    programa = sin_ventana if sin_ventana.is_file() else programa
+    argumentos = [*orden[1:], "--registro", str(datos / "logs" / "actualizar.log")]
+    e = instalador.escape
+    return f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Bot Facebook perfil: actualizar</Description></RegistrationInfo>
+  <Principals><Principal id="Usuario"><UserId>{e(usuario)}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Usuario">
+    <Exec>
+      <Command>"{e(str(programa))}"</Command>
+      <Arguments>{e(instalador._argumentos_windows(argumentos))}</Arguments>
+      <WorkingDirectory>{e(str(datos))}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"""
+
+
+def lanzar_como_tarea(orden: list[str], datos: Path) -> str:
+    """Windows sin CREATE_BREAKAWAY_FROM_JOB: registra y lanza la tarea `TAREA_ACTUALIZAR` (fuera del grupo del agente).
+    Devuelve su nombre; ErrorTareas si Windows no la deja registrar o lanzar."""
+    ruta = datos / "tarea-actualizar.xml"
+    ruta.write_text(xml_tarea_actualizar(orden, datos, instalador.usuario_windows()), encoding="utf-16")
+    instalador._schtasks("/Create", "/F", "/TN", TAREA_ACTUALIZAR, "/XML", str(ruta), comprobar=True)
+    instalador._schtasks("/Run", "/TN", TAREA_ACTUALIZAR, comprobar=True)
+    return TAREA_ACTUALIZAR
 
 
 # ---------------------------------------------------------------- orden principal
@@ -464,7 +508,10 @@ def main(argv: list[str] | None = None) -> int:
     vps = sub.add_parser("desde-vps", help="Descargar del panel, comprobar el SHA-256 y cambiar")
     vps.add_argument("--url", required=True)
     vps.add_argument("--sha256", required=True)
+    vps.add_argument("--registro", help="Escribir la salida en este archivo (lanzado como tarea, sin consola)")
     args = parser.parse_args(argv)
+    if getattr(args, "registro", None):
+        sys.stdout = sys.stderr = open(args.registro, "a", encoding="utf-8", buffering=1)  # noqa: SIM115
     datos = instalador.carpeta_datos(crear=True)
     print(f"--- {datetime.now():%Y-%m-%d %H:%M:%S} {args.orden}", flush=True)
     if args.orden == "cambiar":

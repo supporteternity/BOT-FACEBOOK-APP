@@ -1641,6 +1641,8 @@ def desinstalar(preguntar: Preguntar = input, sistema: str | None = None) -> int
             .strip().upper() == "BORRAR"
     print("1/4 Parando el bot y quitando el arranque automático…")
     quitar_servicios(sistema, orden_de_parada(modo))
+    if sistema == "win32":  # la tarea de una vez que usa actualizar.py si Windows no deja salir del grupo del agente
+        _schtasks("/Delete", "/TN", f"{PREFIJO_WIN}-actualizar", "/F")
     cerrar_chrome_del_bot(datos / "perfil", sistema)
     print("2/4 Quitando los accesos directos del Escritorio…")
     quitar_accesos_directos()

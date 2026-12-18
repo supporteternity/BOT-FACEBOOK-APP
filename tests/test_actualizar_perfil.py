@@ -498,3 +498,37 @@ def test_restaurar_no_exige_google_chrome(entorno, monkeypatch):
     monkeypatch.setattr(inst, "instalar_chrome", lambda app=None, sistema=None: pytest.fail("no toca Chrome"))
     assert act.restaurar(entorno["datos"], "darwin") == 0
     assert inst.leer_versiones(entorno["datos"])["actual"] == str(entorno["vieja"])
+
+
+# ---------------------------------------------------------------- auditoría 17 dic (A9): Windows sin breakaway
+
+
+def test_windows_sin_breakaway_lanza_el_actualizador_como_tarea_propia(entorno, monkeypatch):
+    """Si la tarea del agente no deja salir de su grupo, un hijo normal moriría con el /End de `_parar_todo` y las
+    tareas quedarían desactivadas: se lanza como tarea aparte del Programador de tareas."""
+    monkeypatch.setattr(act.sys, "platform", "win32")
+    for nombre in ("DETACHED_PROCESS", "CREATE_NEW_PROCESS_GROUP", "CREATE_NO_WINDOW", "CREATE_BREAKAWAY_FROM_JOB"):
+        monkeypatch.setattr(subprocess, nombre, 1, raising=False)
+    llamadas = []
+    monkeypatch.setattr(act.instalador, "_schtasks", lambda *a, **k: llamadas.append(a))
+    monkeypatch.setattr(act.instalador, "usuario_windows", lambda: "PC\\cliente")
+
+    def popen(orden, **opciones):
+        raise PermissionError("Acceso denegado")  # CREATE_BREAKAWAY_FROM_JOB no permitido
+
+    assert act.lanzar_en_segundo_plano("/api/perfil/actualizacion", "A" * 64, entorno["datos"], popen) == \
+        act.TAREA_ACTUALIZAR
+    assert [a[0] for a in llamadas] == ["/Create", "/Run"]
+    xml = (entorno["datos"] / "tarea-actualizar.xml").read_text(encoding="utf-16")
+    assert "desde-vps" in xml and "--registro" in xml and "a" * 64 in xml and TOKEN not in xml
+    assert "<Triggers>" not in xml  # solo se lanza con /Run
+
+
+def test_main_con_registro_escribe_en_el_archivo(entorno, monkeypatch, tmp_path):
+    registro = tmp_path / "actualizar.log"
+    monkeypatch.setattr(act.sys, "stdout", sys.stdout)
+    monkeypatch.setattr(act.sys, "stderr", sys.stderr)
+    monkeypatch.setattr(act, "actualizar_desde_vps", lambda url, sha, datos: print("bajando", url) or 0)
+    assert act.main(["desde-vps", "--url", "/z", "--sha256", "a" * 64, "--registro", str(registro)]) == 0
+    act.sys.stdout.flush()
+    assert "bajando /z" in registro.read_text(encoding="utf-8")

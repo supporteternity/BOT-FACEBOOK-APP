@@ -220,13 +220,18 @@ def _publica(conn: sqlite3.Connection, graph, c: sqlite3.Row, ahora: datetime, r
         log.warning("Antiguo %s: no se puede preparar el mensaje privado: %s", cid, e)
         _falta_texto(conn, f"no se puede preparar el mensaje privado ({e})", ahora)
         return None
+    try:  # sin respuesta pública, _publica_v2 apuntaría un error en cada vuelta (el finally le quita la espera)
+        textos.preparar(conn, "respuesta", c["nombre"], c["post_id"], rng)
+    except (textos.SinTextos, textos.SinLanding) as e:
+        _falta_texto(conn, f"no se puede preparar la respuesta pública ({e})", ahora)
+        return None
     if procesar._marca_perfil(c["post_id"]) not in texto:
         # §15.8: sin la marca no se podría comprobar en el chat si llegó: no se envía (y la pública promete el DM).
         _falta_texto(conn, "el «Mensaje privado» no lleva {landing}: los comentarios antiguos no se atienden", ahora)
         return None
     with db.junto(conn, inmediata=True):
         tomado = conn.execute(
-            "UPDATE comentarios SET estado = 'pendiente', motivo = NULL, intentos = 0, listo_desde = NULL, "
+            "UPDATE comentarios SET estado = 'pendiente', motivo = NULL, listo_desde = NULL, "
             "dm_texto_id = NULL, codigo_error = NULL, ultimo_error = NULL, actualizado_en = ? "
             "WHERE id = ? AND estado = 'saltado' AND motivo = ? AND intentos = ?",
             (iso(ahora), cid, ANTERIOR, c["intentos"])).rowcount

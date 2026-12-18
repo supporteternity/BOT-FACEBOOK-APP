@@ -198,7 +198,9 @@ class Graph:
         try:
             r = self._cliente.request(metodo, ruta, json=cuerpo, params=params)
         except (httpx.ConnectError, httpx.ConnectTimeout) as e:
-            raise ErrorRed(self._limpio(f"{type(e).__name__}: {e}")[:300], quiza_enviado=False) from None
+            err = ErrorRed(self._limpio(f"{type(e).__name__}: {e}")[:300], quiza_enviado=False)
+            err.no_empezado = True  # sin conexión no llegó a Meta: no gasta intento (como §15.2 en el perfil)
+            raise err from None
         except (httpx.TimeoutException, httpx.TransportError) as e:
             raise ErrorRed(self._limpio(f"{type(e).__name__}: {e}")[:300], quiza_enviado=True) from None
         if 300 <= r.status_code < 400:  # no se siguen redirecciones: no se sabe qué pasó con la petición

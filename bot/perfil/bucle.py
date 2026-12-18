@@ -103,6 +103,8 @@ class Cerebro:
         self.proxima_bandeja: datetime | None = None
         self.proximas_publicaciones: datetime | None = None
         self.proxima_lectura: dict[str, datetime] = {}
+        # Avisos con comentario_id ya leídos: un comentario que no aparece (borrado, otro id, respuesta) no se relee sin fin.
+        self.avisos_leidos: set[tuple[str, str]] = set()
         self.completo_en: dict[str, datetime] = {}
         # §30: firma de cada aviso «comentó tu publicación» ya visto (None hasta la primera lectura) y publicaciones
         # que un aviso nuevo pide leer ya, por orden de llegada.
@@ -366,11 +368,14 @@ class Cerebro:
         pid = f"perfil:{a['id']}"
         if pid not in activas:
             return False
-        if pid in leidas or self.conn.execute("SELECT 1 FROM comentarios WHERE id = ?",
-                                              (f"{pid}_{cid}",)).fetchone():
+        if pid in leidas or (pid, cid) in self.avisos_leidos or self.conn.execute(
+                "SELECT 1 FROM comentarios WHERE id = ?", (f"{pid}_{cid}",)).fetchone():
+            return True
+        post = next((p for p in self._posts(ahora) if p["id"] == pid), None)
+        if post is None:  # la desactivaron a mitad de la vuelta
             return True
         leidas.add(pid)
-        post = next(p for p in self._posts(ahora) if p["id"] == pid)
+        self.avisos_leidos.add((pid, cid))
         log.info("Aviso del comentario %s en %s: se lee ya", cid, pid)
         self._leer_post(post, ahora)
         return True

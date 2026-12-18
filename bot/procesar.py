@@ -635,10 +635,8 @@ def _cien_treinta_y_tres(conn: sqlite3.Connection, graph: Graph, cid: str, e: Gr
         return _por_permisos(conn, cid, e, ahora, fase, motivo, que, canal)
     _evento(conn, "comentario_borrado", f"{cid}: Meta dice 100/33 y el comentario ya no existe", ahora, canal)
     comun = {"codigo_error": e.codigo, "ultimo_error": e.detalle[:500]}
-    if fase == "publica":  # el DM ya llegó: no hay dónde publicar
-        _cambiar(conn, cid, ahora, estado="completado", listo_desde=None,
-                 motivo="respuesta pública no publicada: comentario borrado", **comun)
-        return "completado"
+    if fase == "publica":  # Plan 2.0: la pública va antes; sin comentario, tampoco DM (§4.3.0)
+        return _caducar(conn, _fila(conn, cid), ahora, NO_EXISTE, **comun)
     return _caducar(conn, _con_motivo(_fila(conn, cid), motivo), ahora, "comentario_borrado", **comun)
 
 
@@ -757,8 +755,9 @@ def _publica_v2(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: d
             raise
         except GraphError as e:
             _accion(conn, "respuesta", c, texto_id, _clase(e), ahora, _ms(inicio))
-            if e.code == 100 and e.subcode == 33 and _no_existe(graph, cid):
-                return _caducar(conn, c, ahora, NO_EXISTE, codigo_error=e.codigo, ultimo_error=e.detalle[:500]), None
+            if e.code == 100 and e.subcode == 33:  # ¿borrado o permisos? la misma guarda que el DM
+                return _cien_treinta_y_tres(conn, graph, cid, e, ahora, "publica", None, "respuesta pública",
+                                            canal), None
             if e.token_invalido or e.permisos:  # el bot entero se para; el comentario vuelve a la cola
                 _cambiar(conn, cid, ahora, motivo=None, intentos=max(c["intentos"], 0), codigo_error=e.codigo,
                          ultimo_error=e.detalle[:500])
@@ -836,15 +835,6 @@ def _responder_comentario(graph: Graph, cid: str, texto: str, nombre: str | None
     """La Página (`Graph`) no sabe de @menciones; el perfil (`PerfilRemoto`) recibe el nombre (D7)."""
     r = graph.responder_comentario(cid, texto, nombre=nombre or "")
     return r if isinstance(r, dict) else {}
-
-
-def _no_existe(graph: Graph, cid: str) -> bool:
-    """Página, 100/33: ¿el comentario ya no existe? Sin saberlo, se trata como un fallo de la pública."""
-    try:
-        return graph.comentario_existe(cid) is False
-    except Exception as e:  # noqa: BLE001
-        log.warning("No se pudo comprobar si el comentario %s existe: %s", cid, _detalle(e))
-        return False
 
 
 def _dm_v2(conn: sqlite3.Connection, graph: Graph, c: sqlite3.Row, ahora: datetime, rng: random.Random, cfg: dict,

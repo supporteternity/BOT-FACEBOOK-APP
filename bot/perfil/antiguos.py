@@ -180,7 +180,7 @@ def siguiente_chat(conn: sqlite3.Connection, cfg: dict) -> sqlite3.Row | None:
     candidatos = conn.execute(
         "SELECT k.*, (SELECT MAX(id) FROM mensajes m WHERE m.user_id = k.user_id AND m.de = 'persona') AS ultimo "
         "FROM contactos k WHERE k.plataforma = ? AND k.user_id GLOB 'perfil:[0-9]*' AND k.humano = 0 "
-        f"AND k.telefono IS NULL AND k.es_equipo = 0 AND k.ultimo_visto IS NOT NULL "
+        "AND k.telefono IS NULL AND k.ultimo_visto IS NOT NULL "
         f"AND (k.resultado IS NULL OR k.resultado IN ({marcas})) ORDER BY ultimo DESC",
         (PERFIL.plataforma, *RESULTADOS_CHAT)).fetchall()
     for k in candidatos:
